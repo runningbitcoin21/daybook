@@ -1,7 +1,7 @@
 import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { eventsOnDay, tasksDueOn } from '@/lib/calendar';
+import { eventsOnDay, overdueTasks, tasksDueOn } from '@/lib/calendar';
 import {
   addDays,
   formatDateLong,
@@ -54,6 +54,14 @@ export function DayCalendar({
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const dayEvents = eventsOnDay(events, selectedDay);
   const dayTasks = tasksDueOn(tasks, selectedDay);
+  // Overdue tasks belong to TODAY's day view only (they are today's backlog,
+  // not the backlog of some other day). A task also due today stays in the
+  // due-today section, so a recurring series appearing on both is not
+  // double-listed.
+  const overdue =
+    selectedDay === today
+      ? overdueTasks(tasks, today).filter((t) => !dayTasks.some((d) => d.id === t.id))
+      : [];
   const sourceName = (id: string) => sources.find((s) => s.id === id)?.name ?? 'Kalender';
 
   const weekdayHeads = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -163,7 +171,37 @@ export function DayCalendar({
         )}
       </div>
 
-      <div className="mt-4 space-y-2">
+      {overdue.length > 0 ? (
+        <section
+          aria-label="Überfällig"
+          className="mt-4 space-y-2 rounded-xl border border-red-600/30 bg-red-500/5 p-2 dark:border-red-500/30 dark:bg-red-500/10"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-red-700 dark:text-red-300">
+              Überfällig · <span className="tabular-nums">{overdue.length}</span>
+            </h4>
+            <span className="text-[11px] text-muted-foreground">noch offen</span>
+          </div>
+          <div className="space-y-2">
+            {overdue.map((task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                today={today}
+                showDue
+                overdue
+                onToggle={onToggleTask}
+                onEdit={onEditTask}
+                onRemove={onRemoveTask}
+                onUpdateSubtasks={onUpdateSubtasks}
+                onMove={onMoveTask}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section aria-label="Fällig an diesem Tag" className="mt-4 space-y-2">
         <div className="flex items-center justify-between">
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Fällig an diesem Tag
@@ -202,7 +240,7 @@ export function DayCalendar({
             ))}
           </div>
         )}
-      </div>
+      </section>
     </section>
   );
 }
