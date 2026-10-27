@@ -1,17 +1,10 @@
 import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, tasksDueOn } from '@/lib/calendar';
-import {
-  addDays,
-  formatDateLong,
-  formatDateShort,
-  formatTime,
-  startOfWeekISO,
-  todayISO,
-} from '@/lib/date';
+import { addDays, formatDateLong, formatDateShort, startOfWeekISO, todayISO } from '@/lib/date';
 import type { CalEvent, IcsSource, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { AgendaEventRow } from './AgendaEventRow';
 import { TaskCard } from './TaskCard';
 
 export interface DayCalendarProps {
@@ -27,13 +20,6 @@ export interface DayCalendarProps {
   onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
   onMoveTask: (id: string, bucket: 'today' | 'tomorrow' | 'someday') => void;
   onAddTaskForDay: (due: string) => void;
-}
-
-function eventTimeLabel(ev: CalEvent): string {
-  if (ev.allDay) return 'ganztägig';
-  const start = formatTime(ev.start.slice(11, 16));
-  const end = ev.end ? formatTime(ev.end.slice(11, 16)) : null;
-  return end ? `${start} – ${end}` : start;
 }
 
 export function DayCalendar({
@@ -53,6 +39,13 @@ export function DayCalendar({
   const weekStart = startOfWeekISO(selectedDay);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const dayEvents = eventsOnDay(events, selectedDay);
+  // Round-11 reference: today's agenda followed by tomorrow's, each as its own
+  // counted section with a time column. On another selected day the same two
+  // sections cover that day and the next one, labelled by weekday.
+  const nextDay = addDays(selectedDay, 1);
+  const nextEvents = eventsOnDay(events, nextDay);
+  const dayLabel = selectedDay === today ? 'Heute' : formatDateShort(selectedDay);
+  const nextLabel = selectedDay === today ? 'Morgen' : formatDateShort(nextDay);
   const dayTasks = tasksDueOn(tasks, selectedDay);
   // Overdue tasks belong to TODAY's day view only (they are today's backlog,
   // not the backlog of some other day). A task also due today stays in the
@@ -135,40 +128,31 @@ export function DayCalendar({
         <h3 className="ml-auto text-sm font-semibold tracking-tight sm:text-base">{formatDateLong(selectedDay)}</h3>
       </div>
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Termine</h4>
-          {dayEvents.length > 0 ? (
-            <span className="text-xs tabular-nums text-muted-foreground">{dayEvents.length}</span>
-          ) : null}
-        </div>
-        {dayEvents.length === 0 ? (
-          <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
-            Keine Termine an diesem Tag.
-          </div>
-        ) : (
-          <ul className="space-y-1.5">
-            {dayEvents.map((ev) => (
-              <li
-                key={ev.key}
-                className="flex items-center gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
-              >
-                <span className="w-24 shrink-0 text-xs tabular-nums text-muted-foreground sm:w-28 sm:text-sm">
-                  {eventTimeLabel(ev)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{ev.title}</span>
-                  {ev.location ? (
-                    <span className="block truncate text-xs text-muted-foreground">{ev.location}</span>
-                  ) : null}
-                </span>
-                <Badge variant="outline" className="max-w-28 shrink-0 truncate border-border/60 bg-background/60">
-                  {sourceName(ev.sourceId)}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )}
+      <div className="space-y-4">
+        {[
+          { label: dayLabel, iso: selectedDay, list: dayEvents },
+          { label: nextLabel, iso: nextDay, list: nextEvents },
+        ].map((section) => (
+          <section key={section.label} aria-label={section.label} className="space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {section.label} · <span className="tabular-nums">{section.list.length}</span>
+              </h4>
+              <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
+            </div>
+            {section.list.length === 0 ? (
+              <div className="rounded-xl border border-dashed px-4 py-3 text-center text-sm text-muted-foreground">
+                Keine Termine.
+              </div>
+            ) : (
+              <ul className="space-y-1.5">
+                {section.list.map((ev: CalEvent) => (
+                  <AgendaEventRow key={ev.key} event={ev} sourceName={sourceName(ev.sourceId)} />
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
       </div>
 
       {overdue.length > 0 ? (

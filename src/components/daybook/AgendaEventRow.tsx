@@ -6,9 +6,11 @@ import type { CalEvent } from '@/lib/types';
 
 export interface AgendaEventRowProps {
   event: CalEvent;
+  /** Source calendar name, shown as small trailing text when known. */
+  sourceName?: string;
 }
 
-export function AgendaEventRow({ event }: AgendaEventRowProps) {
+export function AgendaEventRow({ event, sourceName }: AgendaEventRowProps) {
   return (
     <li
       data-testid="agenda-event"
@@ -22,6 +24,9 @@ export function AgendaEventRow({ event }: AgendaEventRowProps) {
         <span className="block truncate text-sm font-medium">{event.title}</span>
         {event.location ? (
           <span className="block truncate text-xs text-muted-foreground">{event.location}</span>
+        ) : null}
+        {sourceName ? (
+          <span className="block truncate text-[11px] text-muted-foreground/70">{sourceName}</span>
         ) : null}
       </span>
     </li>
