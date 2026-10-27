@@ -44,6 +44,23 @@ export interface Daybook {
   removeSource: (id: string) => void;
 }
 
+/**
+ * Legacy rows may lack `interval` (or hold a corrupt one). RFC 5545 defaults
+ * INTERVAL to 1 — the same fallback the edit dialog's toDraft applies — so
+ * normalize on load. Without this, nextDue() produces "NaN-NaN-NaN": the
+ * series vanishes from the day view after its anchor day, the badge reads
+ * "alle undefined Tage", and completing it poisons the stored due date.
+ */
+function normalizeRecurrence(r: Recurrence): Recurrence {
+  if (
+    (r.freq === 'daily' || r.freq === 'weekly' || r.freq === 'monthly') &&
+    (typeof r.interval !== 'number' || !Number.isFinite(r.interval) || r.interval < 1)
+  ) {
+    return { ...r, interval: 1 };
+  }
+  return r;
+}
+
 export function useDaybook(): Daybook {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sources, setSources] = useState<IcsSource[]>([]);
@@ -54,7 +71,7 @@ export function useDaybook(): Daybook {
     Promise.all([db.loadTasks(), db.loadSources()])
       .then(([loadedTasks, loadedSources]) => {
         if (!alive) return;
-        setTasks(loadedTasks);
+        setTasks(loadedTasks.map((t) => ({ ...t, recurrence: normalizeRecurrence(t.recurrence) })));
         setSources(loadedSources);
         setReady(true);
       })
