@@ -2,6 +2,14 @@
 
 Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
 
+- **Navigation:** vier Tabs — Kalender, Aufgaben, Kontakte, Einstellungen (Sidebar auf
+  Desktop, Tab-Leiste auf dem Handy). Einstellungen sind ein Tab, kein Overlay mehr.
+- **Ansichten:** Tag (Sektionen „Heute“/„Morgen“ mit Zähler und Zeitspalte), Woche und
+  Monat (Raster mit Inhalts-Punkten, ‹ › Monatsnavigation, „Heute“ und Agenda des
+  gewählten Tages). Umschaltung über das Segment-Control im Kalender.
+- **Kategorien:** `CATEGORIES` aus ICS wird gelesen; jede Kategorie bekommt eine
+  deterministische Farbe aus einer Acht-Farben-Palette, ohne Kategorie ein neutraler Punkt.
+- **Kontakte:** kleine lokale Liste (Name + optionale Notiz), anlegen/bearbeiten/löschen.
 - **Kalender:** read-only, erzeugt aus importierten ICS-Dateien (z. B. Tunia-Export).
   RRULE-Unterstützung: DAILY / WEEKLY (BYDAY) / MONTHLY / YEARLY mit INTERVAL, COUNT,
   UNTIL; EXDATE; RECURRENCE-ID-Overrides; STATUS:CANCELLED. UTC-Werte werden in die
@@ -12,7 +20,8 @@ Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
 - **Verknüpfung:** Die Tagesansicht zeigt zu jedem Kalendertag die Termine **und** die
   Spalte „Fällig an diesem Tag“ mit den Aufgaben dieses Datums.
 - **ICS-Export:** Aufgaben als VTODO (inkl. RRULE, Subtasks in DESCRIPTION).
-- **Persistenz:** IndexedDB (Fallback: In-Memory, falls IndexedDB fehlt). Reload-fest.
+- **Persistenz:** IndexedDB (DB v2, Stores tasks/sources/contacts; Fallback: In-Memory,
+  falls IndexedDB fehlt). Reload-fest.
 
 ## Entwicklung
 
