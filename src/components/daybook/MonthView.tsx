@@ -35,6 +35,8 @@ export interface MonthViewProps {
   onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
   onMoveTask: (id: string, bucket: Bucket) => void;
   onAddTaskForDay: (due: string) => void;
+  /** New id order of the day's list after a drop or an up/down move. */
+  onReorderTasks: (orderedIds: string[]) => void;
   /** Local calendar entries: create on the selected day, edit or delete. */
   onAddEventForDay: (day: string) => void;
   onEditEvent: (event: CalEvent) => void;
@@ -57,6 +59,7 @@ export function MonthView({
   onUpdateSubtasks,
   onMoveTask,
   onAddTaskForDay,
+  onReorderTasks,
   onAddEventForDay,
   onEditEvent,
   onRemoveEvent,
@@ -260,6 +263,7 @@ export function MonthView({
         onUpdateSubtasks={onUpdateSubtasks}
         onMove={onMoveTask}
         onAddTaskForDay={onAddTaskForDay}
+        onReorder={onReorderTasks}
       />
 
       <Button

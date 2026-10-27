@@ -1,9 +1,12 @@
 // Day-scoped task list, shared by the week (day) view and the month agenda:
-// heading with counter, "Anlegen" action, empty state, task cards.
+// heading with counter, "Anlegen" action, empty state, task cards — reorderable
+// via drag handle / up-down buttons.
 import { CalendarPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatDateShort } from '@/lib/date';
+import { orderForList } from '@/lib/tasks';
 import type { Bucket, Subtask, Task } from '@/lib/types';
+import { SortableList } from './SortableList';
 import { TaskCard } from './TaskCard';
 
 export interface DayTaskSectionProps {
@@ -19,6 +22,8 @@ export interface DayTaskSectionProps {
   onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
   onMove: (id: string, bucket: Bucket) => void;
   onAddTaskForDay: (due: string) => void;
+  /** New id order of the list after a drop or an up/down move. */
+  onReorder: (orderedIds: string[]) => void;
 }
 
 export function DayTaskSection({
@@ -32,14 +37,17 @@ export function DayTaskSection({
   onUpdateSubtasks,
   onMove,
   onAddTaskForDay,
+  onReorder,
 }: DayTaskSectionProps) {
+  const ordered = orderForList(tasks);
+
   return (
     <section aria-label={label} className="mt-4 space-y-2">
       <div className="flex items-center justify-between">
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {label}
-          {tasks.length > 0 ? (
-            <span className="ml-1.5 tracking-normal tabular-nums">{tasks.length}</span>
+          {ordered.length > 0 ? (
+            <span className="ml-1.5 tracking-normal tabular-nums">{ordered.length}</span>
           ) : null}
         </h4>
         <Button
@@ -52,15 +60,17 @@ export function DayTaskSection({
           Anlegen
         </Button>
       </div>
-      {tasks.length === 0 ? (
+      {ordered.length === 0 ? (
         <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
           Keine Aufgaben mit Fälligkeit an diesem Tag.
         </div>
       ) : (
-        <div className="space-y-2">
-          {tasks.map((task) => (
+        <SortableList
+          label={`${label} — Reihenfolge`}
+          tasks={ordered}
+          onReorder={onReorder}
+          renderCard={(task) => (
             <TaskCard
-              key={task.id}
               task={task}
               today={today}
               overdue={task.due !== null && task.due < today && !task.done}
@@ -70,8 +80,8 @@ export function DayTaskSection({
               onUpdateSubtasks={onUpdateSubtasks}
               onMove={onMove}
             />
-          ))}
-        </div>
+          )}
+        />
       )}
     </section>
   );

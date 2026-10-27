@@ -30,6 +30,12 @@ export interface Task {
   updatedAt: number;
   /** ICS UID when the task was imported from a VTODO — dedupes re-imports. */
   icsUid?: string;
+  /**
+   * Manual rank inside its bucket list (drag & drop / up-down buttons).
+   * Missing = never moved: sorts after ranked tasks, then by creation time.
+   * The overdue block ignores it and stays due-date sorted.
+   */
+  position?: number;
 }
 
 /**

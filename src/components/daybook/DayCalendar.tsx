@@ -29,6 +29,8 @@ export interface DayCalendarProps {
   onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
   onMoveTask: (id: string, bucket: 'today' | 'tomorrow' | 'someday') => void;
   onAddTaskForDay: (due: string) => void;
+  /** New id order of a list after a drop or an up/down move. */
+  onReorderTasks: (orderedIds: string[]) => void;
   /** Local calendar entries: create on a day, edit or delete an existing one. */
   onAddEventForDay: (day: string) => void;
   onEditEvent: (event: CalEvent) => void;
@@ -48,6 +50,7 @@ export function DayCalendar({
   onUpdateSubtasks,
   onMoveTask,
   onAddTaskForDay,
+  onReorderTasks,
   onAddEventForDay,
   onEditEvent,
   onRemoveEvent,
@@ -221,6 +224,7 @@ export function DayCalendar({
         onUpdateSubtasks={onUpdateSubtasks}
         onMove={onMoveTask}
         onAddTaskForDay={onAddTaskForDay}
+        onReorder={onReorderTasks}
       />
     </section>
   );

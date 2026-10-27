@@ -19,6 +19,9 @@ Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
 - **Aufgaben:** Heute / Morgen / Irgendwann, Subtasks, Wiederholung (täglich, wöchentlich
   mit Wochentagen, Mo–Fr, monatlich — jeweils mit Intervall). Beim Abhaken rückt eine
   wiederkehrende Aufgabe zur nächsten Fälligkeit. Überfällige bleiben in „Heute“.
+- **Reihenfolge:** Aufgaben einer Liste sind frei sortierbar (Ziehgriff am Rand oder
+  ↑/↓-Buttons), die Position wird lokal gespeichert. Neue Aufgaben landen am Ende ihrer
+  Liste. Der rote Überfällig-Block bleibt oben und fest nach Fälligkeit sortiert.
 - **Verknüpfung:** Die Tagesansicht zeigt zu jedem Kalendertag die Termine **und** die
   Spalte „Fällig an diesem Tag“ mit den Aufgaben dieses Datums.
 - **ICS-Export:** Aufgaben als VTODO (inkl. RRULE, Subtasks in DESCRIPTION).

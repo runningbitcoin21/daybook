@@ -6,6 +6,7 @@ import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
 import { addDays, todayISO } from '@/lib/date';
 import { parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
+import { nextPosition, ranksFor } from '@/lib/tasks';
 import { newId, type Bucket, type IcsSource, type ManualEvent, type Recurrence, type Subtask, type Task } from '@/lib/types';
 
 export function dueForBucket(bucket: Bucket, todayIso: string): string | null {
@@ -51,6 +52,8 @@ export interface Daybook {
   toggleTaskDone: (task: Task) => void;
   setSubtasks: (id: string, subtasks: Subtask[]) => void;
   moveTask: (id: string, bucket: Bucket) => void;
+  /** Writes manual ranks for a dropped list (ids in their new order). */
+  reorderTasks: (orderedIds: string[]) => void;
   addEvent: (input: NewEventInput) => ManualEvent;
   updateEvent: (id: string, patch: Partial<Omit<ManualEvent, 'id' | 'createdAt'>>) => void;
   removeEvent: (id: string) => void;
@@ -107,6 +110,11 @@ export function useDaybook(): Daybook {
   const addTask = useCallback(
     (input: NewTaskInput): Task => {
       const now = Date.now();
+      // New tasks land at the end of their bucket's manual order.
+      const bucket = bucketForDue(input.due ?? null, todayISO());
+      const siblings = tasks.filter(
+        (t) => bucketForDue(t.due, todayISO()) === bucket,
+      );
       const task: Task = {
         id: newId(),
         title: input.title.trim(),
@@ -118,12 +126,13 @@ export function useDaybook(): Daybook {
         completedAt: null,
         createdAt: now,
         updatedAt: now,
+        position: nextPosition(siblings),
       };
       setTasks((prev) => [...prev, task]);
       persistTask(task);
       return task;
     },
-    [persistTask],
+    [persistTask, tasks],
   );
 
   const updateTask = useCallback(
@@ -176,6 +185,22 @@ export function useDaybook(): Daybook {
       updateTask(id, { due: dueForBucket(bucket, todayISO()) });
     },
     [updateTask],
+  );
+
+  const reorderTasks = useCallback(
+    (orderedIds: string[]) => {
+      const ranks = ranksFor(orderedIds);
+      setTasks((prev) => {
+        const next = prev.map((task) =>
+          ranks.has(task.id)
+            ? { ...task, position: ranks.get(task.id), updatedAt: Date.now() }
+            : task,
+        );
+        for (const task of next) if (ranks.has(task.id)) persistTask(task);
+        return next;
+      });
+    },
+    [persistTask],
   );
 
   const importIcs = useCallback(
@@ -277,6 +302,7 @@ export function useDaybook(): Daybook {
     toggleTaskDone,
     setSubtasks,
     moveTask,
+    reorderTasks,
     addEvent,
     updateEvent,
     removeEvent,

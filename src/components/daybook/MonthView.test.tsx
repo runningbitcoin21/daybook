@@ -61,6 +61,7 @@ function renderMonth(over: Partial<Parameters<typeof MonthView>[0]> = {}) {
       onUpdateSubtasks={vi.fn()}
       onMoveTask={vi.fn()}
       onAddTaskForDay={vi.fn()}
+      onReorderTasks={vi.fn()}
       onAddEventForDay={vi.fn()}
       onEditEvent={vi.fn()}
       onRemoveEvent={vi.fn()}

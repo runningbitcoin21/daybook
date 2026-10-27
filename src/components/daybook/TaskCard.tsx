@@ -93,7 +93,10 @@ export function TaskCard({
           className="min-w-0 flex-1 text-left"
           aria-label={`${task.title} bearbeiten`}
         >
-          <span className={cn('block truncate font-medium', task.done && 'line-through text-muted-foreground')}>
+          <span
+            data-testid="task-title"
+            className={cn('block truncate font-medium', task.done && 'line-through text-muted-foreground')}
+          >
             {task.title}
           </span>
           {task.notes ? (

@@ -310,6 +310,7 @@ const Index = () => {
                     onUpdateSubtasks={handleUpdateSubtasks}
                     onMoveTask={daybook.moveTask}
                     onAddTaskForDay={(due) => openNew(due)}
+                    onReorderTasks={daybook.reorderTasks}
                     onAddEventForDay={openNewEvent}
                     onEditEvent={openEditEvent}
                     onRemoveEvent={handleRemoveEvent}
@@ -329,6 +330,7 @@ const Index = () => {
                     onUpdateSubtasks={handleUpdateSubtasks}
                     onMoveTask={daybook.moveTask}
                     onAddTaskForDay={(due) => openNew(due)}
+                    onReorderTasks={daybook.reorderTasks}
                     onAddEventForDay={openNewEvent}
                     onEditEvent={openEditEvent}
                     onRemoveEvent={handleRemoveEvent}
@@ -351,6 +353,7 @@ const Index = () => {
                   onRemove={daybook.removeTask}
                   onUpdateSubtasks={handleUpdateSubtasks}
                   onMove={daybook.moveTask}
+                  onReorder={daybook.reorderTasks}
                 />
                 <button
                   type="button"
