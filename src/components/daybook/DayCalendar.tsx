@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, tasksDueOn } from '@/lib/calendar';
@@ -10,7 +10,7 @@ import {
   startOfWeekISO,
   todayISO,
 } from '@/lib/date';
-import type { CalEvent, IcsSource, Subtask, Task } from '@/lib/types';
+import { MANUAL_SOURCE_ID, type CalEvent, type IcsSource, type Subtask, type Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
 import { DayTaskSection } from './DayTaskSection';
@@ -29,6 +29,10 @@ export interface DayCalendarProps {
   onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
   onMoveTask: (id: string, bucket: 'today' | 'tomorrow' | 'someday') => void;
   onAddTaskForDay: (due: string) => void;
+  /** Local calendar entries: create on a day, edit or delete an existing one. */
+  onAddEventForDay: (day: string) => void;
+  onEditEvent: (event: CalEvent) => void;
+  onRemoveEvent: (event: CalEvent) => void;
 }
 
 export function DayCalendar({
@@ -44,6 +48,9 @@ export function DayCalendar({
   onUpdateSubtasks,
   onMoveTask,
   onAddTaskForDay,
+  onAddEventForDay,
+  onEditEvent,
+  onRemoveEvent,
 }: DayCalendarProps) {
   const weekStart = startOfWeekISO(selectedDay);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
@@ -64,7 +71,10 @@ export function DayCalendar({
     selectedDay === today
       ? overdueTasks(tasks, today).filter((t) => !dayTasks.some((d) => d.id === t.id))
       : [];
-  const sourceName = (id: string) => sources.find((s) => s.id === id)?.name ?? 'Kalender';
+  const sourceName = (id: string) => {
+    if (id === MANUAL_SOURCE_ID) return 'Eigener Termin';
+    return sources.find((s) => s.id === id)?.name ?? 'Kalender';
+  };
 
   const weekdayHeads = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
@@ -72,7 +82,7 @@ export function DayCalendar({
     <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
       <div className="mb-3">
         <h2 className="text-base font-semibold tracking-tight">Kalender</h2>
-        <p className="hidden text-xs text-muted-foreground sm:block">read-only aus ICS</p>
+        <p className="hidden text-xs text-muted-foreground sm:block">ICS-Import und eigene Termine</p>
       </div>
 
       <div className="mb-3 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
@@ -150,11 +160,23 @@ export function DayCalendar({
           { label: nextLabel, iso: nextDay, list: nextEvents },
         ].map((section) => (
           <section key={section.label} aria-label={section.label} className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {section.label} · <span className="tabular-nums">{section.list.length}</span>
               </h4>
-              <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 px-2 text-xs"
+                  onClick={() => onAddEventForDay(section.iso)}
+                  aria-label={`Termin am ${formatDateShort(section.iso)} anlegen`}
+                >
+                  <CalendarPlus className="size-4" aria-hidden="true" />
+                  Neuer Termin
+                </Button>
+              </div>
             </div>
             {section.list.length === 0 ? (
               <div className="rounded-xl border border-dashed px-4 py-3 text-center text-sm text-muted-foreground">
@@ -163,7 +185,13 @@ export function DayCalendar({
             ) : (
               <ul className="space-y-1.5">
                 {section.list.map((ev: CalEvent) => (
-                  <AgendaEventRow key={ev.key} event={ev} sourceName={sourceName(ev.sourceId)} />
+                  <AgendaEventRow
+                    key={ev.key}
+                    event={ev}
+                    sourceName={sourceName(ev.sourceId)}
+                    onEditEvent={onEditEvent}
+                    onRemoveEvent={onRemoveEvent}
+                  />
                 ))}
               </ul>
             )}

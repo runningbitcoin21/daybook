@@ -1,6 +1,9 @@
 // One agenda row: time column, category dot, title, category label.
 // Shared by the month agenda and the day view's Heute/Morgen sections so both
-// read exactly alike (round-11 reference layout).
+// read exactly alike (round-11 reference layout). Manual entries carry their
+// own edit/delete actions — imported ICS rows stay read-only.
+import { Pencil, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { categoryDotClass, categoryLabelClass } from '@/lib/category';
 import { eventTimeLabel } from '@/lib/date';
 import type { CalEvent } from '@/lib/types';
@@ -10,12 +13,16 @@ export interface AgendaEventRowProps {
   event: CalEvent;
   /** Source calendar name, shown as small trailing text when known. */
   sourceName?: string;
+  /** Present for manual entries only. */
+  onEditEvent?: (event: CalEvent) => void;
+  onRemoveEvent?: (event: CalEvent) => void;
 }
 
-export function AgendaEventRow({ event, sourceName }: AgendaEventRowProps) {
+export function AgendaEventRow({ event, sourceName, onEditEvent, onRemoveEvent }: AgendaEventRowProps) {
   return (
     <li
       data-testid="agenda-event"
+      data-manual={event.manual ? 'true' : undefined}
       className="flex items-start gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
     >
       <span className="w-16 shrink-0 pt-px text-xs tabular-nums text-muted-foreground sm:w-20 sm:text-sm">
@@ -41,10 +48,39 @@ export function AgendaEventRow({ event, sourceName }: AgendaEventRowProps) {
         {event.location ? (
           <span className="block truncate text-xs text-muted-foreground">{event.location}</span>
         ) : null}
+        {event.description ? (
+          <span className="block truncate text-xs text-muted-foreground">{event.description}</span>
+        ) : null}
         {sourceName ? (
           <span className="block truncate text-[11px] text-muted-foreground/70">{sourceName}</span>
         ) : null}
       </span>
+      {event.manual ? (
+        <span className="flex shrink-0 items-center">
+          {onEditEvent ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9"
+              onClick={() => onEditEvent(event)}
+              aria-label={`Termin ${event.title} bearbeiten`}
+            >
+              <Pencil className="size-3.5" />
+            </Button>
+          ) : null}
+          {onRemoveEvent ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9 text-muted-foreground hover:text-destructive"
+              onClick={() => onRemoveEvent(event)}
+              aria-label={`Termin ${event.title} löschen`}
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          ) : null}
+        </span>
+      ) : null}
     </li>
   );
 }

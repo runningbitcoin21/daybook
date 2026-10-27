@@ -43,6 +43,9 @@ function renderDay(selectedDay: string, tasks: Task[]) {
       onUpdateSubtasks={vi.fn()}
       onMoveTask={vi.fn()}
       onAddTaskForDay={vi.fn()}
+      onAddEventForDay={vi.fn()}
+      onEditEvent={vi.fn()}
+      onRemoveEvent={vi.fn()}
     />,
   );
 }
@@ -138,6 +141,9 @@ it('toggles an overdue task from the block', () => {
       onUpdateSubtasks={vi.fn()}
       onMoveTask={vi.fn()}
       onAddTaskForDay={vi.fn()}
+      onAddEventForDay={vi.fn()}
+      onEditEvent={vi.fn()}
+      onRemoveEvent={vi.fn()}
     />,
   );
 

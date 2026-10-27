@@ -2,7 +2,7 @@
 // ‹ › month navigation plus "Heute", and the selected day's agenda right
 // below the grid (time column, dot, title, category label).
 import { useMemo } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, taskOccurrences, tasksDueOn } from '@/lib/calendar';
 import {
@@ -35,6 +35,10 @@ export interface MonthViewProps {
   onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
   onMoveTask: (id: string, bucket: Bucket) => void;
   onAddTaskForDay: (due: string) => void;
+  /** Local calendar entries: create on the selected day, edit or delete. */
+  onAddEventForDay: (day: string) => void;
+  onEditEvent: (event: CalEvent) => void;
+  onRemoveEvent: (event: CalEvent) => void;
 }
 
 const WEEKDAY_HEADS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -53,6 +57,9 @@ export function MonthView({
   onUpdateSubtasks,
   onMoveTask,
   onAddTaskForDay,
+  onAddEventForDay,
+  onEditEvent,
+  onRemoveEvent,
 }: MonthViewProps) {
   const monthIso = isoFromParts(month.y, month.m, 1);
   const gridDays = useMemo(() => monthGrid(monthIso), [monthIso]);
@@ -199,9 +206,21 @@ export function MonthView({
         {/* Same top-to-bottom order as the day view: events, then the red
             overdue backlog, then the tasks due on this day. */}
         <section aria-label="Termine" className="space-y-2">
-          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Termine · <span className="tabular-nums">{dayEvents.length}</span>
-          </h4>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Termine · <span className="tabular-nums">{dayEvents.length}</span>
+            </h4>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2 text-xs"
+              onClick={() => onAddEventForDay(selectedDay)}
+              aria-label={`Termin am ${formatDateLong(selectedDay)} anlegen`}
+            >
+              <CalendarPlus className="size-4" aria-hidden="true" />
+              Neuer Termin
+            </Button>
+          </div>
           {dayEvents.length === 0 ? (
             <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground">
               Keine Termine an diesem Tag.
@@ -209,7 +228,12 @@ export function MonthView({
           ) : (
             <ul className="space-y-1.5">
               {dayEvents.map((ev) => (
-                <AgendaEventRow key={ev.key} event={ev} />
+                <AgendaEventRow
+                  key={ev.key}
+                  event={ev}
+                  onEditEvent={onEditEvent}
+                  onRemoveEvent={onRemoveEvent}
+                />
               ))}
             </ul>
           )}

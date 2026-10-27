@@ -1,18 +1,20 @@
 // Local persistence via IndexedDB. When IndexedDB is unavailable (jsdom test
 // environment), an in-memory fallback keeps the app functional.
-import type { Contact, IcsSource, Task } from './types';
+import type { Contact, IcsSource, ManualEvent, Task } from './types';
 
 const DB_NAME = 'daybook';
-// v2 adds the contacts store; the upgrade path only ever creates what is
-// missing, so existing task/source data survives untouched.
-const DB_VERSION = 2;
+// v3 adds the manual-events store; the upgrade path only ever creates what is
+// missing, so existing task/source/contact data survives untouched.
+const DB_VERSION = 3;
 const TASK_STORE = 'tasks';
 const SOURCE_STORE = 'sources';
 const CONTACT_STORE = 'contacts';
+const EVENT_STORE = 'events';
 
 const memTasks = new Map<string, Task>();
 const memSources = new Map<string, IcsSource>();
 const memContacts = new Map<string, Contact>();
+const memEvents = new Map<string, ManualEvent>();
 
 function hasIdb(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -35,6 +37,9 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(CONTACT_STORE)) {
           db.createObjectStore(CONTACT_STORE, { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains(EVENT_STORE)) {
+          db.createObjectStore(EVENT_STORE, { keyPath: 'id' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('IndexedDB konnte nicht geöffnet werden'));
@@ -50,7 +55,7 @@ function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function put(store: string, value: Task | IcsSource | Contact): Promise<void> {
+async function put(store: string, value: Task | IcsSource | Contact | ManualEvent): Promise<void> {
   const db = await openDb();
   await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).put(value));
 }
@@ -138,4 +143,27 @@ export async function deleteContact(id: string): Promise<void> {
     return;
   }
   await del(CONTACT_STORE, id);
+}
+
+// --- Manual events -----------------------------------------------------------
+
+export async function loadManualEvents(): Promise<ManualEvent[]> {
+  if (!hasIdb()) return [...memEvents.values()];
+  return getAll<ManualEvent>(EVENT_STORE);
+}
+
+export async function saveManualEvent(event: ManualEvent): Promise<void> {
+  if (!hasIdb()) {
+    memEvents.set(event.id, event);
+    return;
+  }
+  await put(EVENT_STORE, event);
+}
+
+export async function deleteManualEvent(id: string): Promise<void> {
+  if (!hasIdb()) {
+    memEvents.delete(id);
+    return;
+  }
+  await del(EVENT_STORE, id);
 }

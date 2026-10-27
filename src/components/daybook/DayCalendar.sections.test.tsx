@@ -59,6 +59,9 @@ function renderDay(over: Partial<Parameters<typeof DayCalendar>[0]> = {}) {
     onUpdateSubtasks: vi.fn(),
     onMoveTask: vi.fn(),
     onAddTaskForDay: vi.fn(),
+    onAddEventForDay: vi.fn(),
+    onEditEvent: vi.fn(),
+    onRemoveEvent: vi.fn(),
     ...over,
   };
   render(<DayCalendar {...props} />);

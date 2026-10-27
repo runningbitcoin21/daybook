@@ -6,7 +6,7 @@ import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
 import { addDays, todayISO } from '@/lib/date';
 import { parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
-import { newId, type Bucket, type IcsSource, type Recurrence, type Subtask, type Task } from '@/lib/types';
+import { newId, type Bucket, type IcsSource, type ManualEvent, type Recurrence, type Subtask, type Task } from '@/lib/types';
 
 export function dueForBucket(bucket: Bucket, todayIso: string): string | null {
   if (bucket === 'today') return todayIso;
@@ -29,10 +29,21 @@ export interface NewTaskInput {
   recurrence?: Recurrence;
 }
 
+export interface NewEventInput {
+  title: string;
+  date: string;
+  allDay: boolean;
+  startTime: string | null;
+  endTime: string | null;
+  category?: string;
+  notes?: string;
+}
+
 export interface Daybook {
   ready: boolean;
   tasks: Task[];
   sources: IcsSource[];
+  manualEvents: ManualEvent[];
   calendar: BuiltCalendar;
   addTask: (input: NewTaskInput) => Task;
   updateTask: (id: string, patch: Partial<Omit<Task, 'id' | 'createdAt'>>) => void;
@@ -40,6 +51,9 @@ export interface Daybook {
   toggleTaskDone: (task: Task) => void;
   setSubtasks: (id: string, subtasks: Subtask[]) => void;
   moveTask: (id: string, bucket: Bucket) => void;
+  addEvent: (input: NewEventInput) => ManualEvent;
+  updateEvent: (id: string, patch: Partial<Omit<ManualEvent, 'id' | 'createdAt'>>) => void;
+  removeEvent: (id: string) => void;
   importIcs: (name: string, raw: string) => Promise<string[]>;
   removeSource: (id: string) => void;
 }
@@ -64,15 +78,17 @@ function normalizeRecurrence(r: Recurrence): Recurrence {
 export function useDaybook(): Daybook {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sources, setSources] = useState<IcsSource[]>([]);
+  const [manualEvents, setManualEvents] = useState<ManualEvent[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([db.loadTasks(), db.loadSources()])
-      .then(([loadedTasks, loadedSources]) => {
+    Promise.all([db.loadTasks(), db.loadSources(), db.loadManualEvents()])
+      .then(([loadedTasks, loadedSources, loadedEvents]) => {
         if (!alive) return;
         setTasks(loadedTasks.map((t) => ({ ...t, recurrence: normalizeRecurrence(t.recurrence) })));
         setSources(loadedSources);
+        setManualEvents(loadedEvents);
         setReady(true);
       })
       .catch((err) => {
@@ -204,12 +220,56 @@ export function useDaybook(): Daybook {
     db.deleteSource(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
   }, []);
 
-  const calendar = useMemo(() => buildCalendar(sources), [sources]);
+  const persistEvent = useCallback((event: ManualEvent) => {
+    db.saveManualEvent(event).catch((err) => console.error('daybook: Termin speichern fehlgeschlagen', err));
+  }, []);
+
+  const addEvent = useCallback(
+    (input: NewEventInput): ManualEvent => {
+      const now = Date.now();
+      const event: ManualEvent = {
+        id: newId(),
+        title: input.title.trim(),
+        date: input.date,
+        allDay: input.allDay,
+        startTime: input.allDay ? null : (input.startTime ?? '09:00'),
+        endTime: input.allDay ? null : (input.endTime ?? null),
+        category: input.category?.trim() ?? '',
+        notes: input.notes ?? '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      setManualEvents((prev) => [...prev, event]);
+      persistEvent(event);
+      return event;
+    },
+    [persistEvent],
+  );
+
+  const updateEvent = useCallback(
+    (id: string, patch: Partial<Omit<ManualEvent, 'id' | 'createdAt'>>) => {
+      setManualEvents((prev) => {
+        const next = prev.map((e) => (e.id === id ? { ...e, ...patch, updatedAt: Date.now() } : e));
+        const updated = next.find((e) => e.id === id);
+        if (updated) persistEvent(updated);
+        return next;
+      });
+    },
+    [persistEvent],
+  );
+
+  const removeEvent = useCallback((id: string) => {
+    setManualEvents((prev) => prev.filter((e) => e.id !== id));
+    db.deleteManualEvent(id).catch((err) => console.error('daybook: Termin löschen fehlgeschlagen', err));
+  }, []);
+
+  const calendar = useMemo(() => buildCalendar(sources, manualEvents), [sources, manualEvents]);
 
   return {
     ready,
     tasks,
     sources,
+    manualEvents,
     calendar,
     addTask,
     updateTask,
@@ -217,6 +277,9 @@ export function useDaybook(): Daybook {
     toggleTaskDone,
     setSubtasks,
     moveTask,
+    addEvent,
+    updateEvent,
+    removeEvent,
     importIcs,
     removeSource,
   };

@@ -3,6 +3,7 @@ import { useSeoMeta } from '@unhead/react';
 import { CalendarDays, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
 import { ContactsPanel } from '@/components/daybook/ContactsPanel';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
+import { EventDialog, type EventDraft } from '@/components/daybook/EventDialog';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
@@ -16,7 +17,7 @@ import { useToast } from '@/hooks/useToast';
 import { monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
 import { filterCompleted } from '@/lib/tasks';
-import type { Recurrence, Subtask, Task } from '@/lib/types';
+import type { CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface DialogDraft {
@@ -77,6 +78,48 @@ const Index = () => {
     setDialogDue(due);
     setDialogOpen(true);
   };
+
+  // Manual calendar entries (own local events, separate from the ICS import).
+  const [eventDialogOpen, setEventDialogOpen] = useState(false);
+  const [eventDialogId, setEventDialogId] = useState<string | null>(null);
+  const [eventDefaultDate, setEventDefaultDate] = useState(today);
+
+  const openNewEvent = (day: string) => {
+    setEventDialogId(null);
+    setEventDefaultDate(day);
+    setEventDialogOpen(true);
+  };
+
+  const openEditEvent = (event: CalEvent) => {
+    setEventDialogId(event.uid);
+    setEventDialogOpen(true);
+  };
+
+  const handleSaveEvent = (draft: EventDraft) => {
+    const payload = {
+      title: draft.title,
+      date: draft.date,
+      allDay: draft.allDay,
+      startTime: draft.allDay ? null : draft.startTime || null,
+      endTime: draft.allDay ? null : draft.endTime || null,
+      category: draft.category,
+      notes: draft.notes,
+    };
+    if (eventDialogId) {
+      daybook.updateEvent(eventDialogId, payload);
+    } else {
+      daybook.addEvent(payload);
+    }
+    // Follow the entry to its day so the saved result is visible immediately.
+    selectDay(draft.date);
+  };
+
+  const handleRemoveEvent = (event: CalEvent) => {
+    daybook.removeEvent(event.uid);
+  };
+
+  const editedEvent: ManualEvent | null =
+    daybook.manualEvents.find((entry) => entry.id === eventDialogId) ?? null;
 
   const selectPane = (pane: Pane) => {
     setActivePane(pane);
@@ -267,6 +310,9 @@ const Index = () => {
                     onUpdateSubtasks={handleUpdateSubtasks}
                     onMoveTask={daybook.moveTask}
                     onAddTaskForDay={(due) => openNew(due)}
+                    onAddEventForDay={openNewEvent}
+                    onEditEvent={openEditEvent}
+                    onRemoveEvent={handleRemoveEvent}
                   />
                 ) : (
                   <MonthView
@@ -283,6 +329,9 @@ const Index = () => {
                     onUpdateSubtasks={handleUpdateSubtasks}
                     onMoveTask={daybook.moveTask}
                     onAddTaskForDay={(due) => openNew(due)}
+                    onAddEventForDay={openNewEvent}
+                    onEditEvent={openEditEvent}
+                    onRemoveEvent={handleRemoveEvent}
                   />
                 )}
               </div>
@@ -388,6 +437,17 @@ const Index = () => {
           onOpenChange={setDialogOpen}
           onSave={handleSave}
           onRemove={daybook.removeTask}
+        />
+      ) : null}
+
+      {eventDialogOpen ? (
+        <EventDialog
+          open
+          event={editedEvent}
+          defaultDate={eventDefaultDate}
+          onOpenChange={setEventDialogOpen}
+          onSave={handleSaveEvent}
+          onRemove={daybook.removeEvent}
         />
       ) : null}
     </div>

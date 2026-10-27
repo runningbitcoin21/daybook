@@ -1,6 +1,7 @@
 // Derives the day-view calendar from uploaded ICS sources and expands task
 // recurrence over the visible period.
-import type { Bucket, CalEvent, IcsSource, Task } from './types';
+import type { Bucket, CalEvent, IcsSource, ManualEvent, Task } from './types';
+import { MANUAL_SOURCE_ID } from './types';
 import { addDays, todayISO } from './date';
 import { expandEvents, parseIcs, type ParsedEvent } from './ics';
 import { nextDue } from './recurrence';
@@ -10,8 +11,28 @@ export interface BuiltCalendar {
   warnings: string[];
 }
 
+/** One manual entry as a display event (all-day entries span the whole day). */
+export function manualEventToCalEvent(event: ManualEvent): CalEvent {
+  const timed = !event.allDay && event.startTime !== null;
+  const start = timed ? `${event.date}T${event.startTime}` : event.date;
+  const end = timed ? (event.endTime ? `${event.date}T${event.endTime}` : null) : addDays(event.date, 1);
+  return {
+    key: `${MANUAL_SOURCE_ID}-${event.id}`,
+    uid: event.id,
+    title: event.title,
+    start,
+    end,
+    allDay: !timed,
+    location: '',
+    description: event.notes,
+    sourceId: MANUAL_SOURCE_ID,
+    categories: event.category.trim() ? [event.category.trim()] : [],
+    manual: true,
+  };
+}
+
 /** Parse every source and expand occurrences over a rolling horizon. */
-export function buildCalendar(sources: IcsSource[]): BuiltCalendar {
+export function buildCalendar(sources: IcsSource[], manualEvents: ManualEvent[] = []): BuiltCalendar {
   const events: CalEvent[] = [];
   const warnings: string[] = [];
   const from = addDays(todayISO(), -60);
@@ -56,6 +77,13 @@ export function buildCalendar(sources: IcsSource[]): BuiltCalendar {
     warnings.push(
       `${superseded} Termin(e) aus älteren Importen mit doppelter UID übersprungen — die neueste Version gilt.`,
     );
+  }
+
+  // Manual entries are appended last: they never compete with ICS UIDs and
+  // stay editable in place. Outside the horizon they cannot be reached anyway.
+  for (const manual of manualEvents) {
+    if (manual.date < from || manual.date > to) continue;
+    events.push(manualEventToCalEvent(manual));
   }
   return { events, warnings };
 }

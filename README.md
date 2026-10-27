@@ -10,7 +10,9 @@ Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
 - **Kategorien:** `CATEGORIES` aus ICS wird gelesen; jede Kategorie bekommt eine
   deterministische Farbe aus einer Acht-Farben-Palette, ohne Kategorie ein neutraler Punkt.
 - **Kontakte:** kleine lokale Liste (Name + optionale Notiz), anlegen/bearbeiten/löschen.
-- **Kalender:** read-only, erzeugt aus importierten ICS-Dateien (z. B. Tunia-Export).
+- **Kalender:** Importierte ICS-Dateien (z. B. Tunia-Export) plus eigene Termine.
+  Eigene Termine („Neuer Termin“ in Tages- und Monatsansicht) liegen lokal in IndexedDB und
+  sind dort bearbeit- und löschbar; ICS-Quellen bleiben read-only und unberührt.
   RRULE-Unterstützung: DAILY / WEEKLY (BYDAY) / MONTHLY / YEARLY mit INTERVAL, COUNT,
   UNTIL; EXDATE; RECURRENCE-ID-Overrides; STATUS:CANCELLED. UTC-Werte werden in die
   lokale Wandzeit konvertiert, TZID-/floating-Werte bleiben Wandzeit (keine TZ-Datenbank).
@@ -20,7 +22,7 @@ Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
 - **Verknüpfung:** Die Tagesansicht zeigt zu jedem Kalendertag die Termine **und** die
   Spalte „Fällig an diesem Tag“ mit den Aufgaben dieses Datums.
 - **ICS-Export:** Aufgaben als VTODO (inkl. RRULE, Subtasks in DESCRIPTION).
-- **Persistenz:** IndexedDB (DB v2, Stores tasks/sources/contacts; Fallback: In-Memory,
+- **Persistenz:** IndexedDB (DB v3, Stores tasks/sources/contacts/events; Fallback: In-Memory,
   falls IndexedDB fehlt). Reload-fest.
 
 ## Entwicklung

@@ -11,7 +11,7 @@ import {
 } from './calendar';
 import { addDays, todayISO, weekdayOf } from './date';
 import { parseIcs, todoToTask } from './ics';
-import type { Task } from './types';
+import { MANUAL_SOURCE_ID, type ManualEvent, type Task } from './types';
 
 function task(over: Partial<Task> = {}): Task {
   return {
@@ -379,5 +379,83 @@ describe('buildCalendar → eventsOnDay (day view)', () => {
     expect(eventsOnDay(events, addDays(start, 1)).map((e) => e.title)).toEqual(['Konferenz']);
     expect(eventsOnDay(events, addDays(start, 2)).map((e) => e.title)).toEqual(['Konferenz']);
     expect(eventsOnDay(events, addDays(start, 3))).toEqual([]); // DTEND exclusive
+  });
+});
+
+describe('manual events merge into the derived calendar', () => {
+  it('appends manual entries with their own source and never touches ICS rows', () => {
+    const day = addDays(todayISO(), 2);
+    const manual: ManualEvent = {
+      id: 'm1',
+      title: 'Eigener Eintrag',
+      date: day,
+      startTime: '08:15',
+      endTime: null,
+      allDay: false,
+      category: 'Privat',
+      notes: 'Notiz',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const source = {
+      id: 's1',
+      name: 'Test',
+      raw: ics([vevent(['UID:i1', 'SUMMARY:Importiert', `DTSTART:${basic(day)}T090000`])]),
+      uploadedAt: 0,
+    };
+
+    const { events, warnings } = buildCalendar([source], [manual]);
+    const onDay = eventsOnDay(events, day);
+    expect(onDay.map((e) => `${e.start} ${e.title}`)).toEqual([
+      `${day}T08:15 Eigener Eintrag`,
+      `${day}T09:00 Importiert`,
+    ]);
+    const own = onDay[0];
+    expect(own.manual).toBe(true);
+    expect(own.sourceId).toBe(MANUAL_SOURCE_ID);
+    expect(own.categories).toEqual(['Privat']);
+    expect(own.description).toBe('Notiz');
+    // Same UID/collision safety: the ICS row keeps its own id and stays non-manual.
+    expect(onDay[1].manual).toBeUndefined();
+    expect(onDay[1].sourceId).toBe('s1');
+    expect(warnings).toEqual([]);
+  });
+
+  it('spans an all-day manual entry over exactly one day', () => {
+    const day = addDays(todayISO(), 3);
+    const manual: ManualEvent = {
+      id: 'm2',
+      title: 'Ganztägig',
+      date: day,
+      startTime: null,
+      endTime: null,
+      allDay: true,
+      category: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const { events } = buildCalendar([], [manual]);
+    const own = eventsOnDay(events, day)[0];
+    expect(own.start).toBe(day);
+    expect(own.end).toBe(addDays(day, 1));
+    expect(own.allDay).toBe(true);
+    expect(eventsOnDay(events, addDays(day, 1))).toEqual([]);
+  });
+
+  it('drops manual entries outside the rolling horizon', () => {
+    const manual: ManualEvent = {
+      id: 'm3',
+      title: 'Alt',
+      date: addDays(todayISO(), -400),
+      startTime: '10:00',
+      endTime: null,
+      allDay: false,
+      category: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    expect(buildCalendar([], [manual]).events).toEqual([]);
   });
 });

@@ -32,6 +32,30 @@ export interface Task {
   icsUid?: string;
 }
 
+/**
+ * A locally created calendar entry (no ICS source). Manual events are merged
+ * into the derived calendar and can be edited and deleted in place — the
+ * imported ICS sources stay untouched.
+ */
+export interface ManualEvent {
+  id: string;
+  title: string;
+  /** 'YYYY-MM-DD' — the day the entry sits on. */
+  date: string;
+  /** 'HH:mm' wall time; null for all-day entries. */
+  startTime: string | null;
+  endTime: string | null;
+  allDay: boolean;
+  /** Optional single category (same palette as ICS CATEGORIES). */
+  category: string;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Source id under which manual events reach the views (never an ICS source). */
+export const MANUAL_SOURCE_ID = 'manual';
+
 /** One concrete occurrence of a calendar event (expanded from ICS). */
 export interface CalEvent {
   /** Unique per occurrence: '<uid>#<start>'. */
@@ -48,6 +72,8 @@ export interface CalEvent {
   sourceId: string;
   /** CATEGORIES of the source event (may be empty). */
   categories: string[];
+  /** Locally created entry (editable) rather than a read-only ICS event. */
+  manual?: boolean;
 }
 
 /** A locally kept contact — name plus an optional note, nothing else. */
