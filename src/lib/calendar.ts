@@ -2,7 +2,7 @@
 // recurrence over the visible period.
 import type { Bucket, CalEvent, IcsSource, Task } from './types';
 import { addDays, todayISO } from './date';
-import { expandEvents, parseIcs } from './ics';
+import { expandEvents, parseIcs, type ParsedEvent } from './ics';
 import { nextDue } from './recurrence';
 
 export interface BuiltCalendar {
@@ -16,11 +16,46 @@ export function buildCalendar(sources: IcsSource[]): BuiltCalendar {
   const warnings: string[] = [];
   const from = addDays(todayISO(), -60);
   const to = addDays(todayISO(), 400);
+
+  // Parse every source up front. RFC 5545 UIDs are globally unique: when the
+  // same series appears in several uploads (e.g. a re-imported export whose
+  // recurrence changed), only the most recently uploaded version is expanded.
+  // Expanding both versions would UNION their occurrence sets into a series
+  // that follows neither interval — and render overlapping days twice.
+  const parsedBySource: Array<{ source: IcsSource; events: ParsedEvent[] }> = [];
   for (const source of sources) {
     const { events: parsed, warnings: parseWarnings } = parseIcs(source.raw);
     for (const ev of parsed) ev.sourceId = source.id;
-    events.push(...expandEvents(parsed, { from, to }));
+    parsedBySource.push({ source, events: parsed });
     for (const w of parseWarnings) warnings.push(`${source.name}: ${w}`);
+  }
+
+  // Winning source per UID (ties: the later upload in the list wins).
+  const winnerOf = new Map<string, IcsSource>();
+  for (const { source, events: parsed } of parsedBySource) {
+    for (const ev of parsed) {
+      if (ev.uid.startsWith('generated-')) continue; // synthetic UIDs are per-parse, never shared
+      const prev = winnerOf.get(ev.uid);
+      if (!prev || prev.uploadedAt <= source.uploadedAt) winnerOf.set(ev.uid, source);
+    }
+  }
+
+  let superseded = 0;
+  for (const { source, events: parsed } of parsedBySource) {
+    const kept = parsed.filter((ev) => {
+      if (ev.uid.startsWith('generated-')) return true;
+      if (winnerOf.get(ev.uid) === source) return true;
+      superseded++;
+      return false;
+    });
+    // Masters and their RECURRENCE-ID overrides share a UID and are kept
+    // together, so overrides keep applying within the winning version.
+    events.push(...expandEvents(kept, { from, to }));
+  }
+  if (superseded > 0) {
+    warnings.push(
+      `${superseded} Termin(e) aus älteren Importen mit doppelter UID übersprungen — die neueste Version gilt.`,
+    );
   }
   return { events, warnings };
 }
