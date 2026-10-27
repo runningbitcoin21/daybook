@@ -59,13 +59,13 @@ export function DayCalendar({
   const weekdayHeads = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
   return (
-    <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
-      <div className="mb-4">
+    <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
+      <div className="mb-3">
         <h2 className="text-base font-semibold tracking-tight">Kalender</h2>
-        <p className="text-xs text-muted-foreground">read-only aus ICS</p>
+        <p className="hidden text-xs text-muted-foreground sm:block">read-only aus ICS</p>
       </div>
 
-      <div className="mb-4 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
+      <div className="mb-3 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
         {weekDays.map((iso, i) => {
           const dayTaskList = tasksDueOn(tasks, iso);
           // Konsistenzregel: rot = überfällig (offen, Fälligkeit vor heute).
@@ -82,7 +82,7 @@ export function DayCalendar({
               onClick={() => onSelectDay(iso)}
               aria-current={isSelected}
               aria-label={`${formatDateLong(iso)}${hasContent ? ' — Termine oder Aufgaben' : ''}`}
-              className="flex flex-col items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-muted"
+              className="flex flex-col items-center gap-1 rounded-xl px-1 py-1 transition-colors hover:bg-muted"
             >
               <span
                 className={cn(
@@ -114,7 +114,7 @@ export function DayCalendar({
         })}
       </div>
 
-      <div className="mb-4 flex items-center gap-2">
+      <div className="mb-3 flex items-center gap-2">
         <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, -1))} aria-label="Voriger Tag">
           <ChevronLeft className="h-4 w-4" />
         </Button>
@@ -135,7 +135,7 @@ export function DayCalendar({
           ) : null}
         </div>
         {dayEvents.length === 0 ? (
-          <div className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
             Keine Termine an diesem Tag.
           </div>
         ) : (
@@ -163,7 +163,7 @@ export function DayCalendar({
         )}
       </div>
 
-      <div className="mt-5 space-y-2">
+      <div className="mt-4 space-y-2">
         <div className="flex items-center justify-between">
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Fällig an diesem Tag
@@ -182,7 +182,7 @@ export function DayCalendar({
           </Button>
         </div>
         {dayTasks.length === 0 ? (
-          <div className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
             Keine Aufgaben mit Fälligkeit an diesem Tag.
           </div>
         ) : (

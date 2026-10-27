@@ -74,7 +74,7 @@ export function TaskCard({
   return (
     <div
       className={cn(
-        'rounded-xl border border-border/70 bg-card p-3.5 transition-colors',
+        'rounded-xl border border-border/70 bg-card p-3 transition-colors sm:p-3.5',
         !task.done && 'hover:border-border',
         task.done && 'opacity-60',
       )}
@@ -137,7 +137,7 @@ export function TaskCard({
       </div>
 
       {(showDue || overdue || task.recurrence.freq !== 'none' || task.subtasks.length > 0) && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-8">
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-8 sm:mt-2">
           {overdue && task.due ? (
             <Badge
               variant="outline"
@@ -197,7 +197,7 @@ export function TaskCard({
       )}
 
       {!task.done && (
-        <div className="mt-2 flex items-center gap-2 pl-8">
+        <div className="mt-1.5 flex items-center gap-2 pl-8 sm:mt-2">
           <Input
             value={subtaskDraft}
             onChange={(e) => setSubtaskDraft(e.target.value)}

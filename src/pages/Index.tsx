@@ -190,11 +190,11 @@ const Index = () => {
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 md:px-4 md:py-3">
               {/* Brand on mobile — the sidebar carries it from md upwards. */}
               <div className="flex items-center gap-2 md:hidden">
                 {brand}
-                <h1 className="text-lg font-semibold leading-tight tracking-tight">Daybook</h1>
+                <h1 className="text-base font-semibold leading-tight tracking-tight">Daybook</h1>
               </div>
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <IcsControls
@@ -209,7 +209,7 @@ const Index = () => {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-4 md:pb-8 md:pt-6">
+          <main className="mx-auto w-full max-w-6xl flex-1 px-3 pb-24 pt-3 md:px-4 md:pb-8 md:pt-6">
             <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-2">
               <div
                 id="pane-calendar"
@@ -312,7 +312,7 @@ const Index = () => {
               >
                 <span
                   className={cn(
-                    'flex size-9 items-center justify-center rounded-lg transition-colors',
+                    'flex size-8 items-center justify-center rounded-lg transition-colors',
                     active && 'bg-primary/10',
                   )}
                 >

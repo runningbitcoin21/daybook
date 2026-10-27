@@ -93,11 +93,11 @@ export function TaskPanel({
   );
 
   return (
-    <section aria-label="Aufgaben" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
-      <div className="mb-4">
+    <section aria-label="Aufgaben" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
+      <div className="mb-3">
         <h2 className="text-base font-semibold tracking-tight">Aufgaben</h2>
       </div>
-      <div className="mb-4 flex gap-2">
+      <div className="mb-3 flex gap-2">
         <Input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -131,9 +131,9 @@ export function TaskPanel({
           ))}
         </TabsList>
         {TABS.map(({ value }) => (
-          <TabsContent key={value} value={value} className="mt-4 space-y-2">
+          <TabsContent key={value} value={value} className="mt-3 space-y-2">
             {lists[value].length === 0 ? (
-              <div className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
+              <div className="rounded-xl border border-dashed px-6 py-6 text-center text-sm text-muted-foreground sm:py-10">
                 {emptyHint[value]}
               </div>
             ) : value === 'today' && overdueToday.length > 0 ? (

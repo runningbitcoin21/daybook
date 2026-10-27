@@ -42,19 +42,19 @@ export function IcsControls({ sources, taskCount, onImport, onRemoveSource, onEx
         aria-hidden="true"
         tabIndex={-1}
       />
-      <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+      <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} aria-label="ICS importieren">
         <Upload className="h-4 w-4" />
-        ICS importieren
+        <span className="hidden sm:inline">ICS importieren</span>
       </Button>
-      <Button variant="outline" size="sm" onClick={onExport} disabled={taskCount === 0}>
+      <Button variant="outline" size="sm" onClick={onExport} disabled={taskCount === 0} aria-label="ICS exportieren">
         <Download className="h-4 w-4" />
-        ICS exportieren
+        <span className="hidden sm:inline">ICS exportieren</span>
       </Button>
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="ghost" size="sm" aria-label="Kalender-Quellen verwalten">
             <FolderUp className="h-4 w-4" />
-            Quellen ({sources.length})
+            <span className="hidden sm:inline">Quellen ({sources.length})</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-72">
