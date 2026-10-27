@@ -1,0 +1,135 @@
+import { useState } from 'react';
+import { Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { bucketForDue } from '@/hooks/useDaybook';
+import type { Bucket, Subtask, Task } from '@/lib/types';
+import { TaskCard } from './TaskCard';
+
+const TABS: { value: Bucket; label: string }[] = [
+  { value: 'today', label: 'Heute' },
+  { value: 'tomorrow', label: 'Morgen' },
+  { value: 'someday', label: 'Irgendwann' },
+];
+
+export interface TaskPanelProps {
+  tasks: Task[];
+  today: string;
+  onQuickAdd: (title: string, bucket: Bucket) => void;
+  onToggle: (task: Task) => void;
+  onEdit: (task: Task) => void;
+  onRemove: (id: string) => void;
+  onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
+  onMove: (id: string, bucket: Bucket) => void;
+}
+
+export function TaskPanel({
+  tasks,
+  today,
+  onQuickAdd,
+  onToggle,
+  onEdit,
+  onRemove,
+  onUpdateSubtasks,
+  onMove,
+}: TaskPanelProps) {
+  const [active, setActive] = useState<Bucket>('today');
+  const [draft, setDraft] = useState('');
+
+  const bucketOf = (t: Task): Bucket => bucketForDue(t.due, today);
+
+  const tasksFor = (bucket: Bucket): Task[] => {
+    const list = tasks.filter((t) => bucketOf(t) === bucket);
+    if (bucket !== 'today') return list;
+    // Overdue first (oldest due date), then today's tasks, done last.
+    return list.sort((a, b) => {
+      const aOverdue = a.due !== null && a.due < today && !a.done;
+      const bOverdue = b.due !== null && b.due < today && !b.done;
+      if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      return (a.due ?? '').localeCompare(b.due ?? '') || a.createdAt - b.createdAt;
+    });
+  };
+
+  const submitDraft = () => {
+    const title = draft.trim();
+    if (!title) return;
+    onQuickAdd(title, active);
+    setDraft('');
+  };
+
+  const emptyHint: Record<Bucket, string> = {
+    today: 'Nichts fällig — genieße den Tag.',
+    tomorrow: 'Noch nichts für morgen geplant.',
+    someday: 'Ideen mit Datum landen über die Tagesansicht hier.',
+  };
+
+  return (
+    <section aria-label="Aufgaben" className="rounded-xl border bg-card p-4 shadow-sm">
+      <div className="mb-3 flex items-center gap-2">
+        <h2 className="text-lg font-semibold">Aufgaben</h2>
+      </div>
+      <div className="mb-3 flex gap-2">
+        <Input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submitDraft();
+            }
+          }}
+          placeholder={active === 'someday' ? 'Neue Idee ohne Datum…' : `Neue Aufgabe für ${active === 'today' ? 'heute' : 'morgen'}…`}
+          aria-label="Neue Aufgabe"
+        />
+        <Button onClick={submitDraft} disabled={!draft.trim()} aria-label="Aufgabe hinzufügen">
+          <Plus className="h-4 w-4" />
+          Hinzufügen
+        </Button>
+      </div>
+
+      <Tabs value={active} onValueChange={(v) => setActive(v as Bucket)}>
+        <TabsList className="w-full">
+          {TABS.map(({ value, label }) => (
+            <TabsTrigger key={value} value={value} className="flex-1">
+              {label}
+              <span className="ml-1 text-muted-foreground">
+                {tasksFor(value).filter((t) => !t.done).length}
+              </span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {TABS.map(({ value }) => (
+          <TabsContent key={value} value={value} className="mt-3 space-y-2">
+            {tasksFor(value).length === 0 ? (
+              <div className="rounded-lg border border-dashed px-6 py-8 text-center text-sm text-muted-foreground">
+                {emptyHint[value]}
+              </div>
+            ) : (
+              tasksFor(value).map((task) => (
+                <TaskCard
+                  key={task.id}
+                  task={task}
+                  today={today}
+                  showDue
+                  overdue={value === 'today' && task.due !== null && task.due < today && !task.done}
+                  onToggle={onToggle}
+                  onEdit={onEdit}
+                  onRemove={onRemove}
+                  onUpdateSubtasks={onUpdateSubtasks}
+                  onMove={onMove}
+                />
+              ))
+            )}
+            {value === 'today' && tasksFor('today').some((t) => t.due !== null && t.due < today && !t.done) ? (
+              <p className="text-xs text-muted-foreground">
+                Überfällige Aufgaben bleiben hier, bis sie erledigt oder verschoben sind.
+              </p>
+            ) : null}
+          </TabsContent>
+        ))}
+      </Tabs>
+    </section>
+  );
+}
