@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { eventsOnDay, tasksDueOn } from '@/lib/calendar';
+import { categoryDotClass } from '@/lib/category';
 import {
   addDays,
   formatDateLong,
@@ -127,8 +128,12 @@ export function WeekView({
                 <div
                   key={ev.key}
                   title={ev.title}
-                  className="truncate rounded-md bg-accent/60 px-1 py-0.5 text-[11px] leading-tight"
+                  className="flex items-center gap-1 truncate rounded-md bg-accent/60 px-1 py-0.5 text-[11px] leading-tight"
                 >
+                  <span
+                    aria-hidden="true"
+                    className={cn('size-1.5 shrink-0 rounded-full', categoryDotClass(ev.categories[0]))}
+                  />
                   {ev.allDay ? null : (
                     <span className="tabular-nums text-muted-foreground">
                       {formatTime(ev.start.slice(11, 16))}{' '}

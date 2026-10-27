@@ -126,6 +126,17 @@
   --chart-4: hsl(43 74% 66%);
   --chart-5: hsl(27 87% 67%);
 
+  /* Category palette (ICS CATEGORIES → deterministic dot + label colour).
+     Eight slots so the same category name always lands on the same hue. */
+  --cat-1: hsl(6 72% 46%);
+  --cat-2: hsl(28 78% 42%);
+  --cat-3: hsl(45 82% 36%);
+  --cat-4: hsl(150 60% 30%);
+  --cat-5: hsl(175 62% 30%);
+  --cat-6: hsl(205 72% 42%);
+  --cat-7: hsl(265 58% 48%);
+  --cat-8: hsl(330 68% 44%);
+
   --sidebar: hsl(0 0% 98%);
   --sidebar-foreground: hsl(240 5.3% 26.1%);
   --sidebar-primary: hsl(240 5.9% 10%);
@@ -170,6 +181,15 @@
   --chart-3: hsl(30 80% 55%);
   --chart-4: hsl(280 65% 60%);
   --chart-5: hsl(340 75% 55%);
+
+  --cat-1: hsl(6 80% 64%);
+  --cat-2: hsl(28 84% 62%);
+  --cat-3: hsl(45 86% 60%);
+  --cat-4: hsl(150 58% 56%);
+  --cat-5: hsl(175 58% 56%);
+  --cat-6: hsl(205 78% 66%);
+  --cat-7: hsl(265 70% 72%);
+  --cat-8: hsl(330 76% 68%);
 
   --sidebar: hsl(240 5.9% 10%);
   --sidebar-foreground: hsl(240 4.8% 95.9%);

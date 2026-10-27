@@ -369,3 +369,46 @@ describe('tasksToIcs', () => {
     expect(ics).toContain('\\,');
   });
 });
+
+describe('CATEGORIES', () => {
+  it('parses the comma-separated category list', () => {
+    const { events } = parseIcs(
+      event(['UID:cat1', 'SUMMARY:Termin', 'CATEGORIES:Arbeit,Familie', 'DTSTART;VALUE=DATE:20261103']),
+    );
+    expect(events[0].categories).toEqual(['Arbeit', 'Familie']);
+  });
+
+  it('keeps escaped commas inside a category name', () => {
+    const { events } = parseIcs(
+      event(['UID:cat2', 'SUMMARY:Termin', 'CATEGORIES:Privat\\, wichtig,Sport', 'DTSTART;VALUE=DATE:20261103']),
+    );
+    expect(events[0].categories).toEqual(['Privat, wichtig', 'Sport']);
+  });
+
+  it('drops empty entries and defaults to an empty list', () => {
+    const { events } = parseIcs(
+      event(['UID:cat3', 'SUMMARY:Termin', 'CATEGORIES: ,Arbeit, ', 'DTSTART;VALUE=DATE:20261103']),
+    );
+    expect(events[0].categories).toEqual(['Arbeit']);
+
+    const { events: plain } = parseIcs(
+      event(['UID:cat4', 'SUMMARY:Termin', 'DTSTART;VALUE=DATE:20261103']),
+    );
+    expect(plain[0].categories).toEqual([]);
+  });
+
+  it('carries the categories onto every expanded occurrence', () => {
+    const { events } = parseIcs(
+      event([
+        'UID:cat5',
+        'SUMMARY:Serie',
+        'CATEGORIES:Sport',
+        'DTSTART:20261103T090000',
+        'RRULE:FREQ=DAILY;COUNT=3',
+      ]),
+    );
+    const occurrences = expandEvents(events, { from: '2026-11-03', to: '2026-11-05' });
+    expect(occurrences.length).toBeGreaterThan(1);
+    for (const occ of occurrences) expect(occ.categories).toEqual(['Sport']);
+  });
+});

@@ -140,3 +140,23 @@ describe('agenda of the selected day', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('category rendering', () => {
+  it('shows the category as a coloured label with a matching dot', () => {
+    renderMonth({
+      selectedDay: '2026-10-29',
+      events: [makeEvent({ categories: ['Arbeit'] })],
+    });
+
+    const agenda = screen.getByLabelText('Agenda');
+    expect(within(agenda).getByText('Arbeit')).toBeInTheDocument();
+    const dot = within(agenda).getByTestId('category-dot');
+    expect(dot.className).toMatch(/bg-\[var\(--cat-[1-8]\)\]/);
+  });
+
+  it('keeps the dot neutral without a category', () => {
+    renderMonth({ selectedDay: '2026-10-29', events: [makeEvent()] });
+    const dot = within(screen.getByLabelText('Agenda')).getByTestId('category-dot');
+    expect(dot.className).toContain('bg-muted-foreground/40');
+  });
+});
