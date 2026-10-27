@@ -8,8 +8,10 @@
 //   Other rule parts (BYSETPOS, BYHOUR, …) are ignored.
 // - EXDATE removes occurrences; RECURRENCE-ID overrides replace the matching
 //   master occurrence; STATUS:CANCELLED events are dropped.
-// - VTODO blocks are skipped (the calendar is read-only; tasks live locally).
+// - VTODO blocks are parsed and returned for task import (dedupe by UID);
+//   the calendar itself stays read-only.
 import type { CalEvent, Recurrence, Task } from './types';
+import { newId } from './types';
 import {
   addDays,
   daysInMonth,
@@ -53,7 +55,24 @@ export interface ParsedEvent {
 
 export interface ParseResult {
   events: ParsedEvent[];
+  /** VTODO blocks — imported as local tasks by the app state hook. */
+  todos: ParsedTodo[];
   warnings: string[];
+}
+
+/** One parsed VTODO (task) block, ready for conversion into a local Task. */
+export interface ParsedTodo {
+  uid: string;
+  title: string;
+  /** 'YYYY-MM-DD' local calendar date, null = no due date. */
+  due: string | null;
+  rrule: ParsedRrule | null;
+  completed: boolean;
+  /** Raw COMPLETED property value (used to derive completedAt). */
+  completedStamp: string | null;
+  completedAt: number | null;
+  description: string;
+  priority: number | null;
 }
 
 export interface ExpandRange {
@@ -268,13 +287,27 @@ interface ParsedEventInternal extends ParsedEvent {
   durationMinutes: number | null;
 }
 
+function blankTodo(): ParsedTodo {
+  return {
+    uid: '',
+    title: '',
+    due: null,
+    rrule: null,
+    completed: false,
+    completedAt: null,
+    description: '',
+    priority: null,
+    completedStamp: null,
+  };
+}
+
 let eventsCounter = 0;
 export function parseIcs(text: string): ParseResult {
   const warnings: string[] = [];
   const events: ParsedEvent[] = [];
+  const todos: ParsedTodo[] = [];
   let current: ParsedEventInternal | null = null;
-  let inTodo = false;
-  let todoCount = 0;
+  let currentTodo: ParsedTodo | null = null;
 
   for (const line of unfoldLines(text)) {
     if (!line.trim()) continue;
@@ -288,7 +321,7 @@ export function parseIcs(text: string): ParseResult {
     if (name === 'BEGIN') {
       const comp = value.trim().toUpperCase();
       if (comp === 'VEVENT') current = { ...blankEvent(), durationMinutes: null };
-      if (comp === 'VTODO') inTodo = true;
+      if (comp === 'VTODO') currentTodo = blankTodo();
       continue;
     }
     if (name === 'END') {
@@ -298,13 +331,50 @@ export function parseIcs(text: string): ParseResult {
         if (done) events.push(done);
         current = null;
       }
-      if (comp === 'VTODO') {
-        inTodo = false;
-        todoCount++;
+      if (comp === 'VTODO' && currentTodo) {
+        todos.push(currentTodo);
+        currentTodo = null;
       }
       continue;
     }
-    if (inTodo || !current) continue;
+    if (currentTodo) {
+      switch (name) {
+        case 'UID':
+          currentTodo.uid = unescapeText(value).trim();
+          break;
+        case 'SUMMARY':
+          currentTodo.title = unescapeText(value).trim();
+          break;
+        case 'DESCRIPTION':
+          currentTodo.description = unescapeText(value);
+          break;
+        case 'DUE':
+          try {
+            currentTodo.due = keyOf(parseDateTime(value, params)).slice(0, 10);
+          } catch (err) {
+            warnings.push(`VTODO DUE übersprungen: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          break;
+        case 'RRULE':
+          currentTodo.rrule = parseRrule(value, warnings);
+          break;
+        case 'STATUS':
+          if (value.trim().toUpperCase() === 'COMPLETED') currentTodo.completed = true;
+          break;
+        case 'COMPLETED':
+          currentTodo.completedStamp = value.trim();
+          break;
+        case 'PRIORITY': {
+          const n = Number.parseInt(value.trim(), 10);
+          if (Number.isFinite(n)) currentTodo.priority = n;
+          break;
+        }
+        default:
+          break;
+      }
+      continue;
+    }
+    if (!current) continue;
 
     switch (name) {
       case 'UID':
@@ -349,10 +419,99 @@ export function parseIcs(text: string): ParseResult {
     }
   }
 
-  if (todoCount > 0) {
-    warnings.push(`${todoCount} Aufgabe(n) (VTODO) ignoriert — der Kalender ist read-only.`);
+  return { events, todos, warnings };
+}
+
+/**
+ * Map an ICS RRULE onto the app's Recurrence model.
+ *
+ * UNTIL bounds are kept (the model supports them); COUNT-bounded series fall
+ * back to a single occurrence — the anchor model cannot know how many
+ * occurrences were already consumed before the import. YEARLY has no
+ * representation and falls back the same way.
+ */
+export function recurrenceFromRrule(
+  rrule: ParsedRrule,
+  due: string | null,
+): { recurrence: Recurrence | null; warnings: string[] } {
+  const warnings: string[] = [];
+  const until = rrule.until ? rrule.until.slice(0, 10) : undefined;
+  const bounded = until !== undefined;
+  if (rrule.count !== null) {
+    warnings.push('COUNT-begrenzte Wiederholung wird als einmalige Aufgabe importiert');
+    return { recurrence: null, warnings };
   }
-  return { events, warnings };
+  switch (rrule.freq) {
+    case 'DAILY':
+      return { recurrence: { freq: 'daily', interval: rrule.interval, ...(bounded ? { until } : {}) }, warnings };
+    case 'WEEKLY': {
+      const days = [...new Set(rrule.byday.map((b) => b.day))].sort((a, b) => a - b);
+      if (days.length === 5 && days.every((d, i) => d === i + 1)) {
+        return { recurrence: { freq: 'weekdays', ...(bounded ? { until } : {}) }, warnings };
+      }
+      const weekdays = days.length > 0 ? days : due ? [weekdayOf(due)] : [];
+      return {
+        recurrence: { freq: 'weekly', interval: rrule.interval, weekdays, ...(bounded ? { until } : {}) },
+        warnings,
+      };
+    }
+    case 'MONTHLY':
+      if (rrule.byday.length > 0) {
+        warnings.push('Monatliche Wiederholung mit BYDAY wird als fester Monatstag importiert');
+      }
+      return { recurrence: { freq: 'monthly', interval: rrule.interval, ...(bounded ? { until } : {}) }, warnings };
+    case 'YEARLY':
+      warnings.push('Jährliche Wiederholung wird nicht unterstützt — Aufgabe wird ohne Wiederholung importiert');
+      return { recurrence: null, warnings };
+  }
+}
+
+/** Convert a parsed VTODO into a local task (dedupe key: icsUid). */
+export function todoToTask(todo: ParsedTodo, now: number, warnings: string[]): Task | null {
+  if (!todo.uid) {
+    warnings.push('VTODO ohne UID übersprungen');
+    return null;
+  }
+  let recurrence: Recurrence = { freq: 'none' };
+  if (todo.rrule) {
+    const mapped = recurrenceFromRrule(todo.rrule, todo.due);
+    warnings.push(...mapped.warnings);
+    if (mapped.recurrence) {
+      recurrence = mapped.recurrence;
+    } else if (!todo.due) {
+      warnings.push(`VTODO ohne Datum übersprungen: ${(todo.title || todo.uid).slice(0, 40)}`);
+      return null;
+    }
+  }
+  let completedAt: number | null = null;
+  if (todo.completed) {
+    if (todo.completedStamp) {
+      try {
+        const dt = parseDateTime(todo.completedStamp, {});
+        const { y, m, d } = parseISO(dt.date);
+        const [h, mi] = (dt.time ?? '00:00').split(':').map(Number);
+        completedAt = new Date(y, m - 1, d, h, mi).getTime();
+      } catch {
+        completedAt = now;
+      }
+    } else {
+      completedAt = now;
+    }
+  }
+  const task: Task = {
+    id: newId(),
+    title: todo.title || 'Aufgabe',
+    notes: todo.description,
+    due: todo.due,
+    recurrence,
+    subtasks: [],
+    done: todo.completed,
+    completedAt,
+    createdAt: now,
+    updatedAt: now,
+    icsUid: todo.uid,
+  };
+  return task;
 }
 
 /** Dates within year/month matching one BYDAY entry (ordinal-aware). */
@@ -554,21 +713,22 @@ function basicUtc(date: Date): string {
 }
 
 function rruleFor(r: Recurrence): string | null {
+  const until = 'until' in r && r.until ? `;UNTIL=${r.until.replace(/-/g, '')}` : '';
   switch (r.freq) {
     case 'none':
       return null;
     case 'daily':
-      return r.interval > 1 ? `FREQ=DAILY;INTERVAL=${r.interval}` : 'FREQ=DAILY';
+      return (r.interval > 1 ? `FREQ=DAILY;INTERVAL=${r.interval}` : 'FREQ=DAILY') + until;
     case 'weekdays':
-      return 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
+      return 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' + until;
     case 'weekly': {
       const days = (r.weekdays.length > 0 ? [...r.weekdays] : []).sort((a, b) => a - b);
-      if (days.length === 0) return r.interval > 1 ? `FREQ=WEEKLY;INTERVAL=${r.interval}` : 'FREQ=WEEKLY';
+      if (days.length === 0) return (r.interval > 1 ? `FREQ=WEEKLY;INTERVAL=${r.interval}` : 'FREQ=WEEKLY') + until;
       const base = `FREQ=WEEKLY;BYDAY=${days.map((d) => WEEKDAY_NAMES[d]).join(',')}`;
-      return r.interval > 1 ? `${base};INTERVAL=${r.interval}` : base;
+      return (r.interval > 1 ? `${base};INTERVAL=${r.interval}` : base) + until;
     }
     case 'monthly':
-      return r.interval > 1 ? `FREQ=MONTHLY;INTERVAL=${r.interval}` : 'FREQ=MONTHLY';
+      return (r.interval > 1 ? `FREQ=MONTHLY;INTERVAL=${r.interval}` : 'FREQ=MONTHLY') + until;
   }
 }
 

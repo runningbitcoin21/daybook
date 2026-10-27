@@ -10,6 +10,7 @@ import {
   tasksDueOn,
 } from './calendar';
 import { addDays, todayISO, weekdayOf } from './date';
+import { parseIcs, todoToTask } from './ics';
 import type { Task } from './types';
 
 function task(over: Partial<Task> = {}): Task {
@@ -191,6 +192,63 @@ describe('bucketsForTask', () => {
     // After completing, the anchor advances to the next occurrence.
     const t = task({ due: tomorrow, recurrence: { freq: 'daily', interval: 1 } });
     expect(bucketsForTask(t, today)).toEqual(['tomorrow']);
+  });
+
+  it('stops bucket expansion at the UNTIL bound (round 3: imported series)', () => {
+    // Daily series bounded to 2026-11-04: no tomorrow bucket when viewed on
+    // 2026-11-04, and no expansion beyond the bound anywhere.
+    const t = task({ due: '2026-11-01', recurrence: { freq: 'daily', interval: 1, until: '2026-11-04' } });
+    expect(bucketsForTask(t, '2026-11-04')).toEqual(['today']);
+    expect(taskOccurrences(t, '2026-11-01', '2026-11-30')).toEqual([
+      '2026-11-01',
+      '2026-11-02',
+      '2026-11-03',
+      '2026-11-04',
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Contract (round 3): VEVENT series stay calendar-only, VTODO series become
+// task-series — both derived from one imported ICS file.
+// ---------------------------------------------------------------------------
+describe('one ICS, two worlds: VEVENT → calendar, VTODO → tasks', () => {
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'UID:ev@tunia',
+    'SUMMARY:Woechentlicher Termin',
+    'DTSTART;VALUE=DATE:20261102',
+    'RRULE:FREQ=WEEKLY;BYDAY=MO',
+    'END:VEVENT',
+    'BEGIN:VTODO',
+    'UID:td@tunia',
+    'SUMMARY:Woechentliche Aufgabe',
+    'DUE;VALUE=DATE:20261103',
+    'RRULE:FREQ=WEEKLY;BYDAY=TU',
+    'END:VTODO',
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+  it('event series show on their Mondays in the calendar, task series on its Tuesdays in the task views', () => {
+    const { todos } = parseIcs(ics);
+    const warnings: string[] = [];
+    const task = todoToTask(todos[0], 0, warnings);
+    expect(task).not.toBeNull();
+
+    const built = buildCalendar([{ id: 's', name: 'Tunia', raw: ics, uploadedAt: 0 }]);
+    // Calendar: the VEVENT series on Mondays …
+    expect(eventsOnDay(built.events, '2026-11-02').map((e) => e.title)).toEqual(['Woechentlicher Termin']);
+    expect(eventsOnDay(built.events, '2026-11-03').map((e) => e.title)).toEqual([]);
+    // … and never the VTODO (the calendar stays read-only).
+    expect(built.events.some((e) => e.title === 'Woechentliche Aufgabe')).toBe(false);
+
+    // Task views: the VTODO series on Tuesdays …
+    expect(tasksDueOn([task!], '2026-11-03').map((t) => t.title)).toEqual(['Woechentliche Aufgabe']);
+    expect(tasksDueOn([task!], '2026-11-02')).toEqual([]);
+    // … and never the VEVENT.
+    expect(tasksDueOn([task!], '2026-11-09').every((t) => t.title !== 'Woechentlicher Termin')).toBe(true);
   });
 });
 

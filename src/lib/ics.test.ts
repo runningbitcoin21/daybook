@@ -68,10 +68,51 @@ describe('parseIcs', () => {
     expect(expandEvents(events, { from: '2026-11-01', to: '2026-11-30' })).toHaveLength(0);
   });
 
-  it('reports VTODO blocks as ignored', () => {
-    const { events, warnings } = parseIcs(wrap(['BEGIN:VTODO', 'UID:t1', 'SUMMARY:Kaufen', 'END:VTODO'].join('\r\n')));
+  it('returns VTODO blocks for task import (calendar stays event-only)', () => {
+    const { events, todos, warnings } = parseIcs(
+      wrap(['BEGIN:VTODO', 'UID:t1', 'SUMMARY:Kaufen', 'DUE;VALUE=DATE:20261105', 'END:VTODO'].join('\r\n')),
+    );
     expect(events).toHaveLength(0);
-    expect(warnings.some((w) => w.includes('VTODO'))).toBe(true);
+    expect(todos).toHaveLength(1);
+    expect(todos[0].uid).toBe('t1');
+    expect(todos[0].title).toBe('Kaufen');
+    expect(todos[0].due).toBe('2026-11-05');
+    expect(warnings).toHaveLength(0);
+  });
+
+  it('parses VTODO recurrence, completion and priority', () => {
+    const { todos } = parseIcs(
+      wrap(
+        [
+          'BEGIN:VTODO',
+          'UID:t2',
+          'SUMMARY:Sport',
+          'DESCRIPTION:30 Minuten',
+          'DUE;VALUE=DATE:20261102',
+          'RRULE:FREQ=DAILY;INTERVAL=2;UNTIL=20261231',
+          'PRIORITY:5',
+          'END:VTODO',
+          'BEGIN:VTODO',
+          'UID:t3',
+          'SUMMARY:Alt',
+          'DUE;VALUE=DATE:20261001',
+          'STATUS:COMPLETED',
+          'COMPLETED:20261001T180000Z',
+          'END:VTODO',
+        ].join('\r\n'),
+      ),
+    );
+    expect(todos).toHaveLength(2);
+    expect(todos[0].rrule).toEqual({
+      freq: 'DAILY',
+      interval: 2,
+      count: null,
+      until: '2026-12-31',
+      byday: [],
+    });
+    expect(todos[0].priority).toBe(5);
+    expect(todos[1].completed).toBe(true);
+    expect(todos[1].completedStamp).toBe('20261001T180000Z');
   });
 
   it('keeps TZID values as wall clock', () => {

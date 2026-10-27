@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as db from '@/lib/db';
 import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
 import { addDays, todayISO } from '@/lib/date';
+import { parseIcs, todoToTask } from '@/lib/ics';
 import { nextDue } from '@/lib/recurrence';
 import { newId, type Bucket, type IcsSource, type Recurrence, type Subtask, type Task } from '@/lib/types';
 
@@ -151,8 +152,28 @@ export function useDaybook(): Daybook {
       };
       setSources((prev) => [...prev, source]);
       await db.saveSource(source);
-      // Parse once up front so the caller can surface warnings immediately.
-      const { warnings } = buildCalendar([source]);
+      const { todos, warnings } = parseIcs(source.raw);
+      // VTODOs become local tasks (the calendar itself stays read-only).
+      // Re-imports of the same file dedupe by their ICS UID.
+      const now = Date.now();
+      const candidates = todos
+        .map((todo) => todoToTask(todo, now, warnings))
+        .filter((t): t is Task => t !== null);
+      if (candidates.length > 0) {
+        const existing = await db.loadTasks();
+        const known = new Set(existing.map((t) => t.icsUid).filter((uid): uid is string => Boolean(uid)));
+        const fresh = candidates.filter((t) => !t.icsUid || !known.has(t.icsUid));
+        if (fresh.length > 0) {
+          setTasks((prev) => [...prev, ...fresh]);
+          for (const task of fresh) await db.saveTask(task);
+          const skipped = candidates.length - fresh.length;
+          warnings.unshift(
+            skipped > 0
+              ? `${fresh.length} Aufgabe(n) aus dem Kalender übernommen (${skipped} bereits vorhanden).`
+              : `${fresh.length} Aufgabe(n) aus dem Kalender übernommen.`,
+          );
+        }
+      }
       return warnings;
     },
     [],

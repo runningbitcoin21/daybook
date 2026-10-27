@@ -11,10 +11,10 @@ export interface Subtask {
 
 export type Recurrence =
   | { freq: 'none' }
-  | { freq: 'daily'; interval: number }
-  | { freq: 'weekly'; interval: number; weekdays: number[] } // 0 = Sunday … 6 = Saturday
-  | { freq: 'weekdays' } // Monday–Friday
-  | { freq: 'monthly'; interval: number };
+  | { freq: 'daily'; interval: number; until?: string }
+  | { freq: 'weekly'; interval: number; weekdays: number[]; until?: string } // 0 = Sunday … 6 = Saturday
+  | { freq: 'weekdays'; until?: string } // Monday–Friday
+  | { freq: 'monthly'; interval: number; until?: string };
 
 export interface Task {
   id: string;
@@ -28,6 +28,8 @@ export interface Task {
   completedAt: number | null;
   createdAt: number;
   updatedAt: number;
+  /** ICS UID when the task was imported from a VTODO — dedupes re-imports. */
+  icsUid?: string;
 }
 
 /** One concrete occurrence of a calendar event (expanded from ICS). */

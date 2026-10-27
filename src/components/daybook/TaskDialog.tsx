@@ -34,6 +34,8 @@ interface DraftState {
   freq: FreqChoice;
   interval: number;
   weekdays: number[];
+  /** UNTIL bound carried through edits (set by ICS import). */
+  until?: string;
 }
 
 function toDraft(task: Task | null, defaultDue: string | null): DraftState {
@@ -49,21 +51,28 @@ function toDraft(task: Task | null, defaultDue: string | null): DraftState {
     freq,
     interval: 'interval' in r ? r.interval : 1,
     weekdays: r.freq === 'weekly' ? [...r.weekdays] : [],
+    until: 'until' in r ? r.until : undefined,
   };
 }
 
 function toRecurrence(draft: DraftState): Recurrence {
+  const until = draft.until ? { until: draft.until } : {};
   switch (draft.freq) {
     case 'none':
       return { freq: 'none' };
     case 'daily':
-      return { freq: 'daily', interval: Math.max(1, draft.interval) };
+      return { freq: 'daily', interval: Math.max(1, draft.interval), ...until };
     case 'weekly':
-      return { freq: 'weekly', interval: Math.max(1, draft.interval), weekdays: [...draft.weekdays].sort((a, b) => a - b) };
+      return {
+        freq: 'weekly',
+        interval: Math.max(1, draft.interval),
+        weekdays: [...draft.weekdays].sort((a, b) => a - b),
+        ...until,
+      };
     case 'weekdays':
-      return { freq: 'weekdays' };
+      return { freq: 'weekdays', ...until };
     case 'monthly':
-      return { freq: 'monthly', interval: Math.max(1, draft.interval) };
+      return { freq: 'monthly', interval: Math.max(1, draft.interval), ...until };
   }
 }
 
