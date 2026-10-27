@@ -66,15 +66,24 @@ async function ready(): Promise<void> {
   await screen.findByLabelText('Neue Aufgabe');
 }
 
+function openSettingsTab(): void {
+  fireEvent.click(
+    within(screen.getByLabelText('Hauptnavigation')).getByRole('button', { name: 'Einstellungen' }),
+  );
+}
+
+function closeSettingsTab(): void {
+  fireEvent.click(
+    within(screen.getByLabelText('Hauptnavigation')).getByRole('button', { name: 'Kalender' }),
+  );
+}
+
 async function toggleShowCompleted(): Promise<void> {
-  fireEvent.click(screen.getByLabelText('Einstellungen'));
+  openSettingsTab();
   const toggle = await screen.findByRole('switch', { name: 'Erledigte anzeigen' });
   fireEvent.click(toggle);
-  // Close the sheet so the (modal) page content is not aria-hidden again.
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  await waitFor(() =>
-    expect(screen.queryByRole('switch', { name: 'Erledigte anzeigen' })).toBeNull(),
-  );
+  // Back to the calendar tab (round 11: settings is a tab, not a sheet).
+  closeSettingsTab();
 }
 
 beforeEach(async () => {
@@ -153,7 +162,7 @@ it('persists the switch across an app restart', async () => {
   expect(cardsIn(screen.getByLabelText('Aufgaben'), DONE_TITLE)).toHaveLength(0);
 
   // The switch reflects the stored state after the restart.
-  fireEvent.click(screen.getByLabelText('Einstellungen'));
+  openSettingsTab();
   const toggle = await screen.findByRole('switch', { name: 'Erledigte anzeigen' });
   expect(toggle).toHaveAttribute('data-state', 'unchecked');
 });

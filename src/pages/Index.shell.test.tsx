@@ -38,41 +38,66 @@ it('sidebar mini calendar navigates the day view: clicking a date selects it', a
   expect(screen.queryByText(formatDateLong(today))).not.toBeInTheDocument();
 });
 
-it('sidebar and mobile tab bar expose exactly the two real areas', async () => {
+it('sidebar and mobile tab bar expose exactly the four real areas', async () => {
   await renderApp();
 
   const sidebarNav = screen.getByLabelText('Bereiche');
   const sidebarButtons = within(sidebarNav).getAllByRole('button');
-  expect(sidebarButtons.map((b) => b.textContent)).toEqual(['Kalender', 'Aufgaben']);
+  expect(sidebarButtons.map((b) => b.textContent)).toEqual([
+    'Kalender',
+    'Aufgaben',
+    'Kontakte',
+    'Einstellungen',
+  ]);
   expect(sidebarButtons[0]).toHaveAttribute('aria-current', 'page');
 
   const tabBar = screen.getByLabelText('Hauptnavigation');
   const tabButtons = within(tabBar).getAllByRole('button');
-  expect(tabButtons).toHaveLength(2); // no fake tabs
-  expect(tabButtons.map((b) => b.textContent)).toEqual(['Kalender', 'Aufgaben']);
+  expect(tabButtons).toHaveLength(4); // no fake tabs
+  expect(tabButtons.map((b) => b.textContent)).toEqual([
+    'Kalender',
+    'Aufgaben',
+    'Kontakte',
+    'Einstellungen',
+  ]);
   expect(tabButtons[0]).toHaveAttribute('aria-current', 'page');
 });
 
-it('mobile tabs switch between the two panes', async () => {
+it('mobile tabs switch between the four panes', async () => {
   await renderApp();
   const tabBar = screen.getByLabelText('Hauptnavigation');
 
-  const calendarPane = document.getElementById('pane-calendar')!;
-  const tasksPane = document.getElementById('pane-tasks')!;
-  expect(calendarPane.className).not.toContain('hidden');
-  expect(tasksPane.className).toContain('hidden');
-
-  fireEvent.click(within(tabBar).getByRole('button', { name: 'Aufgaben' }));
-  expect(calendarPane.className).toContain('hidden');
-  expect(tasksPane.className).not.toContain('hidden');
-  expect(within(tabBar).getByRole('button', { name: 'Aufgaben' })).toHaveAttribute(
-    'aria-current',
-    'page',
+  const panes = ['calendar', 'tasks', 'contacts', 'settings'].map((key) =>
+    document.getElementById(`pane-${key}`)!,
   );
+  expect(panes[0].className).not.toContain('hidden');
+  panes.slice(1).forEach((pane) => expect(pane.className).toContain('hidden'));
+
+  for (const [index, label] of ['Aufgaben', 'Kontakte', 'Einstellungen'].entries()) {
+    fireEvent.click(within(tabBar).getByRole('button', { name: label }));
+    expect(panes.map((pane) => pane.className.includes('hidden'))).toEqual(
+      panes.map((_, i) => i !== index + 1),
+    );
+    expect(within(tabBar).getByRole('button', { name: label })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  }
 
   fireEvent.click(within(tabBar).getByRole('button', { name: 'Kalender' }));
-  expect(calendarPane.className).not.toContain('hidden');
-  expect(tasksPane.className).toContain('hidden');
+  expect(panes[0].className).not.toContain('hidden');
+  panes.slice(1).forEach((pane) => expect(pane.className).toContain('hidden'));
+});
+
+it('the settings tab carries the real "Erledigte anzeigen" switch', async () => {
+  await renderApp();
+  fireEvent.click(
+    within(screen.getByLabelText('Hauptnavigation')).getByRole('button', { name: 'Einstellungen' }),
+  );
+
+  expect(screen.getByRole('switch', { name: 'Erledigte anzeigen' })).toBeInTheDocument();
+  // The header gear is gone — settings live in the tab only.
+  expect(screen.queryByLabelText('Einstellungen', { selector: 'button[aria-label]' })).toBeNull();
 });
 
 it('the sidebar nav focuses a pane and moves its active state', async () => {

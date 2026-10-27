@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
-import { CalendarDays, ListChecks, Lock, Plus } from 'lucide-react';
+import { CalendarDays, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { WeekView } from '@/components/daybook/WeekView';
-import { SettingsSheet } from '@/components/SettingsSheet';
+import { SettingsPanel } from '@/components/SettingsPanel';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAppContext } from '@/hooks/useAppContext';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
@@ -25,13 +25,15 @@ interface DialogDraft {
   recurrence: Recurrence;
 }
 
-/** The two real work areas of the app — sidebar nav and mobile tabs switch between them. */
-type Pane = 'calendar' | 'tasks';
+/** The real areas of the app — sidebar nav and mobile tabs switch between them. */
+type Pane = 'calendar' | 'tasks' | 'contacts' | 'settings';
 type CalendarView = 'day' | 'week';
 
 const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'calendar', label: 'Kalender', icon: CalendarDays },
   { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
+  { key: 'contacts', label: 'Kontakte', icon: Users },
+  { key: 'settings', label: 'Einstellungen', icon: Settings },
 ];
 
 const VIEW_LABELS: Record<CalendarView, string> = { day: 'Tag', week: 'Woche' };
@@ -73,9 +75,7 @@ const Index = () => {
 
   const selectPane = (pane: Pane) => {
     setActivePane(pane);
-    document
-      .getElementById(pane === 'calendar' ? 'pane-calendar' : 'pane-tasks')
-      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    document.getElementById(`pane-${pane}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
   /** Every selection change keeps the mini calendar's month in lockstep. */
@@ -210,7 +210,6 @@ const Index = () => {
                   onRemoveSource={daybook.removeSource}
                   onExport={handleExport}
                 />
-                <SettingsSheet />
               </div>
             </div>
           </header>
@@ -220,10 +219,10 @@ const Index = () => {
               fixed-height shell never hides content behind the nav. From md
               upwards the document scrolls again, exactly as before. */}
           <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+4.5rem)] pt-3 md:overflow-visible md:px-4 md:pb-8 md:pt-6">
-            <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-2">
+            <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-6">
               <div
                 id="pane-calendar"
-                className={cn('min-w-0 space-y-3 md:block', activePane === 'calendar' ? 'block' : 'hidden')}
+                className={cn('min-w-0 space-y-3', activePane === 'calendar' ? 'block' : 'hidden')}
               >
                 <div
                   role="group"
@@ -277,7 +276,7 @@ const Index = () => {
 
               <div
                 id="pane-tasks"
-                className={cn('min-w-0 space-y-4 md:block', activePane === 'tasks' ? 'block' : 'hidden')}
+                className={cn('min-w-0 space-y-4', activePane === 'tasks' ? 'block' : 'hidden')}
               >
                 <TaskPanel
                   tasks={visibleTasks}
@@ -298,6 +297,23 @@ const Index = () => {
                 >
                   Neue Aufgabe ohne Datum anlegen
                 </button>
+              </div>
+
+              <div
+                id="pane-contacts"
+                className={cn('min-w-0 space-y-4', activePane === 'contacts' ? 'block' : 'hidden')}
+              >
+                <section aria-label="Kontakte" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
+                  <h2 className="text-base font-semibold tracking-tight">Kontakte</h2>
+                  <p className="text-xs text-muted-foreground">Kleine lokale Liste, ohne Server.</p>
+                </section>
+              </div>
+
+              <div
+                id="pane-settings"
+                className={cn('min-w-0 space-y-4', activePane === 'settings' ? 'block' : 'hidden')}
+              >
+                <SettingsPanel />
               </div>
             </div>
           </main>
