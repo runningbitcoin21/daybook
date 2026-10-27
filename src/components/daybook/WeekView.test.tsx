@@ -175,3 +175,47 @@ it('navigates whole weeks and returns to today', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Heute' }));
   expect(onSelectDay).toHaveBeenLastCalledWith(today);
 });
+
+it('marks overdue tasks with a red chip in their day cell', () => {
+  // Fixed dates so the overdue case is deterministic: Wednesday 2026-11-04,
+  // today is Tuesday 2026-11-03 — Monday 2026-11-02 lies before today.
+  const selectedDay = '2026-11-04';
+  const today = '2026-11-03';
+  const monday = '2026-11-02';
+  const friday = '2026-11-06';
+  const tasks = [
+    makeTask({ id: 't-over', title: 'Überfällige Sache', due: monday }),
+    makeTask({ id: 't-done', title: 'Erledigte Sache', due: monday, done: true }),
+    makeTask({ id: 't-future', title: 'Künftige Sache', due: friday }),
+  ];
+
+  render(
+    <WeekView
+      selectedDay={selectedDay}
+      today={today}
+      events={[]}
+      tasks={tasks}
+      onSelectDay={vi.fn()}
+      onToggleTask={vi.fn()}
+    />,
+  );
+
+  const monCell = screen
+    .getByRole('button', { name: `Tag ${formatDateLong(monday)} anzeigen` })
+    .closest('div')!;
+  const overSpan = within(monCell).getByText('Überfällige Sache');
+  expect(overSpan).toHaveClass('text-red-700');
+  expect(overSpan.parentElement).toHaveClass('bg-red-500/10');
+
+  // Done and future tasks stay unmarked — red means overdue, nothing else.
+  const doneSpan = within(monCell).getByText('Erledigte Sache');
+  expect(doneSpan).not.toHaveClass('text-red-700');
+  expect(doneSpan.parentElement).not.toHaveClass('bg-red-500/10');
+
+  const friCell = screen
+    .getByRole('button', { name: `Tag ${formatDateLong(friday)} anzeigen` })
+    .closest('div')!;
+  const futureSpan = within(friCell).getByText('Künftige Sache');
+  expect(futureSpan).not.toHaveClass('text-red-700');
+  expect(futureSpan.parentElement).not.toHaveClass('bg-red-500/10');
+});

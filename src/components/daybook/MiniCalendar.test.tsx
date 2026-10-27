@@ -61,10 +61,11 @@ interface RenderProps {
   tasks?: Task[];
   onSelectDay?: (iso: string) => void;
   onMonthShift?: (delta: number) => void;
+  today?: string;
 }
 
 function renderMini(over: RenderProps = {}) {
-  const today = todayISO();
+  const today = over.today ?? todayISO();
   const props: RenderProps = {
     selectedDay: today,
     events: [],
@@ -211,4 +212,29 @@ it('flags the selected day via aria-current and keeps adjacent-month days clicka
 
   fireEvent.click(screen.getByRole('button', { name: formatDateLong(trailing) }));
   expect(props.onSelectDay).toHaveBeenCalledWith(trailing);
+});
+
+it('marks days with overdue open tasks with a red dot', () => {
+  // Fixed dates: today is Tuesday 2026-11-03; the November grid contains all fixtures.
+  const today = '2026-11-03';
+  const tasks = [
+    makeTask({ id: 't-over', title: 'Offen überfällig', due: '2026-11-02' }),
+    makeTask({ id: 't-done', title: 'Erledigt gewesen', due: '2026-11-01', done: true }),
+    makeTask({ id: 't-today', title: 'Heute fällig', due: today }),
+    makeTask({ id: 't-future', title: 'Zukunft', due: '2026-11-05' }),
+  ];
+
+  renderMini({ today, tasks, selectedDay: today });
+
+  const dotOf = (iso: string) =>
+    screen
+      .getByRole('button', { name: `${formatDateLong(iso)}${CONTENT_SUFFIX}` })
+      .querySelector('[data-dot]');
+
+  // Open task before today -> red dot (the overdue marker).
+  expect(dotOf('2026-11-02')?.getAttribute('data-dot')).toBe('overdue');
+  // Done task before today, open task due today, open task in the future: content, not overdue.
+  expect(dotOf('2026-11-01')?.getAttribute('data-dot')).toBe('content');
+  expect(dotOf(today)?.getAttribute('data-dot')).toBe('content');
+  expect(dotOf('2026-11-05')?.getAttribute('data-dot')).toBe('content');
 });

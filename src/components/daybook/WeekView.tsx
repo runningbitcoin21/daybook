@@ -137,28 +137,40 @@ export function WeekView({
                   <span className="font-medium">{ev.title}</span>
                 </div>
               ))}
-              {dayTasks.map((task) => (
-                <div key={task.id} className="flex items-center gap-1" title={task.title}>
-                  <Checkbox
-                    checked={task.done}
-                    onCheckedChange={() => onToggleTask(task)}
-                    aria-label={
-                      task.done
-                        ? `${task.title} wieder öffnen`
-                        : `${task.title} als erledigt markieren`
-                    }
-                    className="size-3.5 shrink-0 rounded-full"
-                  />
-                  <span
+              {dayTasks.map((task) => {
+                // Konsistenzregel: rot = überfällig (offen, Fälligkeit vor heute).
+                const overdue = task.due !== null && task.due < today && !task.done;
+                return (
+                  <div
+                    key={task.id}
+                    title={task.title}
                     className={cn(
-                      'min-w-0 truncate text-[11px] leading-tight',
-                      task.done && 'line-through text-muted-foreground',
+                      'flex items-center gap-1 rounded-md px-1 py-0.5',
+                      overdue && 'bg-red-500/10 dark:bg-red-500/10',
                     )}
                   >
-                    {task.title}
-                  </span>
-                </div>
-              ))}
+                    <Checkbox
+                      checked={task.done}
+                      onCheckedChange={() => onToggleTask(task)}
+                      aria-label={
+                        task.done
+                          ? `${task.title} wieder öffnen`
+                          : `${task.title} als erledigt markieren`
+                      }
+                      className="size-3.5 shrink-0 rounded-full"
+                    />
+                    <span
+                      className={cn(
+                        'min-w-0 truncate text-[11px] leading-tight',
+                        task.done && 'line-through text-muted-foreground',
+                        overdue && 'font-medium text-red-700 dark:text-red-300',
+                      )}
+                    >
+                      {task.title}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           );
         })}

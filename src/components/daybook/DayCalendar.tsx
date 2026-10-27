@@ -67,8 +67,12 @@ export function DayCalendar({
 
       <div className="mb-4 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
         {weekDays.map((iso, i) => {
-          const hasContent =
-            eventsOnDay(events, iso).length > 0 || tasksDueOn(tasks, iso).length > 0;
+          const dayTaskList = tasksDueOn(tasks, iso);
+          // Konsistenzregel: rot = überfällig (offen, Fälligkeit vor heute).
+          const hasOverdue = dayTaskList.some(
+            (t) => t.due !== null && t.due < today && !t.done,
+          );
+          const hasContent = eventsOnDay(events, iso).length > 0 || dayTaskList.length > 0;
           const isSelected = iso === selectedDay;
           const isToday = iso === today;
           return (
@@ -99,7 +103,11 @@ export function DayCalendar({
                 {iso.slice(8, 10)}
               </span>
               <span
-                className={cn('h-1 w-1 rounded-full', hasContent ? 'bg-primary' : 'bg-transparent')}
+                data-dot={hasOverdue ? 'overdue' : hasContent ? 'content' : 'none'}
+                className={cn(
+                  'h-1 w-1 rounded-full',
+                  hasOverdue ? 'bg-red-500 dark:bg-red-400' : hasContent ? 'bg-primary' : 'bg-transparent',
+                )}
               />
             </button>
           );
@@ -184,6 +192,7 @@ export function DayCalendar({
                 key={task.id}
                 task={task}
                 today={today}
+                overdue={task.due !== null && task.due < today && !task.done}
                 onToggle={onToggleTask}
                 onEdit={onEditTask}
                 onRemove={onRemoveTask}

@@ -51,6 +51,22 @@ export function MiniCalendar({
     return days;
   }, [events, tasks, gridDays]);
 
+  // Konsistenzregel: rot = überfällig. Ein Tag im Raster gilt als überfällig,
+  // wenn dort eine offene Aufgabe mit Fälligkeit vor heute liegt (verpasste
+  // Vorkommen einer Serie zählen mit — das Modell kennt nur den Anker).
+  const overdueDays = useMemo(() => {
+    const days = new Set<string>();
+    const from = gridDays[0];
+    const to = gridDays[gridDays.length - 1];
+    for (const task of tasks) {
+      if (task.done) continue;
+      for (const occ of taskOccurrences(task, from, to)) {
+        if (occ < today) days.add(occ);
+      }
+    }
+    return days;
+  }, [tasks, gridDays, today]);
+
   return (
     <section aria-label="Mini-Kalender" className="rounded-xl border border-border/60 bg-card/60 p-3">
       <div className="mb-1 flex items-center justify-between">
@@ -95,6 +111,7 @@ export function MiniCalendar({
           const isSelected = iso === selectedDay;
           const isToday = iso === today;
           const hasContent = contentDays.has(iso);
+          const isOverdue = overdueDays.has(iso);
           return (
             <button
               key={iso}
@@ -116,7 +133,11 @@ export function MiniCalendar({
                 {iso.slice(8, 10)}
               </span>
               <span
-                className={cn('h-1 w-1 rounded-full', hasContent ? 'bg-primary' : 'bg-transparent')}
+                data-dot={isOverdue ? 'overdue' : hasContent ? 'content' : 'none'}
+                className={cn(
+                  'h-1 w-1 rounded-full',
+                  isOverdue ? 'bg-red-500 dark:bg-red-400' : hasContent ? 'bg-primary' : 'bg-transparent',
+                )}
               />
             </button>
           );
