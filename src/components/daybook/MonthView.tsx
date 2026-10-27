@@ -10,6 +10,7 @@ import {
   formatDateLong,
   formatMonthLong,
   isoFromParts,
+  isoWeekNumber,
   monthGrid,
   todayISO,
 } from '@/lib/date';
@@ -55,6 +56,14 @@ export function MonthView({
 }: MonthViewProps) {
   const monthIso = isoFromParts(month.y, month.m, 1);
   const gridDays = useMemo(() => monthGrid(monthIso), [monthIso]);
+
+  // Six Monday-based rows, each labelled with the ISO week of its Monday
+  // (a row that starts in the previous year keeps that year's week number).
+  const weeks = useMemo(() => {
+    const chunks: string[][] = [];
+    for (let i = 0; i < gridDays.length; i += 7) chunks.push(gridDays.slice(i, i + 7));
+    return chunks.map((days) => ({ monday: days[0], week: isoWeekNumber(days[0]), days }));
+  }, [gridDays]);
 
   // One dot per day that carries anything — events or task occurrences.
   const contentDays = useMemo(() => {
@@ -118,7 +127,10 @@ export function MonthView({
         </div>
       </div>
 
-      <div role="group" aria-label={`Tage im ${formatMonthLong(monthIso)}`} className="grid grid-cols-7 gap-y-1">
+      <div role="group" aria-label={`Tage im ${formatMonthLong(monthIso)}`} className="grid grid-cols-[1.75rem_repeat(7,minmax(0,1fr))] gap-y-1">
+        <span className="py-1 text-center text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          KW
+        </span>
         {WEEKDAY_HEADS.map((head) => (
           <span
             key={head}
@@ -127,42 +139,57 @@ export function MonthView({
             {head}
           </span>
         ))}
-        {gridDays.map((iso) => {
-          const inMonth = iso.slice(0, 7) === monthIso.slice(0, 7);
-          const isSelected = iso === selectedDay;
-          const isToday = iso === today;
-          const hasContent = contentDays.has(iso);
-          const isOverdue = overdueDays.has(iso);
-          return (
-            <button
-              key={iso}
-              type="button"
-              onClick={() => onSelectDay(iso)}
-              aria-current={isSelected ? 'date' : undefined}
-              aria-label={`${formatDateLong(iso)}${hasContent ? ' — Termine oder Aufgaben' : ''}`}
-              className="flex flex-col items-center gap-0.5 rounded-lg py-1 transition-colors hover:bg-muted"
-            >
-              <span
-                className={cn(
-                  'flex size-8 items-center justify-center rounded-full text-sm tabular-nums transition-colors',
-                  isSelected && 'bg-primary font-medium text-primary-foreground',
-                  !isSelected && isToday && 'border border-primary/50 font-medium text-primary',
-                  !isSelected && !isToday && inMonth && 'font-light',
-                  !isSelected && !isToday && !inMonth && 'font-light text-muted-foreground/50',
-                )}
-              >
-                {iso.slice(8, 10)}
-              </span>
-              <span
-                data-dot={isOverdue ? 'overdue' : hasContent ? 'content' : 'none'}
-                className={cn(
-                  'h-1 w-1 rounded-full',
-                  isOverdue ? 'bg-red-500 dark:bg-red-400' : hasContent ? 'bg-primary' : 'bg-transparent',
-                )}
-              />
-            </button>
-          );
-        })}
+        {weeks.map((row) => (
+          <div
+            key={row.monday}
+            role="row"
+            data-week-row={row.monday}
+            data-week={row.week}
+            className="contents"
+          >
+            <span className="flex flex-col items-center justify-center text-[10px] font-semibold leading-tight tabular-nums text-muted-foreground">
+              <span aria-hidden="true">KW</span>
+              <span aria-hidden="true">{row.week}</span>
+              <span className="sr-only">{`Kalenderwoche ${row.week}`}</span>
+            </span>
+            {row.days.map((iso) => {
+              const inMonth = iso.slice(0, 7) === monthIso.slice(0, 7);
+              const isSelected = iso === selectedDay;
+              const isToday = iso === today;
+              const hasContent = contentDays.has(iso);
+              const isOverdue = overdueDays.has(iso);
+              return (
+                <button
+                  key={iso}
+                  type="button"
+                  onClick={() => onSelectDay(iso)}
+                  aria-current={isSelected ? 'date' : undefined}
+                  aria-label={`${formatDateLong(iso)}${hasContent ? ' — Termine oder Aufgaben' : ''}`}
+                  className="flex flex-col items-center gap-0.5 rounded-lg py-1 transition-colors hover:bg-muted"
+                >
+                  <span
+                    className={cn(
+                      'flex size-8 items-center justify-center rounded-full text-sm tabular-nums transition-colors',
+                      isSelected && 'bg-primary font-medium text-primary-foreground',
+                      !isSelected && isToday && 'border border-primary/50 font-medium text-primary',
+                      !isSelected && !isToday && inMonth && 'font-light',
+                      !isSelected && !isToday && !inMonth && 'font-light text-muted-foreground/50',
+                    )}
+                  >
+                    {iso.slice(8, 10)}
+                  </span>
+                  <span
+                    data-dot={isOverdue ? 'overdue' : hasContent ? 'content' : 'none'}
+                    className={cn(
+                      'h-1 w-1 rounded-full',
+                      isOverdue ? 'bg-red-500 dark:bg-red-400' : hasContent ? 'bg-primary' : 'bg-transparent',
+                    )}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
 
       <section aria-label="Agenda" className="mt-4 space-y-2 border-t border-border/60 pt-3">

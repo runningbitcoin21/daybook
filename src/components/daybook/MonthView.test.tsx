@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MonthView } from './MonthView';
 import type { CalEvent, Task } from '@/lib/types';
-import { formatDateLong, formatMonthLong, monthOf } from '@/lib/date';
+import { formatDateLong, formatMonthLong, isoWeekNumber, monthGrid, monthOf } from '@/lib/date';
 
 afterEach(cleanup);
 
@@ -307,6 +307,48 @@ describe('overdue tasks in the month agenda (round 12)', () => {
 
     fireEvent.click(within(screen.getByLabelText('Überfällig')).getByLabelText('Abhaken als erledigt markieren'));
     expect(onToggleTask).toHaveBeenCalledWith(task);
+  });
+});
+
+describe('calendar week column (round 12)', () => {
+  function gridOf(iso: string): HTMLElement {
+    return screen.getByRole('group', { name: `Tage im ${formatMonthLong(iso)}` });
+  }
+
+  function weekCells(): HTMLElement[] {
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-week-row]'));
+  }
+
+  it('heads the leading column with KW and labels every row with its ISO week', () => {
+    renderMonth();
+    const grid = gridOf(TODAY);
+
+    // One "KW" head plus one per week row — the column header exists.
+    expect(within(grid).getAllByText('KW')).toHaveLength(7);
+    expect(within(grid).getAllByText('KW')[0]).toHaveClass('tracking-wider');
+
+    const mondays = monthGrid(TODAY).filter((_, i) => i % 7 === 0);
+    const rows = weekCells();
+    expect(rows).toHaveLength(6);
+    expect(rows.map((r) => r.dataset.week)).toEqual(mondays.map((m) => String(isoWeekNumber(m))));
+    // The first row of October 2026 starts on Monday 2026-09-28 → week 40.
+    expect(rows[0].dataset.week).toBe('40');
+  });
+
+  it('uses the week number of the row’s Monday across a month and year boundary', () => {
+    const january = '2027-01-05';
+    renderMonth({ month: monthOf(january), selectedDay: january, today: january });
+
+    const mondays = monthGrid(january).filter((_, i) => i % 7 === 0);
+    // The grid starts on 2026-12-28 (week 53 of 2026) and rolls over to week 1.
+    expect(mondays[0]).toBe('2026-12-28');
+    expect(weekCells().map((r) => r.dataset.week)).toEqual(
+      mondays.map((m) => String(isoWeekNumber(m))),
+    );
+    expect(weekCells()[0].dataset.week).toBe('53');
+    expect(weekCells()[1].dataset.week).toBe('1');
+    // The KW cells are labels, not extra day buttons.
+    expect(within(gridOf(january)).getAllByRole('button')).toHaveLength(42);
   });
 });
 
