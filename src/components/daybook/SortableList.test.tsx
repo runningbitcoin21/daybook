@@ -1,17 +1,13 @@
-// Pointer drag & drop of task rows: the handle starts a drag, the row follows
-// the pointer vertically and a drop commits the new id order once. Touch and
-// mouse behave the same; arrow keys on the focused handle are the keyboard
-// route. jsdom has no layout, so every row gets a fixed 60 px rect.
+// Reordering runs on the up/down arrows only — there is no drag handle left, so
+// one list row is the card plus two arrows. The tests walk the whole mechanism:
+// down, up, both list edges (buttons disabled, nothing written), a single-row
+// list, arrow keys on the focused button and the 44 px touch target. The
+// harness keeps the real app's shape: the parent owns the order and feeds back.
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SortableList } from './SortableList';
 import type { Task } from '@/lib/types';
-
-const proto = Element.prototype as unknown as Record<string, unknown>;
-proto.hasPointerCapture ??= () => false;
-proto.setPointerCapture ??= () => {};
-proto.releasePointerCapture ??= () => {};
 
 afterEach(cleanup);
 
@@ -30,7 +26,6 @@ function makeTask(id: string, index: number): Task {
   };
 }
 
-/** Real app shape: the parent owns the order and feeds it back. */
 function Harness({ ids, onReorder }: { ids: string[]; onReorder: (next: string[]) => void }) {
   const [order, setOrder] = useState(ids);
   return (
@@ -48,132 +43,84 @@ function Harness({ ids, onReorder }: { ids: string[]; onReorder: (next: string[]
 
 function renderList(ids: string[]) {
   const onReorder = vi.fn();
-  const { container } = render(<Harness ids={ids} onReorder={onReorder} />);
-  const rows = Array.from(container.querySelectorAll('li')) as HTMLElement[];
-  rows.forEach((row, index) => {
-    row.getBoundingClientRect = () =>
-      ({ top: index * 60, height: 60, bottom: index * 60 + 60, left: 0, right: 400, width: 400, x: 0, y: 0 }) as DOMRect;
-  });
-  return { onReorder, rows, container };
+  render(<Harness ids={ids} onReorder={onReorder} />);
+  return { onReorder };
 }
 
 const titles = () => screen.getAllByTestId('task-title').map((el) => el.textContent);
-const handleOf = (title: string) => screen.getByRole('button', { name: `${title} verschieben` });
+const upOf = (title: string) => screen.getByRole('button', { name: `${title} nach oben` });
+const downOf = (title: string) => screen.getByRole('button', { name: `${title} nach unten` });
 
-it('drops a dragged row below the pointer and commits the new order once', () => {
-  const { onReorder } = renderList(['A', 'B', 'C']);
-  const handle = handleOf('A');
-
-  fireEvent.pointerDown(handle, { pointerId: 1, pointerType: 'touch', button: 0, clientY: 10 });
-  fireEvent.pointerMove(handle, { pointerId: 1, pointerType: 'touch', clientY: 100 });
-  // clientY 100 is below the second row's midpoint (90) → drop after it.
-  expect(titles()).toEqual(['B', 'C', 'A']); // follows the finger before the drop
-
-  fireEvent.pointerUp(handle, { pointerId: 1, pointerType: 'touch', clientY: 100 });
-  expect(onReorder).toHaveBeenCalledTimes(1);
-  expect(onReorder).toHaveBeenCalledWith(['B', 'C', 'A']);
-});
-
-it('drags a row upwards', () => {
-  const { onReorder } = renderList(['A', 'B', 'C']);
-
-  fireEvent.pointerDown(handleOf('C'), { pointerId: 2, pointerType: 'mouse', button: 0, clientY: 140 });
-  fireEvent.pointerMove(handleOf('C'), { pointerId: 2, pointerType: 'mouse', clientY: 10 });
-  fireEvent.pointerUp(handleOf('C'), { pointerId: 2, pointerType: 'mouse', clientY: 10 });
-
-  expect(onReorder).toHaveBeenCalledWith(['C', 'A', 'B']);
-});
-
-it('does not write when the row is dropped where it started', () => {
-  const { onReorder } = renderList(['A', 'B', 'C']);
-
-  fireEvent.pointerDown(handleOf('B'), { pointerId: 3, pointerType: 'touch', clientY: 70 });
-  fireEvent.pointerUp(handleOf('B'), { pointerId: 3, pointerType: 'touch', clientY: 70 });
-
-  expect(onReorder).not.toHaveBeenCalled();
-});
-
-it('ends the drag on pointer cancel without losing the order change', () => {
-  const { onReorder } = renderList(['A', 'B']);
-  const handle = handleOf('A');
-
-  fireEvent.pointerDown(handle, { pointerId: 4, pointerType: 'touch', clientY: 5 });
-  fireEvent.pointerMove(handle, { pointerId: 4, pointerType: 'touch', clientY: 75 });
-  fireEvent.pointerCancel(handle, { pointerId: 4, pointerType: 'touch', clientY: 75 });
-
-  expect(onReorder).toHaveBeenCalledWith(['B', 'A']);
-});
-
-it('ignores a drag started with a non-primary mouse button', () => {
-  const { onReorder } = renderList(['A', 'B']);
-  const handle = handleOf('A');
-
-  fireEvent.pointerDown(handle, { pointerId: 5, pointerType: 'mouse', button: 2, clientY: 5 });
-  fireEvent.pointerMove(handle, { pointerId: 5, pointerType: 'mouse', clientY: 100 });
-  fireEvent.pointerUp(handle, { pointerId: 5, pointerType: 'mouse', clientY: 100 });
-
-  expect(onReorder).not.toHaveBeenCalled();
-  expect(titles()).toEqual(['A', 'B']);
-});
-
-it('keeps the drag alive when the pointer leaves the handle', () => {
-  // A moved row re-renders under the finger and drops the pointer capture, so
-  // move and release land on other elements — the drag must still end and write.
-  const { onReorder } = renderList(['A', 'B', 'C']);
-
-  fireEvent.pointerDown(handleOf('A'), { pointerId: 7, pointerType: 'touch', clientY: 5 });
-  fireEvent.pointerMove(document.body, { pointerId: 7, pointerType: 'touch', clientY: 100 });
-  fireEvent.pointerUp(document.body, { pointerId: 7, pointerType: 'touch', clientY: 100 });
-
-  expect(onReorder).toHaveBeenCalledWith(['B', 'C', 'A']);
-  // Released: no row is marked as dragged any more.
-  expect(screen.getAllByRole('listitem').map((row) => row.className.includes('ring-2'))).toEqual([
-    false,
-    false,
-    false,
-  ]);
-});
-
-it('stops following the pointer after the drop', () => {
-  const { onReorder } = renderList(['A', 'B', 'C']);
-
-  fireEvent.pointerDown(handleOf('A'), { pointerId: 8, pointerType: 'touch', clientY: 5 });
-  fireEvent.pointerMove(document.body, { pointerId: 8, clientY: 100 });
-  fireEvent.pointerUp(document.body, { pointerId: 8, clientY: 100 });
-  fireEvent.pointerMove(document.body, { pointerId: 8, clientY: 10 });
-
-  expect(onReorder).toHaveBeenCalledTimes(1);
-  expect(titles()).toEqual(['B', 'C', 'A']);
-});
-
-it('reorders with the arrow keys on the focused handle', () => {
-  const { onReorder } = renderList(['A', 'B', 'C']);
-  const handle = handleOf('B');
-
-  handle.focus();
-  fireEvent.keyDown(handle, { key: 'ArrowDown' });
-  expect(onReorder).toHaveBeenCalledWith(['A', 'C', 'B']);
-
-  fireEvent.keyDown(handle, { key: 'ArrowUp' });
-  expect(onReorder).toHaveBeenLastCalledWith(['A', 'B', 'C']);
-});
-
-it('keeps the handle a 44 px touch target and the button column narrow', () => {
+it('leaves no drag handle: a row is the card plus exactly two arrows', () => {
   renderList(['A']);
 
-  const handle = handleOf('A');
-  expect(handle.className.split(/\s+/)).toEqual(expect.arrayContaining(['w-11', 'touch-none']));
-
-  const down = screen.getByRole('button', { name: 'A nach unten' });
-  // 32 px visual button + 6 px pseudo ring on each side = 44 px touch target.
-  expect(down.className).toContain('after:-inset-1.5');
-  expect(down.className).toContain('w-8');
+  expect(screen.queryByRole('button', { name: 'A verschieben' })).toBeNull();
+  expect(screen.queryByTitle('Ziehen zum Sortieren')).toBeNull();
+  expect(screen.getAllByRole('button')).toHaveLength(2);
 });
 
-it('marks the dragged row so it is visible while moving', () => {
-  const { rows } = renderList(['A', 'B']);
-  fireEvent.pointerDown(handleOf('A'), { pointerId: 6, pointerType: 'touch', clientY: 5 });
-  expect(rows[0].className).toContain('ring-2');
-  fireEvent.pointerUp(handleOf('A'), { pointerId: 6, pointerType: 'touch', clientY: 5 });
-  expect(rows[0].className).not.toContain('ring-2');
+it('moves a row down with the arrow and writes the new order once', () => {
+  const { onReorder } = renderList(['A', 'B', 'C']);
+
+  fireEvent.click(downOf('A'));
+
+  expect(titles()).toEqual(['B', 'A', 'C']);
+  expect(onReorder).toHaveBeenCalledTimes(1);
+  expect(onReorder).toHaveBeenCalledWith(['B', 'A', 'C']);
+});
+
+it('moves a row up with the arrow', () => {
+  const { onReorder } = renderList(['A', 'B', 'C']);
+
+  fireEvent.click(upOf('C'));
+
+  expect(titles()).toEqual(['A', 'C', 'B']);
+  expect(onReorder).toHaveBeenCalledWith(['A', 'C', 'B']);
+});
+
+it('disables "nach oben" on the first row and "nach unten" on the last', () => {
+  const { onReorder } = renderList(['A', 'B', 'C']);
+
+  expect(upOf('A')).toBeDisabled();
+  expect(downOf('A')).toBeEnabled();
+  expect(upOf('C')).toBeEnabled();
+  expect(downOf('C')).toBeDisabled();
+
+  // Clicking the disabled edge buttons never writes.
+  fireEvent.click(upOf('A'));
+  fireEvent.click(downOf('C'));
+  expect(onReorder).not.toHaveBeenCalled();
+  expect(titles()).toEqual(['A', 'B', 'C']);
+});
+
+it('keeps the row in place when only one task exists (both edges at once)', () => {
+  const { onReorder } = renderList(['Solo']);
+
+  expect(upOf('Solo')).toBeDisabled();
+  expect(downOf('Solo')).toBeDisabled();
+  fireEvent.click(upOf('Solo'));
+  fireEvent.click(downOf('Solo'));
+  expect(onReorder).not.toHaveBeenCalled();
+});
+
+it('reorders with the arrow keys on the focused button', () => {
+  const { onReorder } = renderList(['A', 'B', 'C']);
+
+  upOf('B').focus();
+  fireEvent.keyDown(upOf('B'), { key: 'ArrowUp' });
+  expect(onReorder).toHaveBeenLastCalledWith(['B', 'A', 'C']);
+
+  fireEvent.keyDown(downOf('A'), { key: 'ArrowDown' });
+  expect(onReorder).toHaveBeenLastCalledWith(['B', 'C', 'A']);
+});
+
+it('gives both arrows a 44 px touch target in a 32 px visual column', () => {
+  renderList(['A']);
+
+  for (const button of [upOf('A'), downOf('A')]) {
+    const classes = (button.getAttribute('class') ?? '').split(/\s+/);
+    // 32 px visual button + 6 px pseudo ring on each side = 44 px.
+    expect(classes).toEqual(expect.arrayContaining(['h-8', 'w-8', 'after:-inset-1.5']));
+  }
+  expect(upOf('A').parentElement?.className).toContain('w-8');
 });

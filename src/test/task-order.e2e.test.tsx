@@ -1,6 +1,6 @@
 // Task ordering through the REAL app path: manual ranks inside a bucket list,
-// changed by the up/down buttons and by pointer drag & drop, persisted to the
-// store, and the overdue block keeping its own fixed order above the list.
+// changed by the up/down arrows alone (no drag handle), persisted to the store,
+// and the overdue block keeping its own fixed order above the list.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import Index from '@/pages/Index';
@@ -112,21 +112,27 @@ it('keeps the order after a reload', async () => {
   await waitFor(() => expect(listTitles('Heute fällig')).toEqual(['Zwei', 'Eins']));
 });
 
-it('drops a task to the end with pointer drag & drop', async () => {
-  await seed([makeTask({ title: 'Oben' }), makeTask({ title: 'Mitte' }), makeTask({ title: 'Unten' })]);
+it('keeps the arrows out of reach at the list edges and writes nothing there', async () => {
+  await seed([
+    makeTask({ title: 'Oben', position: 0 }),
+    makeTask({ title: 'Mitte', position: 1 }),
+    makeTask({ title: 'Unten', position: 2 }),
+  ]);
 
   await renderTasksTab();
   await waitFor(() => expect(listTitles('Heute fällig')).toEqual(['Oben', 'Mitte', 'Unten']));
 
-  const handle = within(pane()).getByRole('button', { name: 'Oben verschieben' });
-  fireEvent.pointerDown(handle, { pointerId: 1, clientY: 10 });
-  // jsdom reports zero-size rects, so a pointer below everything drops at the end.
-  fireEvent.pointerMove(handle, { pointerId: 1, clientY: 500 });
-  fireEvent.pointerUp(handle, { pointerId: 1, clientY: 500 });
+  const up = within(pane()).getByRole('button', { name: 'Oben nach oben' });
+  const down = within(pane()).getByRole('button', { name: 'Unten nach unten' });
+  expect(up).toBeDisabled();
+  expect(down).toBeDisabled();
 
-  await waitFor(() => expect(listTitles('Heute fällig')).toEqual(['Mitte', 'Unten', 'Oben']));
+  fireEvent.click(up);
+  fireEvent.click(down);
+
+  expect(listTitles('Heute fällig')).toEqual(['Oben', 'Mitte', 'Unten']);
   const stored = await db.loadTasks();
-  expect(stored.find((task) => task.title === 'Oben')?.position).toBe(2);
+  expect(positionsOf(stored)).toEqual({ Oben: 0, Mitte: 1, Unten: 2 });
 });
 
 it('leaves the overdue block above the list and in due-date order', async () => {
@@ -148,12 +154,13 @@ it('leaves the overdue block above the list and in due-date order', async () => 
   // Ordering by rank would put "Neuer überfällig" first; the block stays by due date.
   expect(listTitles('Heute fällig')).toEqual(['Heute fällig']);
 
-  // The overdue block is not reorderable at all: no drag handle, no arrows.
-  expect(block.querySelectorAll('button[title="Ziehen zum Sortieren"]')).toHaveLength(0);
-  expect(within(block).queryByRole('button', { name: /nach oben$/ })).toBeNull();
-  // …while the due list below has one handle per row.
+  // The overdue block is not reorderable at all: no arrows of its own.
+  expect(within(block).queryAllByRole('button', { name: /nach oben$/ })).toHaveLength(0);
+  expect(within(block).queryAllByRole('button', { name: /nach unten$/ })).toHaveLength(0);
+  // …while the due list below has one up and one down arrow per row.
   const dueList = within(pane()).getByLabelText('Heute fällig');
-  expect(dueList.querySelectorAll('button[title="Ziehen zum Sortieren"]')).toHaveLength(1);
+  expect(within(dueList).getAllByRole('button', { name: /nach oben$/ })).toHaveLength(1);
+  expect(within(dueList).getAllByRole('button', { name: /nach unten$/ })).toHaveLength(1);
   expect(block.compareDocumentPosition(dueList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
   // Reordering the due list does not touch the overdue order.
