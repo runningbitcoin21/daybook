@@ -1,0 +1,62 @@
+// Daybook data model. Everything is local-first: tasks live in IndexedDB,
+// calendar events are derived from uploaded ICS sources (read-only).
+
+export type Bucket = 'today' | 'tomorrow' | 'someday';
+
+export interface Subtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export type Recurrence =
+  | { freq: 'none' }
+  | { freq: 'daily'; interval: number }
+  | { freq: 'weekly'; interval: number; weekdays: number[] } // 0 = Sunday … 6 = Saturday
+  | { freq: 'weekdays' } // Monday–Friday
+  | { freq: 'monthly'; interval: number };
+
+export interface Task {
+  id: string;
+  title: string;
+  notes: string;
+  /** Local calendar date 'YYYY-MM-DD' the task is due on; null = someday. */
+  due: string | null;
+  recurrence: Recurrence;
+  subtasks: Subtask[];
+  done: boolean;
+  completedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** One concrete occurrence of a calendar event (expanded from ICS). */
+export interface CalEvent {
+  /** Unique per occurrence: '<uid>#<start>'. */
+  key: string;
+  uid: string;
+  title: string;
+  /** 'YYYY-MM-DD' (all-day) or 'YYYY-MM-DDTHH:mm' local wall time. */
+  start: string;
+  /** Same format; exclusive for all-day events, null when unknown. */
+  end: string | null;
+  allDay: boolean;
+  location: string;
+  description: string;
+  sourceId: string;
+}
+
+/** An uploaded ICS file (e.g. Tunia export), kept verbatim for re-parsing. */
+export interface IcsSource {
+  id: string;
+  name: string;
+  raw: string;
+  uploadedAt: number;
+}
+
+export function newId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
