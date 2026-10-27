@@ -148,8 +148,12 @@ it('leaves the overdue block above the list and in due-date order', async () => 
   // Ordering by rank would put "Neuer überfällig" first; the block stays by due date.
   expect(listTitles('Heute fällig')).toEqual(['Heute fällig']);
 
-  // The overdue block precedes the reorderable list in the DOM.
+  // The overdue block is not reorderable at all: no drag handle, no arrows.
+  expect(block.querySelectorAll('button[title="Ziehen zum Sortieren"]')).toHaveLength(0);
+  expect(within(block).queryByRole('button', { name: /nach oben$/ })).toBeNull();
+  // …while the due list below has one handle per row.
   const dueList = within(pane()).getByLabelText('Heute fällig');
+  expect(dueList.querySelectorAll('button[title="Ziehen zum Sortieren"]')).toHaveLength(1);
   expect(block.compareDocumentPosition(dueList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
   // Reordering the due list does not touch the overdue order.
