@@ -86,6 +86,17 @@ export function formatTime(hhmm: string): string {
   return `${h}:${pad2(m ?? 0)}`;
 }
 
+/**
+ * Agenda time column: 'ganztägig', '9:07' or '9:07 – 10:00' for the event
+ * start/end wall times.
+ */
+export function eventTimeLabel(event: { allDay: boolean; start: string; end: string | null }): string {
+  if (event.allDay) return 'ganztägig';
+  const start = formatTime(event.start.slice(11, 16));
+  const end = event.end ? formatTime(event.end.slice(11, 16)) : null;
+  return end ? `${start} – ${end}` : start;
+}
+
 const monthLongFormat = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' });
 
 /** 'Oktober 2026' for any ISO date within the month. */

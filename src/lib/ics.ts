@@ -44,6 +44,8 @@ export interface ParsedEvent {
   allDay: boolean;
   location: string;
   description: string;
+  /** CATEGORIES entries (already unescaped, order kept). */
+  categories: string[];
   rrule: ParsedRrule | null;
   /** Normalized occurrence starts removed by EXDATE. */
   exdates: Set<string>;
@@ -95,6 +97,7 @@ function blankEvent(): ParsedEvent {
     allDay: false,
     location: '',
     description: '',
+    categories: [],
     rrule: null,
     exdates: new Set(),
     recurrenceId: null,
@@ -145,6 +148,29 @@ function splitProperty(line: string): { name: string; params: Record<string, str
 
 function unescapeText(value: string): string {
   return value.replace(/\\(.)/g, (_match, ch: string) => (ch === 'n' || ch === 'N' ? '\n' : ch));
+}
+
+/**
+ * CATEGORIES is a comma-separated TEXT list; `\,` escapes a comma inside a
+ * single category name. Empty entries are dropped.
+ */
+function parseCategories(value: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (ch === '\\' && i + 1 < value.length) {
+      cur += unescapeText(value.slice(i, i + 2));
+      i++;
+    } else if (ch === ',') {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out.map((entry) => entry.trim()).filter(Boolean);
 }
 
 function keyOf(dt: { date: string; time: string | null }): string {
@@ -389,6 +415,9 @@ export function parseIcs(text: string): ParseResult {
       case 'DESCRIPTION':
         current.description = unescapeText(value);
         break;
+      case 'CATEGORIES':
+        current.categories.push(...parseCategories(value));
+        break;
       case 'DTSTART':
         trySetStart(current, value, params, warnings);
         break;
@@ -618,6 +647,7 @@ function spanEntries(ev: ParsedEvent, startDate: string, time: string | null, sp
       location: ev.location,
       description: ev.description,
       sourceId: ev.sourceId,
+      categories: ev.categories,
     });
   }
   return entries;

@@ -4,6 +4,7 @@ import { CalendarDays, ListChecks, Lock, Plus, Settings, Users } from 'lucide-re
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
+import { MonthView } from '@/components/daybook/MonthView';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { WeekView } from '@/components/daybook/WeekView';
@@ -27,7 +28,7 @@ interface DialogDraft {
 
 /** The real areas of the app — sidebar nav and mobile tabs switch between them. */
 type Pane = 'calendar' | 'tasks' | 'contacts' | 'settings';
-type CalendarView = 'day' | 'week';
+type CalendarView = 'day' | 'week' | 'month';
 
 const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'calendar', label: 'Kalender', icon: CalendarDays },
@@ -36,7 +37,8 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'settings', label: 'Einstellungen', icon: Settings },
 ];
 
-const VIEW_LABELS: Record<CalendarView, string> = { day: 'Tag', week: 'Woche' };
+const VIEW_LABELS: Record<CalendarView, string> = { day: 'Tag', week: 'Woche', month: 'Monat' };
+const VIEW_ORDER: CalendarView[] = ['day', 'week', 'month'];
 
 const Index = () => {
   useSeoMeta({
@@ -56,6 +58,7 @@ const Index = () => {
   const [selectedDay, setSelectedDay] = useState(today);
   const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
   const [view, setView] = useState<CalendarView>('day');
+  const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
   const [activePane, setActivePane] = useState<Pane>('calendar');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<Task | null>(null);
@@ -82,6 +85,7 @@ const Index = () => {
   const selectDay = (iso: string) => {
     setSelectedDay(iso);
     setMiniMonth(monthOf(iso));
+    setCalendarMonth(monthOf(iso));
   };
 
   /** Mini-calendar clicks are explicit calendar navigation. */
@@ -229,7 +233,7 @@ const Index = () => {
                   aria-label="Kalenderansicht"
                   className="inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1"
                 >
-                  {(Object.keys(VIEW_LABELS) as CalendarView[]).map((key) => (
+                  {VIEW_ORDER.map((key) => (
                     <button
                       key={key}
                       type="button"
@@ -262,7 +266,7 @@ const Index = () => {
                     onMoveTask={daybook.moveTask}
                     onAddTaskForDay={(due) => openNew(due)}
                   />
-                ) : (
+                ) : view === 'week' ? (
                   <WeekView
                     selectedDay={selectedDay}
                     today={today}
@@ -270,6 +274,16 @@ const Index = () => {
                     tasks={visibleTasks}
                     onSelectDay={selectDay}
                     onToggleTask={daybook.toggleTaskDone}
+                  />
+                ) : (
+                  <MonthView
+                    month={calendarMonth}
+                    onMonthShift={(delta) => setCalendarMonth((prev) => shiftMonth(prev, delta))}
+                    selectedDay={selectedDay}
+                    today={today}
+                    events={daybook.calendar.events}
+                    tasks={visibleTasks}
+                    onSelectDay={selectDay}
                   />
                 )}
               </div>

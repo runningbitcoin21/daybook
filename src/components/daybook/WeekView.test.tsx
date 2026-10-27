@@ -42,6 +42,7 @@ function makeEvent(over: Partial<CalEvent> = {}): CalEvent {
     location: '',
     description: '',
     sourceId: 'src-1',
+    categories: [],
     ...over,
   };
 }

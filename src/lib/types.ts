@@ -46,6 +46,8 @@ export interface CalEvent {
   location: string;
   description: string;
   sourceId: string;
+  /** CATEGORIES of the source event (may be empty). */
+  categories: string[];
 }
 
 /** An uploaded ICS file (e.g. Tunia export), kept verbatim for re-parsing. */
