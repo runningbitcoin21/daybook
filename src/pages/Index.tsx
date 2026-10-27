@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
 import { CalendarDays, ListChecks, Lock, Plus } from 'lucide-react';
-import { LoginArea } from '@/components/auth/LoginArea';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
@@ -211,7 +210,6 @@ const Index = () => {
                   onRemoveSource={daybook.removeSource}
                   onExport={handleExport}
                 />
-                <LoginArea className="max-w-44" />
                 <SettingsSheet />
               </div>
             </div>
