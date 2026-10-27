@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CalendarClock, ChevronDown, ListChecks, Pencil, Repeat, Trash2 } from 'lucide-react';
+import { CalendarClock, ChevronDown, ListChecks, Repeat, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -98,18 +98,31 @@ export function TaskCard({
         >
           <span
             data-testid="task-title"
-            className={cn('block truncate font-medium', task.done && 'line-through text-muted-foreground')}
+            className={cn(
+              'line-clamp-2 break-words font-medium',
+              task.done && 'line-through text-muted-foreground',
+            )}
           >
             {task.title}
           </span>
           {task.notes ? (
-            <span className="mt-0.5 block truncate text-sm text-muted-foreground">{task.notes}</span>
+            <span className="mt-0.5 line-clamp-2 break-words text-sm text-muted-foreground">
+              {task.notes}
+            </span>
           ) : null}
         </button>
-        <div className="flex shrink-0 items-center gap-1">
+        {/* Tapping the text already opens the editor, so the duplicate pencil
+            is gone — the freed width goes to the title. Both remaining buttons
+            stay 44 px touch targets through a pseudo element in the 12 px gap. */}
+        <div className="flex shrink-0 items-start gap-3">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Aufgabe verschieben">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="relative h-7 w-7 after:absolute after:-inset-2 after:rounded-lg after:content-['']"
+                aria-label="Aufgabe verschieben"
+              >
                 <ChevronDown className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -124,16 +137,7 @@ export function TaskCard({
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7"
-            onClick={() => onEdit(task)}
-            aria-label={`${task.title} bearbeiten`}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+            className="relative h-7 w-7 text-muted-foreground after:absolute after:-inset-2 after:rounded-lg after:content-[''] hover:text-destructive"
             onClick={() => onRemove(task.id)}
             aria-label={`${task.title} löschen`}
           >
