@@ -1,0 +1,182 @@
+// Central local state for Daybook: tasks + ICS sources, persisted to
+// IndexedDB on every mutation.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import * as db from '@/lib/db';
+import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
+import { addDays, todayISO } from '@/lib/date';
+import { nextDue } from '@/lib/recurrence';
+import { newId, type Bucket, type IcsSource, type Recurrence, type Subtask, type Task } from '@/lib/types';
+
+export function dueForBucket(bucket: Bucket, todayIso: string): string | null {
+  if (bucket === 'today') return todayIso;
+  if (bucket === 'tomorrow') return addDays(todayIso, 1);
+  return null;
+}
+
+/** Which bucket a task with this due date belongs to (overdue → today). */
+export function bucketForDue(due: string | null, todayIso: string): Bucket {
+  if (!due) return 'someday';
+  if (due <= todayIso) return 'today';
+  if (due === addDays(todayIso, 1)) return 'tomorrow';
+  return 'someday';
+}
+
+export interface NewTaskInput {
+  title: string;
+  due: string | null;
+  notes?: string;
+  recurrence?: Recurrence;
+}
+
+export interface Daybook {
+  ready: boolean;
+  tasks: Task[];
+  sources: IcsSource[];
+  calendar: BuiltCalendar;
+  addTask: (input: NewTaskInput) => Task;
+  updateTask: (id: string, patch: Partial<Omit<Task, 'id' | 'createdAt'>>) => void;
+  removeTask: (id: string) => void;
+  toggleTaskDone: (task: Task) => void;
+  setSubtasks: (id: string, subtasks: Subtask[]) => void;
+  moveTask: (id: string, bucket: Bucket) => void;
+  importIcs: (name: string, raw: string) => Promise<string[]>;
+  removeSource: (id: string) => void;
+}
+
+export function useDaybook(): Daybook {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [sources, setSources] = useState<IcsSource[]>([]);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([db.loadTasks(), db.loadSources()])
+      .then(([loadedTasks, loadedSources]) => {
+        if (!alive) return;
+        setTasks(loadedTasks);
+        setSources(loadedSources);
+        setReady(true);
+      })
+      .catch((err) => {
+        console.error('daybook: Laden fehlgeschlagen', err);
+        setReady(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const persistTask = useCallback((task: Task) => {
+    db.saveTask(task).catch((err) => console.error('daybook: Speichern fehlgeschlagen', err));
+  }, []);
+
+  const addTask = useCallback(
+    (input: NewTaskInput): Task => {
+      const now = Date.now();
+      const task: Task = {
+        id: newId(),
+        title: input.title.trim(),
+        notes: input.notes ?? '',
+        due: input.due,
+        recurrence: input.recurrence ?? { freq: 'none' },
+        subtasks: [],
+        done: false,
+        completedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setTasks((prev) => [...prev, task]);
+      persistTask(task);
+      return task;
+    },
+    [persistTask],
+  );
+
+  const updateTask = useCallback(
+    (id: string, patch: Partial<Omit<Task, 'id' | 'createdAt'>>) => {
+      setTasks((prev) => {
+        const next = prev.map((t) => (t.id === id ? { ...t, ...patch, updatedAt: Date.now() } : t));
+        const updated = next.find((t) => t.id === id);
+        if (updated) persistTask(updated);
+        return next;
+      });
+    },
+    [persistTask],
+  );
+
+  const removeTask = useCallback((id: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    db.deleteTask(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
+  }, []);
+
+  const toggleTaskDone = useCallback(
+    (task: Task) => {
+      const now = Date.now();
+      let updated: Task;
+      if (!task.done && task.recurrence.freq !== 'none' && task.due) {
+        // Recurring: completing advances to the next occurrence.
+        const next = nextDue(task.due, task.recurrence);
+        updated = { ...task, due: next ?? task.due, done: false, completedAt: now, updatedAt: now };
+      } else {
+        const done = !task.done;
+        updated = { ...task, done, completedAt: done ? now : null, updatedAt: now };
+      }
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      persistTask(updated);
+    },
+    [persistTask],
+  );
+
+  const setSubtasks = useCallback(
+    (id: string, subtasks: Subtask[]) => {
+      updateTask(id, { subtasks });
+    },
+    [updateTask],
+  );
+
+  const moveTask = useCallback(
+    (id: string, bucket: Bucket) => {
+      updateTask(id, { due: dueForBucket(bucket, todayISO()) });
+    },
+    [updateTask],
+  );
+
+  const importIcs = useCallback(
+    async (name: string, raw: string): Promise<string[]> => {
+      const source: IcsSource = {
+        id: newId(),
+        name: name.trim() || 'Kalender',
+        raw,
+        uploadedAt: Date.now(),
+      };
+      setSources((prev) => [...prev, source]);
+      await db.saveSource(source);
+      // Parse once up front so the caller can surface warnings immediately.
+      const { warnings } = buildCalendar([source]);
+      return warnings;
+    },
+    [],
+  );
+
+  const removeSource = useCallback((id: string) => {
+    setSources((prev) => prev.filter((s) => s.id !== id));
+    db.deleteSource(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
+  }, []);
+
+  const calendar = useMemo(() => buildCalendar(sources), [sources]);
+
+  return {
+    ready,
+    tasks,
+    sources,
+    calendar,
+    addTask,
+    updateTask,
+    removeTask,
+    toggleTaskDone,
+    setSubtasks,
+    moveTask,
+    importIcs,
+    removeSource,
+  };
+}
