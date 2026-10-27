@@ -112,11 +112,11 @@ export function SortableList({ label, tasks, onReorder, renderCard }: SortableLi
 
           <div className="min-w-0 flex-1">{renderCard(task)}</div>
 
-          <div className="flex w-9 shrink-0 flex-col justify-center gap-1">
+          <div className="flex w-8 shrink-0 flex-col justify-center gap-1">
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-9"
+              className="h-8 w-8"
               disabled={index === 0}
               onClick={() => moveByButton(index, -1)}
               aria-label={`${task.title} nach oben`}
@@ -126,7 +126,7 @@ export function SortableList({ label, tasks, onReorder, renderCard }: SortableLi
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-9"
+              className="h-8 w-8"
               disabled={index === list.length - 1}
               onClick={() => moveByButton(index, 1)}
               aria-label={`${task.title} nach unten`}
