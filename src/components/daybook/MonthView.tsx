@@ -4,7 +4,7 @@
 import { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { eventsOnDay, taskOccurrences } from '@/lib/calendar';
+import { eventsOnDay, taskOccurrences, tasksDueOn } from '@/lib/calendar';
 import {
   addDays,
   formatDateLong,
@@ -13,9 +13,10 @@ import {
   monthGrid,
   todayISO,
 } from '@/lib/date';
-import type { CalEvent, Task } from '@/lib/types';
+import type { Bucket, CalEvent, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
+import { DayTaskSection } from './DayTaskSection';
 
 export interface MonthViewProps {
   /** Displayed month; owned by the parent so navigation and selection agree. */
@@ -26,6 +27,12 @@ export interface MonthViewProps {
   events: CalEvent[];
   tasks: Task[];
   onSelectDay: (iso: string) => void;
+  onToggleTask: (task: Task) => void;
+  onEditTask: (task: Task) => void;
+  onRemoveTask: (id: string) => void;
+  onUpdateSubtasks: (task: Task, subtasks: Subtask[]) => void;
+  onMoveTask: (id: string, bucket: Bucket) => void;
+  onAddTaskForDay: (due: string) => void;
 }
 
 const WEEKDAY_HEADS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -38,6 +45,12 @@ export function MonthView({
   events,
   tasks,
   onSelectDay,
+  onToggleTask,
+  onEditTask,
+  onRemoveTask,
+  onUpdateSubtasks,
+  onMoveTask,
+  onAddTaskForDay,
 }: MonthViewProps) {
   const monthIso = isoFromParts(month.y, month.m, 1);
   const gridDays = useMemo(() => monthGrid(monthIso), [monthIso]);
@@ -69,6 +82,7 @@ export function MonthView({
   }, [tasks, gridDays, today]);
 
   const dayEvents = eventsOnDay(events, selectedDay);
+  const dayTasks = tasksDueOn(tasks, selectedDay);
 
   const goToday = () => {
     const iso = todayISO();
@@ -169,6 +183,19 @@ export function MonthView({
           <ChevronRight className="h-3.5 w-3.5" />
         </Button>
       </section>
+
+      <DayTaskSection
+        label="Aufgaben an diesem Tag"
+        day={selectedDay}
+        today={today}
+        tasks={dayTasks}
+        onToggle={onToggleTask}
+        onEdit={onEditTask}
+        onRemove={onRemoveTask}
+        onUpdateSubtasks={onUpdateSubtasks}
+        onMove={onMoveTask}
+        onAddTaskForDay={onAddTaskForDay}
+      />
     </section>
   );
 }

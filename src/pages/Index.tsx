@@ -8,7 +8,6 @@ import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
-import { WeekView } from '@/components/daybook/WeekView';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAppContext } from '@/hooks/useAppContext';
@@ -29,7 +28,7 @@ interface DialogDraft {
 
 /** The real areas of the app — sidebar nav and mobile tabs switch between them. */
 type Pane = 'calendar' | 'tasks' | 'contacts' | 'settings';
-type CalendarView = 'day' | 'week' | 'month';
+type CalendarView = 'week' | 'month';
 
 const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'calendar', label: 'Kalender', icon: CalendarDays },
@@ -38,8 +37,10 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'settings', label: 'Einstellungen', icon: Settings },
 ];
 
-const VIEW_LABELS: Record<CalendarView, string> = { day: 'Tag', week: 'Woche', month: 'Monat' };
-const VIEW_ORDER: CalendarView[] = ['day', 'week', 'month'];
+// "Woche" is the day-anchored view (7-day strip, Heute/Morgen sections, KW);
+// the separate 7-day grid is gone.
+const VIEW_LABELS: Record<CalendarView, string> = { week: 'Woche', month: 'Monat' };
+const VIEW_ORDER: CalendarView[] = ['week', 'month'];
 
 const Index = () => {
   useSeoMeta({
@@ -58,7 +59,7 @@ const Index = () => {
 
   const [selectedDay, setSelectedDay] = useState(today);
   const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
-  const [view, setView] = useState<CalendarView>('day');
+  const [view, setView] = useState<CalendarView>('week');
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
   const [activePane, setActivePane] = useState<Pane>('calendar');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -252,7 +253,7 @@ const Index = () => {
                   ))}
                 </div>
 
-                {view === 'day' ? (
+                {view === 'week' ? (
                   <DayCalendar
                     selectedDay={selectedDay}
                     today={today}
@@ -267,15 +268,6 @@ const Index = () => {
                     onMoveTask={daybook.moveTask}
                     onAddTaskForDay={(due) => openNew(due)}
                   />
-                ) : view === 'week' ? (
-                  <WeekView
-                    selectedDay={selectedDay}
-                    today={today}
-                    events={daybook.calendar.events}
-                    tasks={visibleTasks}
-                    onSelectDay={selectDay}
-                    onToggleTask={daybook.toggleTaskDone}
-                  />
                 ) : (
                   <MonthView
                     month={calendarMonth}
@@ -285,6 +277,12 @@ const Index = () => {
                     events={daybook.calendar.events}
                     tasks={visibleTasks}
                     onSelectDay={selectDay}
+                    onToggleTask={daybook.toggleTaskDone}
+                    onEditTask={openEdit}
+                    onRemoveTask={daybook.removeTask}
+                    onUpdateSubtasks={handleUpdateSubtasks}
+                    onMoveTask={daybook.moveTask}
+                    onAddTaskForDay={(due) => openNew(due)}
                   />
                 )}
               </div>

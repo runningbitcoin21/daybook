@@ -1,10 +1,19 @@
-import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, tasksDueOn } from '@/lib/calendar';
-import { addDays, formatDateLong, formatDateShort, startOfWeekISO, todayISO } from '@/lib/date';
+import {
+  addDays,
+  formatDateLong,
+  formatDateShort,
+  isoWeekNumber,
+  startOfWeekISO,
+  todayISO,
+} from '@/lib/date';
 import type { CalEvent, IcsSource, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
+import { DayTaskSection } from './DayTaskSection';
 import { TaskCard } from './TaskCard';
 
 export interface DayCalendarProps {
@@ -125,6 +134,13 @@ export function DayCalendar({
         <Button variant={selectedDay === today ? 'secondary' : 'outline'} size="sm" onClick={() => onSelectDay(todayISO())}>
           Heute
         </Button>
+        <Badge
+          variant="outline"
+          data-testid="week-number"
+          className="shrink-0 border-border/60 bg-background/60"
+        >
+          KW {isoWeekNumber(weekStart)}
+        </Badge>
         <h3 className="ml-auto text-sm font-semibold tracking-tight sm:text-base">{formatDateLong(selectedDay)}</h3>
       </div>
 
@@ -185,46 +201,18 @@ export function DayCalendar({
         </section>
       ) : null}
 
-      <section aria-label="Fällig an diesem Tag" className="mt-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Fällig an diesem Tag
-            {dayTasks.length > 0 ? (
-              <span className="ml-1.5 tracking-normal tabular-nums">{dayTasks.length}</span>
-            ) : null}
-          </h4>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onAddTaskForDay(selectedDay)}
-            aria-label={`Aufgabe für ${formatDateShort(selectedDay)} anlegen`}
-          >
-            <CalendarPlus className="h-4 w-4" />
-            Anlegen
-          </Button>
-        </div>
-        {dayTasks.length === 0 ? (
-          <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
-            Keine Aufgaben mit Fälligkeit an diesem Tag.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {dayTasks.map((task) => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                today={today}
-                overdue={task.due !== null && task.due < today && !task.done}
-                onToggle={onToggleTask}
-                onEdit={onEditTask}
-                onRemove={onRemoveTask}
-                onUpdateSubtasks={onUpdateSubtasks}
-                onMove={onMoveTask}
-              />
-            ))}
-          </div>
-        )}
-      </section>
+      <DayTaskSection
+        label="Fällig an diesem Tag"
+        day={selectedDay}
+        today={today}
+        tasks={dayTasks}
+        onToggle={onToggleTask}
+        onEdit={onEditTask}
+        onRemove={onRemoveTask}
+        onUpdateSubtasks={onUpdateSubtasks}
+        onMove={onMoveTask}
+        onAddTaskForDay={onAddTaskForDay}
+      />
     </section>
   );
 }

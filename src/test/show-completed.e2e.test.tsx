@@ -127,14 +127,15 @@ it('filters completed tasks out of every list when switched off, and back in whe
   expect(cardsIn(calendar, OPEN_TITLE)).toHaveLength(1);
   expect(cardsIn(panel, OPEN_TITLE)).toHaveLength(1);
 
-  // Week view lists tasks too — the done one must be gone there as well.
-  fireEvent.click(screen.getByRole('button', { name: 'Woche' }));
-  const week = screen.getByLabelText('Wochenansicht');
-  expect(within(week).queryByText(DONE_TITLE)).toBeNull();
-  expect(within(week).getByText(OPEN_TITLE)).toBeInTheDocument();
+  // The month agenda lists the selected day's tasks too — the done one must
+  // be gone there as well.
+  fireEvent.click(screen.getByRole('button', { name: 'Monat' }));
+  const monthTasks = screen.getByLabelText('Aufgaben an diesem Tag');
+  expect(within(monthTasks).queryByText(DONE_TITLE)).toBeNull();
+  expect(within(monthTasks).getByText(OPEN_TITLE)).toBeInTheDocument();
 
-  // …and switching back on brings it back everywhere (day view again first).
-  fireEvent.click(screen.getByRole('button', { name: 'Tag' }));
+  // …and switching back on brings it back everywhere (week view again first).
+  fireEvent.click(screen.getByRole('button', { name: 'Woche' }));
   await toggleShowCompleted();
   const dayAgain = screen.getByLabelText('Kalender');
   await waitFor(() => expect(cardsIn(dayAgain, DONE_TITLE)).toHaveLength(1));

@@ -128,3 +128,12 @@ it('still navigates days through the header buttons', () => {
   fireEvent.click(screen.getByLabelText('Nächster Tag'));
   expect(onSelectDay).toHaveBeenCalledWith(TOMORROW);
 });
+
+it('shows the calendar week of the selected day and follows week navigation', () => {
+  renderDay({ selectedDay: '2026-10-28' });
+  expect(screen.getByTestId('week-number')).toHaveTextContent('KW 44');
+
+  cleanup();
+  renderDay({ selectedDay: '2026-11-04' });
+  expect(screen.getByTestId('week-number')).toHaveTextContent('KW 45');
+});

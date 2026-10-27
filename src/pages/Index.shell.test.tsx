@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it } from 'vitest';
 import Index from '@/pages/Index';
 import { TestApp } from '@/test/TestApp';
-import { formatDateLong, monthGrid, todayISO } from '@/lib/date';
+import { formatDateLong, isoWeekNumber, monthGrid, startOfWeekISO, todayISO } from '@/lib/date';
 
 // jsdom lacks a few DOM APIs Radix relies on.
 const proto = Element.prototype as unknown as Record<string, unknown>;
@@ -111,40 +111,65 @@ it('the sidebar nav focuses a pane and moves its active state', async () => {
   expect(document.getElementById('pane-tasks')!.className).not.toContain('hidden');
 });
 
-it('the Day/Week toggle swaps the day view for the week grid and back', async () => {
+it('the segment control offers exactly Woche and Monat', async () => {
+  await renderApp();
+  const group = screen.getByRole('group', { name: 'Kalenderansicht' });
+  expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'Woche',
+    'Monat',
+  ]);
+  // Woche is the default — the 7-day grid view is gone.
+  expect(within(group).getByRole('button', { name: 'Woche' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByLabelText('Kalender')).toBeInTheDocument();
+});
+
+it('the Woche view shows the selected week\'s calendar week and the day sections', async () => {
+  await renderApp();
+  const weekLabel = screen.getByTestId('week-number').textContent ?? '';
+  expect(weekLabel).toMatch(/^KW \d{1,2}$/);
+  expect(weekLabel).toBe(`KW ${isoWeekNumber(startOfWeekISO(todayISO()))}`);
+  expect(screen.getByLabelText('Heute')).toBeInTheDocument();
+  expect(screen.getByLabelText('Morgen')).toBeInTheDocument();
+});
+
+it('switching to Monat shows the month grid and back to Woche the day view', async () => {
   await renderApp();
   const group = screen.getByRole('group', { name: 'Kalenderansicht' });
 
-  fireEvent.click(within(group).getByRole('button', { name: 'Woche' }));
-  const week = screen.getByLabelText('Wochenansicht');
-  expect(within(week).getAllByRole('button', { name: /^Tag .+ anzeigen$/ })).toHaveLength(7);
+  fireEvent.click(within(group).getByRole('button', { name: 'Monat' }));
+  const month = screen.getByLabelText('Monatsansicht');
+  expect(within(month).getAllByRole('button', { name: /^[A-Za-zÄÖÜäöü]+, \d+\. / }).length).toBeGreaterThan(
+    27,
+  );
   expect(screen.queryByLabelText('Kalender')).not.toBeInTheDocument();
 
-  fireEvent.click(within(group).getByRole('button', { name: 'Tag' }));
+  fireEvent.click(within(group).getByRole('button', { name: 'Woche' }));
   expect(screen.getByLabelText('Kalender')).toBeInTheDocument();
-  expect(screen.queryByLabelText('Wochenansicht')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Monatsansicht')).not.toBeInTheDocument();
 });
 
-it('the week grid shows a due task on its day and the toggle survives switching', async () => {
+it('a due task of the selected day shows in the Woche view and in the month agenda', async () => {
   await renderApp();
-  const today = todayISO();
 
-  // A task due today must appear in the week grid of the current week.
   fireEvent.change(screen.getByLabelText('Neue Aufgabe'), { target: { value: 'Wochenprobe' } });
   fireEvent.click(screen.getByLabelText('Aufgabe hinzufügen'));
   await waitFor(() => expect(screen.getAllByText('Wochenprobe').length).toBeGreaterThan(0));
 
+  const dueToday = screen.getByLabelText('Fällig an diesem Tag');
+  expect(within(dueToday).getByText('Wochenprobe')).toBeInTheDocument();
+
+  // Same task, same card, in the month agenda's task section.
   fireEvent.click(
     within(screen.getByRole('group', { name: 'Kalenderansicht' })).getByRole('button', {
-      name: 'Woche',
+      name: 'Monat',
     }),
   );
-  const week = screen.getByLabelText('Wochenansicht');
-  const todayCell = screen
-    .getByRole('button', { name: `Tag ${formatDateLong(today)} anzeigen` })
-    .closest('div')!;
-  expect(within(todayCell).getByText('Wochenprobe')).toBeInTheDocument();
-  expect(within(week).getByLabelText('Wochenprobe als erledigt markieren')).toBeInTheDocument();
+  const agendaTasks = screen.getByLabelText('Aufgaben an diesem Tag');
+  expect(within(agendaTasks).getByText('Wochenprobe')).toBeInTheDocument();
+  expect(within(agendaTasks).getByLabelText('Wochenprobe als erledigt markieren')).toBeInTheDocument();
 });
 
 it('the quick-capture FAB opens the task dialog pre-filled with the selected day', async () => {

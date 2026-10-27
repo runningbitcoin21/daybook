@@ -55,6 +55,12 @@ function renderMonth(over: Partial<Parameters<typeof MonthView>[0]> = {}) {
       events={[]}
       tasks={[]}
       onSelectDay={onSelectDay}
+      onToggleTask={vi.fn()}
+      onEditTask={vi.fn()}
+      onRemoveTask={vi.fn()}
+      onUpdateSubtasks={vi.fn()}
+      onMoveTask={vi.fn()}
+      onAddTaskForDay={vi.fn()}
       {...over}
     />,
   );
@@ -158,5 +164,46 @@ describe('category rendering', () => {
     renderMonth({ selectedDay: '2026-10-29', events: [makeEvent()] });
     const dot = within(screen.getByLabelText('Agenda')).getByTestId('category-dot');
     expect(dot.className).toContain('bg-muted-foreground/40');
+  });
+});
+
+describe('tasks of the selected day', () => {
+  it('lists the day\u2019s due tasks below the agenda, in the shared card view', () => {
+    renderMonth({
+      selectedDay: '2026-10-29',
+      tasks: [makeTask({ id: 't-1', title: 'Anruf erledigen', due: '2026-10-29' })],
+    });
+
+    const section = screen.getByLabelText('Aufgaben an diesem Tag');
+    expect(within(section).getByText('Anruf erledigen')).toBeInTheDocument();
+    expect(
+      within(section).getByLabelText('Anruf erledigen als erledigt markieren'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows only the selected day\u2019s tasks and an empty state otherwise', () => {
+    renderMonth({
+      selectedDay: '2026-10-30',
+      tasks: [makeTask({ id: 't-1', title: 'Nur Donnerstag', due: '2026-10-29' })],
+    });
+
+    const section = screen.getByLabelText('Aufgaben an diesem Tag');
+    expect(within(section).queryByText('Nur Donnerstag')).toBeNull();
+    expect(
+      within(section).getByText('Keine Aufgaben mit Fälligkeit an diesem Tag.'),
+    ).toBeInTheDocument();
+  });
+
+  it('toggles a task from the month agenda', () => {
+    const onToggleTask = vi.fn();
+    const task = makeTask({ id: 't-1', title: 'Abhaken', due: '2026-10-29' });
+    renderMonth({ selectedDay: '2026-10-29', tasks: [task], onToggleTask });
+
+    fireEvent.click(
+      within(screen.getByLabelText('Aufgaben an diesem Tag')).getByLabelText(
+        'Abhaken als erledigt markieren',
+      ),
+    );
+    expect(onToggleTask).toHaveBeenCalledWith(task);
   });
 });
