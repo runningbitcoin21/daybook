@@ -49,6 +49,28 @@ export function nextDue(from: string, r: Recurrence): string | null {
   return next;
 }
 
+/**
+ * Advance a recurring series after one occurrence was completed.
+ *
+ * Tasks.org-style roll-over: when the completed occurrence is overdue (its
+ * date has passed without a check-off), the series jumps to the first
+ * occurrence strictly AFTER today — missed occurrences are skipped instead of
+ * piling up. A current or future occurrence advances by a single step, as
+ * before. Returns null when the series ends (non-recurring or UNTIL bound).
+ */
+export function advanceSeries(due: string, r: Recurrence, todayIso: string): string | null {
+  if (r.freq === 'none') return null;
+  if (due >= todayIso) return nextDue(due, r);
+  let cursor = due;
+  for (let steps = 0; steps < 20000; steps++) {
+    const next = nextDue(cursor, r);
+    if (!next || next <= cursor) return null;
+    if (next > todayIso) return next;
+    cursor = next;
+  }
+  return null;
+}
+
 /** Human-readable German description for badges and selects. */
 export function describeRecurrence(r: Recurrence): string {
   const until = 'until' in r && r.until ? ` bis ${formatDateShort(r.until)}` : '';

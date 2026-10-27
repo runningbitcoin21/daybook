@@ -5,7 +5,7 @@ import * as db from '@/lib/db';
 import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
 import { addDays, todayISO } from '@/lib/date';
 import { parseIcs, todoToTask } from '@/lib/ics';
-import { nextDue } from '@/lib/recurrence';
+import { advanceSeries } from '@/lib/recurrence';
 import { newId, type Bucket, type IcsSource, type Recurrence, type Subtask, type Task } from '@/lib/types';
 
 export function dueForBucket(bucket: Bucket, todayIso: string): string | null {
@@ -115,9 +115,12 @@ export function useDaybook(): Daybook {
       const now = Date.now();
       let updated: Task;
       if (!task.done && task.recurrence.freq !== 'none' && task.due) {
-        // Recurring: completing advances to the next occurrence.
-        const next = nextDue(task.due, task.recurrence);
-        updated = { ...task, due: next ?? task.due, done: false, completedAt: now, updatedAt: now };
+        // Recurring: completing advances the series — overdue occurrences
+        // roll over past today (missed dates are skipped, Tasks.org-style).
+        const next = advanceSeries(task.due, task.recurrence, todayISO());
+        updated = next
+          ? { ...task, due: next, done: false, completedAt: now, updatedAt: now }
+          : { ...task, done: true, completedAt: now, updatedAt: now }; // series ended (UNTIL)
       } else {
         const done = !task.done;
         updated = { ...task, done, completedAt: done ? now : null, updatedAt: now };
