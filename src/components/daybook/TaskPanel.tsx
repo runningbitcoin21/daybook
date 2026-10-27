@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { bucketForDue } from '@/hooks/useDaybook';
+import { bucketsForTask } from '@/lib/calendar';
 import type { Bucket, Subtask, Task } from '@/lib/types';
 import { TaskCard } from './TaskCard';
 
@@ -37,10 +37,10 @@ export function TaskPanel({
   const [active, setActive] = useState<Bucket>('today');
   const [draft, setDraft] = useState('');
 
-  const bucketOf = (t: Task): Bucket => bucketForDue(t.due, today);
+  const bucketsOf = (t: Task): Bucket[] => bucketsForTask(t, today);
 
   const tasksFor = (bucket: Bucket): Task[] => {
-    const list = tasks.filter((t) => bucketOf(t) === bucket);
+    const list = tasks.filter((t) => bucketsOf(t).includes(bucket));
     if (bucket !== 'today') return list;
     // Overdue first (oldest due date), then today's tasks, done last.
     return list.sort((a, b) => {

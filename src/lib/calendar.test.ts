@@ -1,0 +1,325 @@
+// View-derivation tests: task occurrence expansion and the ICS → day-view
+// pipeline (buildCalendar + eventsOnDay). ICS dates are generated relative to
+// today so they always land inside buildCalendar's rolling horizon.
+import { describe, expect, it } from 'vitest';
+import {
+  bucketsForTask,
+  buildCalendar,
+  eventsOnDay,
+  taskOccurrences,
+  tasksDueOn,
+} from './calendar';
+import { addDays, todayISO, weekdayOf } from './date';
+import type { Task } from './types';
+
+function task(over: Partial<Task> = {}): Task {
+  return {
+    id: 't1',
+    title: 'Aufräumen',
+    notes: '',
+    due: '2026-11-02',
+    recurrence: { freq: 'none' },
+    subtasks: [],
+    done: false,
+    completedAt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  };
+}
+
+describe('taskOccurrences', () => {
+  it('expands a daily series across multiple consecutive days', () => {
+    const t = task({ recurrence: { freq: 'daily', interval: 1 } });
+    expect(taskOccurrences(t, '2026-11-02', '2026-11-06')).toEqual([
+      '2026-11-02',
+      '2026-11-03',
+      '2026-11-04',
+      '2026-11-05',
+      '2026-11-06',
+    ]);
+  });
+
+  it('honours DAILY INTERVAL=3', () => {
+    const t = task({ recurrence: { freq: 'daily', interval: 3 } });
+    expect(taskOccurrences(t, '2026-11-01', '2026-11-30')).toEqual([
+      '2026-11-02',
+      '2026-11-05',
+      '2026-11-08',
+      '2026-11-11',
+      '2026-11-14',
+      '2026-11-17',
+      '2026-11-20',
+      '2026-11-23',
+      '2026-11-26',
+      '2026-11-29',
+    ]);
+  });
+
+  it('expands WEEKLY on the selected weekdays only', () => {
+    // 2026-11-02 is a Monday; series on Monday + Wednesday.
+    const t = task({ recurrence: { freq: 'weekly', interval: 1, weekdays: [1, 3] } });
+    expect(taskOccurrences(t, '2026-11-02', '2026-11-08')).toEqual(['2026-11-02', '2026-11-04']);
+    expect(taskOccurrences(t, '2026-11-09', '2026-11-15')).toEqual(['2026-11-09', '2026-11-11']);
+  });
+
+  it('skips weeks with WEEKLY INTERVAL=2', () => {
+    const t = task({ recurrence: { freq: 'weekly', interval: 2, weekdays: [1] } });
+    expect(taskOccurrences(t, '2026-11-01', '2026-11-30')).toEqual([
+      '2026-11-02',
+      '2026-11-16',
+      '2026-11-30',
+    ]);
+  });
+
+  it('skips weekends for Mo–Fr', () => {
+    // 2026-11-06 is a Friday → next occurrences are Monday–Thursday.
+    const t = task({ recurrence: { freq: 'weekdays' } });
+    expect(taskOccurrences(t, '2026-11-06', '2026-11-11')).toEqual([
+      '2026-11-06',
+      '2026-11-09',
+      '2026-11-10',
+      '2026-11-11',
+    ]);
+  });
+
+  it('steps MONTHLY like nextDue (clamp then drift, consistent with completing)', () => {
+    const t = task({ due: '2026-01-31', recurrence: { freq: 'monthly', interval: 1 } });
+    expect(taskOccurrences(t, '2026-01-01', '2026-04-30')).toEqual([
+      '2026-01-31',
+      '2026-02-28', // clamped to month length …
+      '2026-03-28', // … and the anchor continues from there, exactly like
+      '2026-04-28', // nextDue does when occurrences are completed.
+    ]);
+  });
+
+  it('returns only the due date for non-recurring tasks', () => {
+    const t = task();
+    expect(taskOccurrences(t, '2026-11-01', '2026-11-30')).toEqual(['2026-11-02']);
+    expect(taskOccurrences(t, '2026-11-03', '2026-11-30')).toEqual([]);
+  });
+
+  it('never fabricates occurrences before the series anchor', () => {
+    const t = task({ recurrence: { freq: 'daily', interval: 1 } });
+    expect(taskOccurrences(t, '2026-10-01', '2026-11-01')).toEqual([]);
+  });
+
+  it('fast-forwards an overdue anchor into the window', () => {
+    const t = task({ recurrence: { freq: 'daily', interval: 1 } });
+    expect(taskOccurrences(t, '2027-01-10', '2027-01-12')).toEqual([
+      '2027-01-10',
+      '2027-01-11',
+      '2027-01-12',
+    ]);
+  });
+
+  it('clips the series at the window edge and handles empty windows', () => {
+    const t = task({ recurrence: { freq: 'daily', interval: 1 } });
+    expect(taskOccurrences(t, '2026-11-05', '2026-11-05')).toEqual(['2026-11-05']);
+    expect(taskOccurrences(t, '2026-12-01', '2026-11-01')).toEqual([]);
+    expect(taskOccurrences(task({ due: null }), '2026-11-01', '2026-11-30')).toEqual([]);
+  });
+});
+
+describe('tasksDueOn — recurring series appear on every occurrence date', () => {
+  const daily = task({
+    id: 'daily',
+    title: 'Tägliche Runde',
+    due: '2026-11-02',
+    recurrence: { freq: 'daily', interval: 1 },
+  });
+  const once = task({ id: 'once', title: 'Einmalig', due: '2026-11-02' });
+  const tasks = [daily, once];
+
+  it('shows the series on the anchor day and the following days', () => {
+    expect(tasksDueOn(tasks, '2026-11-02').map((t) => t.id)).toEqual(['daily', 'once']);
+    expect(tasksDueOn(tasks, '2026-11-03').map((t) => t.id)).toEqual(['daily']);
+    expect(tasksDueOn(tasks, '2026-11-04').map((t) => t.id)).toEqual(['daily']);
+    expect(tasksDueOn(tasks, '2026-11-10').map((t) => t.id)).toEqual(['daily']);
+  });
+
+  it('still lists a non-recurring task only on its due date', () => {
+    expect(tasksDueOn(tasks, '2026-11-01')).toEqual([]);
+    expect(tasksDueOn(tasks, '2026-11-05').map((t) => t.id)).toEqual(['daily']);
+  });
+
+  it('matches weekly series on the right weekdays in the day view', () => {
+    const weekly = task({
+      id: 'weekly',
+      title: 'Müll rausbringen',
+      due: '2026-11-02', // Monday
+      recurrence: { freq: 'weekly', interval: 1, weekdays: [1] },
+    });
+    expect(tasksDueOn([weekly], '2026-11-02')).toHaveLength(1);
+    expect(tasksDueOn([weekly], '2026-11-03')).toHaveLength(0);
+    expect(tasksDueOn([weekly], '2026-11-09')).toHaveLength(1);
+    expect(tasksDueOn([weekly], '2026-11-16')).toHaveLength(1);
+  });
+});
+
+describe('bucketsForTask', () => {
+  const today = '2026-11-02';
+  const tomorrow = '2026-11-03';
+
+  it('puts a daily series due today into today AND tomorrow', () => {
+    const t = task({ due: today, recurrence: { freq: 'daily', interval: 1 } });
+    expect(bucketsForTask(t, today)).toEqual(['today', 'tomorrow']);
+  });
+
+  it('keeps a weekly series due today out of tomorrow when it does not occur there', () => {
+    // 2026-11-02 is a Monday; the next Monday occurrence is a week out.
+    const t = task({ due: today, recurrence: { freq: 'weekly', interval: 1, weekdays: [1] } });
+    expect(bucketsForTask(t, today)).toEqual(['today']);
+  });
+
+  it('shows a weekly Mon+We series in tomorrow when the series lands there', () => {
+    // Series due Monday 2026-11-02; viewed from Tuesday the Monday occurrence
+    // is overdue (→ today) and Wednesday's occurrence is tomorrow.
+    const t = task({ due: '2026-11-02', recurrence: { freq: 'weekly', interval: 1, weekdays: [1, 3] } });
+    expect(bucketsForTask(t, '2026-11-03')).toEqual(['today', 'tomorrow']);
+  });
+
+  it('keeps existing rules for non-recurring tasks', () => {
+    expect(bucketsForTask(task({ due: today }), today)).toEqual(['today']);
+    expect(bucketsForTask(task({ due: tomorrow }), today)).toEqual(['tomorrow']);
+    expect(bucketsForTask(task({ due: '2026-11-10' }), today)).toEqual(['someday']);
+    expect(bucketsForTask(task({ due: '2026-10-30' }), today)).toEqual(['today']); // overdue
+    expect(bucketsForTask(task({ due: null }), today)).toEqual(['someday']);
+  });
+
+  it('moves a completed daily series forward: tomorrow only', () => {
+    // After completing, the anchor advances to the next occurrence.
+    const t = task({ due: tomorrow, recurrence: { freq: 'daily', interval: 1 } });
+    expect(bucketsForTask(t, today)).toEqual(['tomorrow']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ICS → day view (regression: every occurrence must appear on its date)
+// ---------------------------------------------------------------------------
+
+const basic = (iso: string): string => iso.replace(/-/g, '');
+const timed = (iso: string, hhmm: string): string => `${basic(iso)}T${hhmm.replace(':', '')}00`;
+
+function ics(parts: string[]): string {
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', ...parts, 'END:VCALENDAR'].join('\r\n');
+}
+
+function vevent(lines: string[]): string {
+  return ['BEGIN:VEVENT', ...lines, 'END:VEVENT'].join('\r\n');
+}
+
+/** Next Monday on or after today + offsetDays (Monday-based series anchor). */
+function nextMonday(offsetDays: number): string {
+  let d = addDays(todayISO(), offsetDays);
+  while (weekdayOf(d) !== 1) d = addDays(d, 1);
+  return d;
+}
+
+describe('buildCalendar → eventsOnDay (day view)', () => {
+  it('shows a weekly series on every occurrence across several weeks', () => {
+    const monday = nextMonday(1);
+    const source = {
+      id: 's1',
+      name: 'Test',
+      raw: ics([vevent(['UID:w1', 'SUMMARY:Wochenmeeting', `DTSTART;VALUE=DATE:${basic(monday)}`, 'RRULE:FREQ=WEEKLY;BYDAY=MO'])]),
+      uploadedAt: 0,
+    };
+    const { events } = buildCalendar([source]);
+    const day1 = eventsOnDay(events, monday);
+    const day2 = eventsOnDay(events, addDays(monday, 7));
+    const day3 = eventsOnDay(events, addDays(monday, 14));
+    expect(day1.map((e) => e.title)).toEqual(['Wochenmeeting']);
+    expect(day2.map((e) => e.title)).toEqual(['Wochenmeeting']);
+    expect(day3.map((e) => e.title)).toEqual(['Wochenmeeting']);
+    expect(eventsOnDay(events, addDays(monday, 1))).toEqual([]);
+  });
+
+  it('expands a daily series over consecutive days in the day view', () => {
+    const start = addDays(todayISO(), 2);
+    const source = {
+      id: 's2',
+      name: 'Test',
+      raw: ics([vevent(['UID:d1', 'SUMMARY:Daily', `DTSTART;VALUE=DATE:${basic(start)}`, 'RRULE:FREQ=DAILY;COUNT=5'])]),
+      uploadedAt: 0,
+    };
+    const { events } = buildCalendar([source]);
+    for (let i = 0; i < 5; i++) {
+      expect(eventsOnDay(events, addDays(start, i)).map((e) => e.title)).toEqual(['Daily']);
+    }
+    expect(eventsOnDay(events, addDays(start, 5))).toEqual([]);
+  });
+
+  it('excludes EXDATE occurrences from the day view', () => {
+    const start = addDays(todayISO(), 2);
+    const skipped = addDays(start, 2);
+    const source = {
+      id: 's3',
+      name: 'Test',
+      raw: ics([
+        vevent([
+          'UID:x1',
+          'SUMMARY:Mit Ausnahme',
+          `DTSTART;VALUE=DATE:${basic(start)}`,
+          'RRULE:FREQ=DAILY;COUNT=4',
+          `EXDATE;VALUE=DATE:${basic(skipped)}`,
+        ]),
+      ]),
+      uploadedAt: 0,
+    };
+    const { events } = buildCalendar([source]);
+    expect(eventsOnDay(events, start).map((e) => e.title)).toEqual(['Mit Ausnahme']);
+    expect(eventsOnDay(events, addDays(start, 1)).map((e) => e.title)).toEqual(['Mit Ausnahme']);
+    expect(eventsOnDay(events, skipped)).toEqual([]);
+    expect(eventsOnDay(events, addDays(start, 3)).map((e) => e.title)).toEqual(['Mit Ausnahme']);
+  });
+
+  it('applies RECURRENCE-ID overrides in the day view', () => {
+    const start = nextMonday(1);
+    const movedFrom = addDays(start, 7);
+    const movedTo = addDays(start, 8);
+    const source = {
+      id: 's4',
+      name: 'Test',
+      raw: ics([
+        vevent([
+          'UID:m1',
+          'SUMMARY:Original',
+          `DTSTART:${timed(start, '09:00')}`,
+          'RRULE:FREQ=WEEKLY;COUNT=3',
+        ]),
+        vevent([
+          'UID:m1',
+          'SUMMARY:Verschoben',
+          `DTSTART:${timed(movedTo, '12:00')}`,
+          `RECURRENCE-ID:${timed(movedFrom, '09:00')}`,
+        ]),
+      ]),
+      uploadedAt: 0,
+    };
+    const { events } = buildCalendar([source]);
+    const label = (iso: string): string[] =>
+      eventsOnDay(events, iso).map((e) => `${e.start} ${e.title}`);
+    expect(label(start)).toEqual([`${start}T09:00 Original`]);
+    expect(label(movedFrom)).toEqual([]); // replaced by the override
+    expect(label(movedTo)).toEqual([`${movedTo}T12:00 Verschoben`]);
+    expect(label(addDays(start, 14))).toEqual([`${addDays(start, 14)}T09:00 Original`]);
+  });
+
+  it('spreads multi-day all-day events onto every covered day', () => {
+    const start = addDays(todayISO(), 5);
+    const source = {
+      id: 's5',
+      name: 'Test',
+      raw: ics([
+        vevent(['UID:c1', 'SUMMARY:Konferenz', `DTSTART;VALUE=DATE:${basic(start)}`, `DTEND;VALUE=DATE:${basic(addDays(start, 3))}`]),
+      ]),
+      uploadedAt: 0,
+    };
+    const { events } = buildCalendar([source]);
+    expect(eventsOnDay(events, addDays(start, 0)).map((e) => e.title)).toEqual(['Konferenz']);
+    expect(eventsOnDay(events, addDays(start, 1)).map((e) => e.title)).toEqual(['Konferenz']);
+    expect(eventsOnDay(events, addDays(start, 2)).map((e) => e.title)).toEqual(['Konferenz']);
+    expect(eventsOnDay(events, addDays(start, 3))).toEqual([]); // DTEND exclusive
+  });
+});
