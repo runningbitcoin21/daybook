@@ -81,11 +81,14 @@ export function TaskCard({
       data-testid="task-card"
     >
       <div className="flex items-start gap-3">
+        {/* The root is the 44 px touch target; the visible 18 px ring is drawn
+            as a centered pseudo-element, so the round look and the circle's
+            position stay exactly as before (negative margins cancel the growth). */}
         <Checkbox
           checked={task.done}
           onCheckedChange={() => onToggle(task)}
           aria-label={task.done ? `${task.title} wieder öffnen` : `${task.title} als erledigt markieren`}
-          className="mt-0.5 size-[18px] rounded-full"
+          className="relative -mt-[11px] -mr-[13px] -ml-[13px] size-11 shrink-0 rounded-full border-0 bg-transparent shadow-none after:absolute after:inset-0 after:m-auto after:size-[18px] after:rounded-full after:border-2 after:border-foreground/60 after:content-[''] hover:after:border-primary dark:bg-transparent dark:after:border-foreground/70 dark:hover:after:border-primary dark:data-[state=checked]:bg-transparent data-[state=checked]:after:border-primary data-[state=checked]:after:bg-primary"
         />
         <button
           type="button"
@@ -180,7 +183,7 @@ export function TaskCard({
                 checked={sub.done}
                 onCheckedChange={() => toggleSubtask(sub.id)}
                 aria-label={`Teilaufgabe ${sub.title}`}
-                className="h-3.5 w-3.5 rounded-full"
+                className="h-3.5 w-3.5 rounded-full border-2 border-foreground/60 dark:border-foreground/70 data-[state=checked]:border-primary"
               />
               <span className={cn('min-w-0 flex-1 truncate', sub.done && 'line-through text-muted-foreground')}>
                 {sub.title}
