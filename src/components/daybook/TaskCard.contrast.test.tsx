@@ -87,3 +87,29 @@ it('still toggles when the padded area is hit', () => {
   fireEvent.click(box);
   expect(onToggle).toHaveBeenCalledTimes(1);
 });
+
+it('keeps the check mark above the filled circle', () => {
+  const { box } = renderCard({ done: true });
+  const classes = classesOf(box);
+
+  // The ring is an absolutely positioned pseudo element and would paint over
+  // the indicator; lifting the indicator keeps the tick visible when checked.
+  expect(classes).toContain('[&>span]:relative');
+  expect(classes).toContain('[&>span]:z-10');
+});
+
+it('draws the same visible ring on subtask checkboxes and enlarges their hit area', () => {
+  const { box } = renderCard({
+    subtasks: [{ id: 'sub-1', title: 'Teil', done: false }],
+  });
+  const subBox = screen.getByRole('checkbox', { name: 'Teilaufgabe Teil' });
+  const classes = classesOf(subBox);
+
+  expect(classes).toContain('rounded-full');
+  expect(classes).toContain('border-2');
+  expect(classes).toContain('border-foreground/55');
+  expect(classes).toContain('dark:border-foreground/65');
+  expect(classes).toContain('after:-inset-3.5'); // 16 px box + 14 px ring = 44 px
+  expect(classes).not.toContain('border-input');
+  expect(box).toBeInTheDocument();
+});

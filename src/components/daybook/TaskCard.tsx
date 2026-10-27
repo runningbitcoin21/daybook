@@ -88,7 +88,7 @@ export function TaskCard({
           checked={task.done}
           onCheckedChange={() => onToggle(task)}
           aria-label={task.done ? `${task.title} wieder öffnen` : `${task.title} als erledigt markieren`}
-          className="relative -mt-[11px] -mr-[13px] -ml-[13px] size-11 shrink-0 rounded-full border-0 bg-transparent shadow-none after:absolute after:inset-0 after:m-auto after:size-[18px] after:rounded-full after:border-2 after:border-foreground/60 after:content-[''] hover:after:border-primary dark:bg-transparent dark:after:border-foreground/70 dark:hover:after:border-primary dark:data-[state=checked]:bg-transparent data-[state=checked]:after:border-primary data-[state=checked]:after:bg-primary"
+          className="relative -mt-[11px] -mr-[13px] -ml-[13px] size-11 shrink-0 rounded-full border-0 bg-transparent shadow-none after:absolute after:inset-0 after:m-auto after:size-[18px] after:rounded-full after:border-2 after:border-foreground/60 after:content-[''] hover:after:border-primary dark:bg-transparent dark:after:border-foreground/70 dark:hover:after:border-primary dark:data-[state=checked]:bg-transparent data-[state=checked]:after:border-primary data-[state=checked]:after:bg-primary [&>span]:relative [&>span]:z-10"
         />
         <button
           type="button"
@@ -183,7 +183,7 @@ export function TaskCard({
                 checked={sub.done}
                 onCheckedChange={() => toggleSubtask(sub.id)}
                 aria-label={`Teilaufgabe ${sub.title}`}
-                className="h-3.5 w-3.5 rounded-full border-2 border-foreground/60 dark:border-foreground/70 data-[state=checked]:border-primary"
+                className="relative size-4 shrink-0 rounded-full border-2 border-foreground/55 bg-transparent after:absolute after:-inset-3.5 after:rounded-full after:content-[''] dark:border-foreground/65 dark:bg-transparent"
               />
               <span className={cn('min-w-0 flex-1 truncate', sub.done && 'line-through text-muted-foreground')}>
                 {sub.title}
