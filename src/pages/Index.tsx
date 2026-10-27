@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
-import { CalendarDays, Lock } from 'lucide-react';
+import { CalendarDays, ListChecks, Lock, Plus } from 'lucide-react';
 import { LoginArea } from '@/components/auth/LoginArea';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { IcsControls } from '@/components/daybook/IcsControls';
+import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
+import { WeekView } from '@/components/daybook/WeekView';
 import { Skeleton } from '@/components/ui/skeleton';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
-import { todayISO } from '@/lib/date';
+import { monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
 import type { Recurrence, Subtask, Task } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 interface DialogDraft {
   title: string;
@@ -19,6 +22,17 @@ interface DialogDraft {
   due: string | null;
   recurrence: Recurrence;
 }
+
+/** The two real work areas of the app — sidebar nav and mobile tabs switch between them. */
+type Pane = 'calendar' | 'tasks';
+type CalendarView = 'day' | 'week';
+
+const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
+  { key: 'calendar', label: 'Kalender', icon: CalendarDays },
+  { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
+];
+
+const VIEW_LABELS: Record<CalendarView, string> = { day: 'Tag', week: 'Woche' };
 
 const Index = () => {
   useSeoMeta({
@@ -32,6 +46,9 @@ const Index = () => {
   const today = todayISO();
 
   const [selectedDay, setSelectedDay] = useState(today);
+  const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
+  const [view, setView] = useState<CalendarView>('day');
+  const [activePane, setActivePane] = useState<Pane>('calendar');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<Task | null>(null);
   const [dialogDue, setDialogDue] = useState<string | null>(null);
@@ -46,6 +63,25 @@ const Index = () => {
     setDialogTask(null);
     setDialogDue(due);
     setDialogOpen(true);
+  };
+
+  const selectPane = (pane: Pane) => {
+    setActivePane(pane);
+    document
+      .getElementById(pane === 'calendar' ? 'pane-calendar' : 'pane-tasks')
+      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  /** Every selection change keeps the mini calendar's month in lockstep. */
+  const selectDay = (iso: string) => {
+    setSelectedDay(iso);
+    setMiniMonth(monthOf(iso));
+  };
+
+  /** Mini-calendar clicks are explicit calendar navigation. */
+  const selectDayAndFocus = (iso: string) => {
+    selectDay(iso);
+    selectPane('calendar');
   };
 
   const handleSave = (draft: DialogDraft) => {
@@ -96,74 +132,214 @@ const Index = () => {
     );
   }
 
+  const brand = (
+    <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+      <CalendarDays className="size-4" />
+    </span>
+  );
+
   return (
     <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-          <span
-            aria-hidden="true"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
-          >
-            <CalendarDays className="size-4" />
+      <div className="mx-auto flex w-full max-w-7xl">
+        {/* Sidebar (desktop): brand, mini calendar with real navigation, areas */}
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-border/60 bg-card/40 px-4 py-5 md:flex">
+          <span className="flex items-center gap-2.5 px-1">
+            {brand}
+            <span className="min-w-0">
+              <span className="block text-base font-semibold leading-tight tracking-tight">Daybook</span>
+              <span className="block text-xs text-muted-foreground">Kalender &amp; Aufgaben</span>
+            </span>
           </span>
-          <div className="min-w-0">
-            <h1 className="text-lg font-semibold leading-tight tracking-tight">Daybook</h1>
-            <p className="text-xs text-muted-foreground">Kalender &amp; Aufgaben</p>
-          </div>
-          <span className="hidden items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-800 md:inline-flex dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
-            <Lock className="size-3" aria-hidden="true" />
-            Nur auf diesem Gerät
-          </span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <IcsControls
-              sources={daybook.sources}
-              taskCount={daybook.tasks.length}
-              onImport={handleImport}
-              onRemoveSource={daybook.removeSource}
-              onExport={handleExport}
-            />
-            <LoginArea className="max-w-44" />
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto grid max-w-6xl items-start gap-4 px-4 py-6 sm:gap-6 lg:grid-cols-2">
-        <DayCalendar
-          selectedDay={selectedDay}
-          today={today}
-          events={daybook.calendar.events}
-          sources={daybook.sources}
-          tasks={daybook.tasks}
-          onSelectDay={setSelectedDay}
-          onToggleTask={daybook.toggleTaskDone}
-          onEditTask={openEdit}
-          onRemoveTask={daybook.removeTask}
-          onUpdateSubtasks={handleUpdateSubtasks}
-          onMoveTask={daybook.moveTask}
-          onAddTaskForDay={(due) => openNew(due)}
-        />
-        <div className="space-y-4">
-          <TaskPanel
-            tasks={daybook.tasks}
+          <MiniCalendar
+            month={miniMonth}
+            onMonthShift={(delta) => setMiniMonth((prev) => shiftMonth(prev, delta))}
+            selectedDay={selectedDay}
             today={today}
-            onQuickAdd={(title, bucket) =>
-              daybook.addTask({ title, due: dueForBucket(bucket, today) })
-            }
-            onToggle={daybook.toggleTaskDone}
-            onEdit={openEdit}
-            onRemove={daybook.removeTask}
-            onUpdateSubtasks={handleUpdateSubtasks}
-            onMove={daybook.moveTask}
+            events={daybook.calendar.events}
+            tasks={daybook.tasks}
+            onSelectDay={selectDayAndFocus}
           />
-          <button
-            type="button"
-            onClick={() => openNew(null)}
-            className="w-full rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
-          >
-            Neue Aufgabe ohne Datum anlegen
-          </button>
+
+          <nav aria-label="Bereiche" className="space-y-1">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => selectPane(item.key)}
+                aria-current={activePane === item.key ? 'page' : undefined}
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
+                  activePane === item.key
+                    ? 'bg-primary/10 font-medium text-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <item.icon className="size-4" aria-hidden="true" />
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="mt-auto border-t border-border/60 pt-4">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
+              <Lock className="size-3" aria-hidden="true" />
+              Nur auf diesem Gerät
+            </span>
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+              {/* Brand on mobile — the sidebar carries it from md upwards. */}
+              <div className="flex items-center gap-2 md:hidden">
+                {brand}
+                <h1 className="text-lg font-semibold leading-tight tracking-tight">Daybook</h1>
+              </div>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <IcsControls
+                  sources={daybook.sources}
+                  taskCount={daybook.tasks.length}
+                  onImport={handleImport}
+                  onRemoveSource={daybook.removeSource}
+                  onExport={handleExport}
+                />
+                <LoginArea className="max-w-44" />
+              </div>
+            </div>
+          </header>
+
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-4 md:pb-8 md:pt-6">
+            <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-2">
+              <div
+                id="pane-calendar"
+                className={cn('space-y-3 md:block', activePane === 'calendar' ? 'block' : 'hidden')}
+              >
+                <div
+                  role="group"
+                  aria-label="Kalenderansicht"
+                  className="inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1"
+                >
+                  {(Object.keys(VIEW_LABELS) as CalendarView[]).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={view === key}
+                      onClick={() => setView(key)}
+                      className={cn(
+                        'h-7 rounded-full px-4 text-sm font-medium transition-colors',
+                        view === key
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {VIEW_LABELS[key]}
+                    </button>
+                  ))}
+                </div>
+
+                {view === 'day' ? (
+                  <DayCalendar
+                    selectedDay={selectedDay}
+                    today={today}
+                    events={daybook.calendar.events}
+                    sources={daybook.sources}
+                    tasks={daybook.tasks}
+                    onSelectDay={selectDay}
+                    onToggleTask={daybook.toggleTaskDone}
+                    onEditTask={openEdit}
+                    onRemoveTask={daybook.removeTask}
+                    onUpdateSubtasks={handleUpdateSubtasks}
+                    onMoveTask={daybook.moveTask}
+                    onAddTaskForDay={(due) => openNew(due)}
+                  />
+                ) : (
+                  <WeekView
+                    selectedDay={selectedDay}
+                    today={today}
+                    events={daybook.calendar.events}
+                    tasks={daybook.tasks}
+                    onSelectDay={selectDay}
+                    onToggleTask={daybook.toggleTaskDone}
+                  />
+                )}
+              </div>
+
+              <div
+                id="pane-tasks"
+                className={cn('space-y-4 md:block', activePane === 'tasks' ? 'block' : 'hidden')}
+              >
+                <TaskPanel
+                  tasks={daybook.tasks}
+                  today={today}
+                  onQuickAdd={(title, bucket) =>
+                    daybook.addTask({ title, due: dueForBucket(bucket, today) })
+                  }
+                  onToggle={daybook.toggleTaskDone}
+                  onEdit={openEdit}
+                  onRemove={daybook.removeTask}
+                  onUpdateSubtasks={handleUpdateSubtasks}
+                  onMove={daybook.moveTask}
+                />
+                <button
+                  type="button"
+                  onClick={() => openNew(null)}
+                  className="w-full rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
+                >
+                  Neue Aufgabe ohne Datum anlegen
+                </button>
+              </div>
+            </div>
+          </main>
         </div>
-      </main>
+      </div>
+
+      {/* Mobile: bottom tab bar over the two real panes, FAB for quick capture */}
+      <nav
+        aria-label="Hauptnavigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border/60 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/85 md:hidden"
+      >
+        <div className="mx-auto flex max-w-md items-stretch">
+          {NAV_ITEMS.map((item) => {
+            const active = activePane === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => selectPane(item.key)}
+                aria-current={active ? 'page' : undefined}
+                className="flex flex-1 flex-col items-center gap-1 py-2"
+              >
+                <span
+                  className={cn(
+                    'flex size-9 items-center justify-center rounded-lg transition-colors',
+                    active && 'bg-primary/10',
+                  )}
+                >
+                  <item.icon
+                    className={cn('size-5', active ? 'text-primary' : 'text-muted-foreground')}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span className={cn('text-xs', active ? 'font-medium text-primary' : 'text-muted-foreground')}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {activePane === 'calendar' ? (
+        <button
+          type="button"
+          onClick={() => openNew(selectedDay)}
+          aria-label="Aufgabe neu anlegen"
+          className="fixed bottom-24 right-4 z-40 flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95 md:hidden"
+        >
+          <Plus className="size-5" aria-hidden="true" />
+        </button>
+      ) : null}
 
       {dialogOpen ? (
         <TaskDialog

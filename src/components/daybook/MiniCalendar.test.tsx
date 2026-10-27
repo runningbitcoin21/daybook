@@ -1,16 +1,16 @@
 // Mini month calendar for the app sidebar: month navigation, real day
 // selection (drives the day view), and content dots for days with events
-// or due tasks.
+// or due tasks. The displayed month is controlled by the parent.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MiniCalendar } from './MiniCalendar';
 import {
-  addDays,
   formatDateLong,
   formatMonthLong,
   isoFromParts,
   monthGrid,
-  parseISO,
+  monthOf,
+  shiftMonth,
   todayISO,
 } from '@/lib/date';
 import type { CalEvent, Task } from '@/lib/types';
@@ -54,16 +54,42 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function firstOfNextMonth(iso: string): string {
-  const { y, m } = parseISO(iso);
-  return m === 12 ? isoFromParts(y + 1, 1, 1) : isoFromParts(y, m + 1, 1);
+interface RenderProps {
+  selectedDay?: string;
+  month?: { y: number; m: number };
+  events?: CalEvent[];
+  tasks?: Task[];
+  onSelectDay?: (iso: string) => void;
+  onMonthShift?: (delta: number) => void;
 }
 
-it('renders the selected day month with a 7-column weekday header and a 42-day grid', () => {
+function renderMini(over: RenderProps = {}) {
   const today = todayISO();
-  render(
-    <MiniCalendar selectedDay={today} today={today} events={[]} tasks={[]} onSelectDay={vi.fn()} />,
+  const props: RenderProps = {
+    selectedDay: today,
+    events: [],
+    tasks: [],
+    onSelectDay: vi.fn(),
+    onMonthShift: vi.fn(),
+    ...over,
+  };
+  const utils = render(
+    <MiniCalendar
+      month={props.month ?? monthOf(props.selectedDay!)}
+      onMonthShift={props.onMonthShift!}
+      selectedDay={props.selectedDay!}
+      today={today}
+      events={props.events!}
+      tasks={props.tasks!}
+      onSelectDay={props.onSelectDay!}
+    />,
   );
+  return { ...utils, props };
+}
+
+it('renders the given month with a 7-column weekday header and a 42-day grid', () => {
+  const today = todayISO();
+  renderMini();
 
   expect(screen.getByText(formatMonthLong(today))).toBeInTheDocument();
   for (const head of ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']) {
@@ -80,9 +106,7 @@ it('clicking a day reports that exact ISO date to the day view', () => {
   const today = todayISO();
   const target = monthGrid(today)[10]; // any grid day, distinct from the fixtures below
   const onSelectDay = vi.fn();
-  render(
-    <MiniCalendar selectedDay={today} today={today} events={[]} tasks={[]} onSelectDay={onSelectDay} />,
-  );
+  renderMini({ onSelectDay });
 
   fireEvent.click(screen.getByRole('button', { name: formatDateLong(target) }));
   expect(onSelectDay).toHaveBeenCalledWith(target);
@@ -105,15 +129,7 @@ it('marks days that have events or due tasks with a content dot in the label', (
   ];
   const tasks = [makeTask({ id: 't-1', title: 'Müll rausbringen', due: taskDay })];
 
-  render(
-    <MiniCalendar
-      selectedDay={today}
-      today={today}
-      events={events}
-      tasks={tasks}
-      onSelectDay={vi.fn()}
-    />,
-  );
+  renderMini({ events, tasks });
 
   expect(
     screen.getByRole('button', { name: `${formatDateLong(eventDay)}${CONTENT_SUFFIX}` }),
@@ -128,25 +144,18 @@ it('expands recurring tasks so every occurrence day gets its dot', () => {
   const today = todayISO();
   const grid = monthGrid(today);
   const anchor = grid[8];
-  const fifthDay = grid[13]; // anchor + 5
-  expect(fifthDay).toBe(addDays(anchor, 5));
+  const fifthDay = grid[13]; // anchor + 5 (the grid is a consecutive day list)
 
-  render(
-    <MiniCalendar
-      selectedDay={today}
-      today={today}
-      events={[]}
-      tasks={[
-        makeTask({
-          id: 't-series',
-          title: 'Serie',
-          due: anchor,
-          recurrence: { freq: 'daily', interval: 5 },
-        }),
-      ]}
-      onSelectDay={vi.fn()}
-    />,
-  );
+  renderMini({
+    tasks: [
+      makeTask({
+        id: 't-series',
+        title: 'Serie',
+        due: anchor,
+        recurrence: { freq: 'daily', interval: 5 },
+      }),
+    ],
+  });
 
   expect(
     screen.getByRole('button', { name: `${formatDateLong(anchor)}${CONTENT_SUFFIX}` }),
@@ -156,60 +165,50 @@ it('expands recurring tasks so every occurrence day gets its dot', () => {
   ).toBeInTheDocument();
 });
 
-it('navigates months with the chevrons without losing the selection', () => {
-  const today = todayISO();
-  const onSelectDay = vi.fn();
-  render(
-    <MiniCalendar selectedDay={today} today={today} events={[]} tasks={[]} onSelectDay={onSelectDay} />,
-  );
+it('navigates months via onMonthShift without touching the selection', () => {
+  const onMonthShift = vi.fn();
+  renderMini({ onMonthShift });
 
   fireEvent.click(screen.getByLabelText('Nächster Monat'));
-  expect(screen.getByText(formatMonthLong(firstOfNextMonth(today)))).toBeInTheDocument();
-  expect(screen.queryByText(formatMonthLong(today))).not.toBeInTheDocument();
+  expect(onMonthShift).toHaveBeenLastCalledWith(1);
 
   fireEvent.click(screen.getByLabelText('Voriger Monat'));
-  expect(screen.getByText(formatMonthLong(today))).toBeInTheDocument();
+  expect(onMonthShift).toHaveBeenLastCalledWith(-1);
 });
 
-it('follows the day view when the selection moves into another month', () => {
+it('shows the month the parent hands it — selection and month move together', () => {
   const today = todayISO();
-  const nextMonth = firstOfNextMonth(today);
-  const onSelectDay = vi.fn();
-  const { rerender } = render(
-    <MiniCalendar selectedDay={today} today={today} events={[]} tasks={[]} onSelectDay={onSelectDay} />,
-  );
+  const nextMonthKey = shiftMonth(monthOf(today), 1);
+  const nextMonthIso = isoFromParts(nextMonthKey.y, nextMonthKey.m, 1);
+  const { rerender } = renderMini();
 
   rerender(
     <MiniCalendar
-      selectedDay={nextMonth}
+      month={nextMonthKey}
+      onMonthShift={vi.fn()}
+      selectedDay={nextMonthIso}
       today={today}
       events={[]}
       tasks={[]}
-      onSelectDay={onSelectDay}
+      onSelectDay={vi.fn()}
     />,
   );
 
-  expect(screen.getByText(formatMonthLong(nextMonth))).toBeInTheDocument();
+  expect(screen.getByText(formatMonthLong(nextMonthIso))).toBeInTheDocument();
+  expect(screen.queryByText(formatMonthLong(today))).not.toBeInTheDocument();
 });
 
 it('flags the selected day via aria-current and keeps adjacent-month days clickable', () => {
   const today = todayISO();
   const grid = monthGrid(today);
   const trailing = grid[41]; // last grid day — may sit in the next month
-  render(
-    <MiniCalendar selectedDay={today} today={today} events={[]} tasks={[]} onSelectDay={vi.fn()} />,
-  );
+  const { props } = renderMini();
 
   expect(screen.getByRole('button', { name: formatDateLong(today) })).toHaveAttribute(
     'aria-current',
     'date',
   );
 
-  const onSelectDay = vi.fn();
-  cleanup();
-  render(
-    <MiniCalendar selectedDay={today} today={today} events={[]} tasks={[]} onSelectDay={onSelectDay} />,
-  );
   fireEvent.click(screen.getByRole('button', { name: formatDateLong(trailing) }));
-  expect(onSelectDay).toHaveBeenCalledWith(trailing);
+  expect(props.onSelectDay).toHaveBeenCalledWith(trailing);
 });

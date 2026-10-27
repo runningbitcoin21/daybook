@@ -1,21 +1,23 @@
 // Sidebar mini month calendar (SilentSuite-style): month navigation, a
 // Monday-based 6-week grid, and a dot under every day that has calendar
 // events or due tasks. Clicking a day drives the day view's selected day.
-import { useEffect, useMemo, useState } from 'react';
+//
+// Fully controlled: the displayed month lives in the parent (Index), which
+// keeps it in lockstep with the selection in the same handlers that set
+// `selectedDay` — no sync effects needed.
+import { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { taskOccurrences } from '@/lib/calendar';
-import {
-  formatDateLong,
-  formatMonthLong,
-  isoFromParts,
-  monthGrid,
-  parseISO,
-} from '@/lib/date';
+import { formatDateLong, formatMonthLong, isoFromParts, monthGrid } from '@/lib/date';
 import type { CalEvent, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export interface MiniCalendarProps {
+  /** The month to display (drives the grid and the heading). */
+  month: { y: number; m: number };
+  /** Called with ±1 when the user navigates months. */
+  onMonthShift: (delta: number) => void;
   selectedDay: string;
   today: string;
   events: CalEvent[];
@@ -26,24 +28,15 @@ export interface MiniCalendarProps {
 const WEEKDAY_HEADS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
 export function MiniCalendar({
+  month,
+  onMonthShift,
   selectedDay,
   today,
   events,
   tasks,
   onSelectDay,
 }: MiniCalendarProps) {
-  const [displayMonth, setDisplayMonth] = useState(() => {
-    const { y, m } = parseISO(selectedDay);
-    return { y, m };
-  });
-
-  // Follow the selection when the day view navigates into another month.
-  useEffect(() => {
-    const { y, m } = parseISO(selectedDay);
-    setDisplayMonth((prev) => (prev.y === y && prev.m === m ? prev : { y, m }));
-  }, [selectedDay]);
-
-  const monthIso = isoFromParts(displayMonth.y, displayMonth.m, 1);
+  const monthIso = isoFromParts(month.y, month.m, 1);
   const gridDays = useMemo(() => monthGrid(monthIso), [monthIso]);
 
   // One dot per day: any event start or any task occurrence within the grid.
@@ -58,13 +51,6 @@ export function MiniCalendar({
     return days;
   }, [events, tasks, gridDays]);
 
-  const shiftMonth = (delta: number) => {
-    setDisplayMonth((prev) => {
-      const total = prev.y * 12 + (prev.m - 1) + delta;
-      return { y: Math.floor(total / 12), m: (total % 12) + 1 };
-    });
-  };
-
   return (
     <section aria-label="Mini-Kalender" className="rounded-xl border border-border/60 bg-card/60 p-3">
       <div className="mb-1 flex items-center justify-between">
@@ -74,7 +60,7 @@ export function MiniCalendar({
             variant="ghost"
             size="icon"
             className="size-7"
-            onClick={() => shiftMonth(-1)}
+            onClick={() => onMonthShift(-1)}
             aria-label="Voriger Monat"
           >
             <ChevronLeft className="size-4" />
@@ -83,7 +69,7 @@ export function MiniCalendar({
             variant="ghost"
             size="icon"
             className="size-7"
-            onClick={() => shiftMonth(1)}
+            onClick={() => onMonthShift(1)}
             aria-label="Nächster Monat"
           >
             <ChevronRight className="size-4" />
@@ -105,8 +91,7 @@ export function MiniCalendar({
           </span>
         ))}
         {gridDays.map((iso) => {
-          const { y, m } = parseISO(iso);
-          const inMonth = y === displayMonth.y && m === displayMonth.m;
+          const inMonth = iso.slice(0, 7) === monthIso.slice(0, 7);
           const isSelected = iso === selectedDay;
           const isToday = iso === today;
           const hasContent = contentDays.has(iso);

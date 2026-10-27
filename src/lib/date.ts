@@ -127,6 +127,23 @@ export function isoWeekNumber(iso: string): number {
   return Math.ceil(((date.getTime() - yearStart) / 86400000 + 1) / 7);
 }
 
+/** A month as { y, m } with m in 1…12. */
+export interface MonthKey {
+  y: number;
+  m: number;
+}
+
+export function monthOf(iso: string): MonthKey {
+  const { y, m } = parseISO(iso);
+  return { y, m };
+}
+
+/** Calendar-month arithmetic (handles year rollover in both directions). */
+export function shiftMonth(month: MonthKey, delta: number): MonthKey {
+  const total = month.y * 12 + (month.m - 1) + delta;
+  return { y: Math.floor(total / 12), m: (total % 12) + 1 };
+}
+
 /**
  * The 42 Monday-based ISO days (6 weeks) covering the month grid that
  * contains iso — the fixed-height layout month calendars use.

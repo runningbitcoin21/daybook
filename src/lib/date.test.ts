@@ -7,7 +7,9 @@ import {
   formatWeekRange,
   isoWeekNumber,
   monthGrid,
+  monthOf,
   startOfWeekISO,
+  shiftMonth,
   weekdayOf,
 } from './date';
 
@@ -47,6 +49,16 @@ describe('isoWeekNumber', () => {
     for (let i = 0; i < 7; i++) {
       expect(isoWeekNumber(addDays(monday, i))).toBe(isoWeekNumber(monday));
     }
+  });
+});
+
+describe('monthOf / shiftMonth', () => {
+  it('extracts the month key and shifts across year boundaries', () => {
+    expect(monthOf('2026-10-27')).toEqual({ y: 2026, m: 10 });
+    expect(shiftMonth({ y: 2026, m: 10 }, 1)).toEqual({ y: 2026, m: 11 });
+    expect(shiftMonth({ y: 2026, m: 12 }, 1)).toEqual({ y: 2027, m: 1 });
+    expect(shiftMonth({ y: 2027, m: 1 }, -1)).toEqual({ y: 2026, m: 12 });
+    expect(shiftMonth({ y: 2026, m: 3 }, -3)).toEqual({ y: 2025, m: 12 });
   });
 });
 
