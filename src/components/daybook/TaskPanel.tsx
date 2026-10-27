@@ -87,17 +87,17 @@ export function TaskPanel({
     ));
 
   const groupHeading = (label: string, count: number) => (
-    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
       {label} · <span className="tabular-nums">{count}</span>
     </p>
   );
 
   return (
-    <section aria-label="Aufgaben" className="rounded-xl border bg-card p-4 shadow-sm">
-      <div className="mb-3 flex items-center gap-2">
-        <h2 className="text-lg font-semibold">Aufgaben</h2>
+    <section aria-label="Aufgaben" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
+      <div className="mb-4">
+        <h2 className="text-base font-semibold tracking-tight">Aufgaben</h2>
       </div>
-      <div className="mb-3 flex gap-2">
+      <div className="mb-4 flex gap-2">
         <Input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -109,26 +109,31 @@ export function TaskPanel({
           }}
           placeholder={active === 'someday' ? 'Neue Idee ohne Datum…' : `Neue Aufgabe für ${active === 'today' ? 'heute' : 'morgen'}…`}
           aria-label="Neue Aufgabe"
+          className="h-9"
         />
-        <Button onClick={submitDraft} disabled={!draft.trim()} aria-label="Aufgabe hinzufügen">
+        <Button onClick={submitDraft} disabled={!draft.trim()} aria-label="Aufgabe hinzufügen" className="h-9">
           <Plus className="h-4 w-4" />
           Hinzufügen
         </Button>
       </div>
 
       <Tabs value={active} onValueChange={(v) => setActive(v as Bucket)}>
-        <TabsList className="w-full">
+        <TabsList className="h-10 w-full rounded-full border border-border/60 bg-muted/60 p-1">
           {TABS.map(({ value, label }) => (
-            <TabsTrigger key={value} value={value} className="flex-1">
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="flex-1 rounded-full text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
+            >
               {label}
-              <span className="ml-1 text-muted-foreground">{lists[value].filter((t) => !t.done).length}</span>
+              <span className="ml-1 tabular-nums opacity-70">{lists[value].filter((t) => !t.done).length}</span>
             </TabsTrigger>
           ))}
         </TabsList>
         {TABS.map(({ value }) => (
-          <TabsContent key={value} value={value} className="mt-3 space-y-2">
+          <TabsContent key={value} value={value} className="mt-4 space-y-2">
             {lists[value].length === 0 ? (
-              <div className="rounded-lg border border-dashed px-6 py-8 text-center text-sm text-muted-foreground">
+              <div className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
                 {emptyHint[value]}
               </div>
             ) : value === 'today' && overdueToday.length > 0 ? (

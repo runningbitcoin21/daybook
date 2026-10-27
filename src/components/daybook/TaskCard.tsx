@@ -74,7 +74,8 @@ export function TaskCard({
   return (
     <div
       className={cn(
-        'rounded-lg border bg-card p-3 shadow-sm transition-colors',
+        'rounded-xl border border-border/70 bg-card p-3.5 transition-colors',
+        !task.done && 'hover:border-border',
         task.done && 'opacity-60',
       )}
       data-testid="task-card"
@@ -84,7 +85,7 @@ export function TaskCard({
           checked={task.done}
           onCheckedChange={() => onToggle(task)}
           aria-label={task.done ? `${task.title} wieder öffnen` : `${task.title} als erledigt markieren`}
-          className="mt-0.5"
+          className="mt-0.5 size-[18px] rounded-full"
         />
         <button
           type="button"
@@ -138,21 +139,29 @@ export function TaskCard({
       {(showDue || overdue || task.recurrence.freq !== 'none' || task.subtasks.length > 0) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-8">
           {overdue && task.due ? (
-            <Badge variant="destructive">überfällig seit {formatDateShort(task.due)}</Badge>
+            <Badge
+              variant="outline"
+              className="gap-1 border-red-600/30 bg-red-500/10 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+            >
+              überfällig seit {formatDateShort(task.due)}
+            </Badge>
           ) : showDue && task.due && task.due !== today ? (
-            <Badge variant="outline" className="gap-1">
+            <Badge variant="outline" className="gap-1 border-border/70 bg-muted/70 text-foreground/80">
               <CalendarClock className="h-3 w-3" />
               {task.due === addDays(today, 1) ? 'Morgen' : formatDateShort(task.due)}
             </Badge>
           ) : null}
           {recurrenceLabel ? (
-            <Badge variant="secondary" className="gap-1">
+            <Badge
+              variant="outline"
+              className="gap-1 border-emerald-700/25 bg-emerald-500/10 text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
+            >
               <Repeat className="h-3 w-3" />
               {recurrenceLabel}
             </Badge>
           ) : null}
           {task.subtasks.length > 0 ? (
-            <Badge variant="outline" className="gap-1">
+            <Badge variant="outline" className="gap-1 border-border/70 bg-muted/70 text-foreground/80">
               <ListChecks className="h-3 w-3" />
               {task.subtasks.length - openSubtasks}/{task.subtasks.length}
             </Badge>
@@ -168,7 +177,7 @@ export function TaskCard({
                 checked={sub.done}
                 onCheckedChange={() => toggleSubtask(sub.id)}
                 aria-label={`Teilaufgabe ${sub.title}`}
-                className="h-3.5 w-3.5"
+                className="h-3.5 w-3.5 rounded-full"
               />
               <span className={cn('min-w-0 flex-1 truncate', sub.done && 'line-through text-muted-foreground')}>
                 {sub.title}

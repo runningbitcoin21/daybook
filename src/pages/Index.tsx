@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
+import { CalendarDays, Lock } from 'lucide-react';
 import { LoginArea } from '@/components/auth/LoginArea';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { IcsControls } from '@/components/daybook/IcsControls';
@@ -87,7 +88,7 @@ const Index = () => {
     return (
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
         <Skeleton className="h-10 w-48" />
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
           <Skeleton className="h-96 w-full" />
           <Skeleton className="h-96 w-full" />
         </div>
@@ -97,11 +98,21 @@ const Index = () => {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
-          <h1 className="text-xl font-bold tracking-tight">Daybook</h1>
-          <span className="hidden text-sm text-muted-foreground sm:inline">
-            Kalender & Aufgaben — nur auf diesem Gerät
+      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+          <span
+            aria-hidden="true"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
+          >
+            <CalendarDays className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold leading-tight tracking-tight">Daybook</h1>
+            <p className="text-xs text-muted-foreground">Kalender &amp; Aufgaben</p>
+          </div>
+          <span className="hidden items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-800 md:inline-flex dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
+            <Lock className="size-3" aria-hidden="true" />
+            Nur auf diesem Gerät
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <IcsControls
@@ -116,7 +127,7 @@ const Index = () => {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-2">
+      <main className="mx-auto grid max-w-6xl items-start gap-4 px-4 py-6 sm:gap-6 lg:grid-cols-2">
         <DayCalendar
           selectedDay={selectedDay}
           today={today}
@@ -147,7 +158,7 @@ const Index = () => {
           <button
             type="button"
             onClick={() => openNew(null)}
-            className="w-full rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted"
+            className="w-full rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
           >
             Neue Aufgabe ohne Datum anlegen
           </button>

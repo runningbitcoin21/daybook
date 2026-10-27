@@ -59,48 +59,54 @@ export function DayCalendar({
   const weekdayHeads = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
   return (
-    <section aria-label="Kalender" className="rounded-xl border bg-card p-4 shadow-sm">
-      <div className="mb-3 flex items-center gap-2">
-        <h2 className="text-lg font-semibold">Kalender</h2>
-        <span className="text-sm text-muted-foreground">read-only aus ICS</span>
+    <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
+      <div className="mb-4">
+        <h2 className="text-base font-semibold tracking-tight">Kalender</h2>
+        <p className="text-xs text-muted-foreground">read-only aus ICS</p>
       </div>
 
-      <div className="mb-3 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
+      <div className="mb-4 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
         {weekDays.map((iso, i) => {
           const hasContent =
             eventsOnDay(events, iso).length > 0 || tasksDueOn(tasks, iso).length > 0;
+          const isSelected = iso === selectedDay;
+          const isToday = iso === today;
           return (
             <button
               key={iso}
               type="button"
               onClick={() => onSelectDay(iso)}
-              aria-current={iso === selectedDay}
+              aria-current={isSelected}
               aria-label={`${formatDateLong(iso)}${hasContent ? ' — Termine oder Aufgaben' : ''}`}
-              className={cn(
-                'flex flex-col items-center rounded-lg border px-1 py-1.5 text-sm transition-colors',
-                iso === selectedDay && 'border-primary bg-primary text-primary-foreground',
-                iso !== selectedDay && iso === today && 'border-primary/50',
-                iso !== selectedDay && 'hover:bg-muted',
-              )}
+              className="flex flex-col items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-muted"
             >
-              <span className="text-xs opacity-80">{weekdayHeads[i]}</span>
-              <span className="font-medium">{iso.slice(8, 10)}</span>
               <span
                 className={cn(
-                  'mt-0.5 h-1 w-1 rounded-full',
-                  hasContent
-                    ? iso === selectedDay
-                      ? 'bg-primary-foreground'
-                      : 'bg-primary'
-                    : 'bg-transparent',
+                  'text-[10px] font-medium uppercase tracking-wider',
+                  isSelected ? 'text-primary' : 'text-muted-foreground',
                 )}
+              >
+                {weekdayHeads[i]}
+              </span>
+              <span
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-full tabular-nums transition-colors',
+                  isSelected && 'bg-primary font-medium text-primary-foreground',
+                  !isSelected && isToday && 'border border-primary/50 font-medium text-primary',
+                  !isSelected && !isToday && 'font-light',
+                )}
+              >
+                {iso.slice(8, 10)}
+              </span>
+              <span
+                className={cn('h-1 w-1 rounded-full', hasContent ? 'bg-primary' : 'bg-transparent')}
               />
             </button>
           );
         })}
       </div>
 
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-4 flex items-center gap-2">
         <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, -1))} aria-label="Voriger Tag">
           <ChevronLeft className="h-4 w-4" />
         </Button>
@@ -110,37 +116,37 @@ export function DayCalendar({
         <Button variant={selectedDay === today ? 'secondary' : 'outline'} size="sm" onClick={() => onSelectDay(todayISO())}>
           Heute
         </Button>
-        <h3 className="ml-auto text-base font-medium">{formatDateLong(selectedDay)}</h3>
+        <h3 className="ml-auto text-sm font-semibold tracking-tight sm:text-base">{formatDateLong(selectedDay)}</h3>
       </div>
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <h4 className="text-sm font-medium text-muted-foreground">Termine</h4>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Termine</h4>
           {dayEvents.length > 0 ? (
             <span className="text-xs tabular-nums text-muted-foreground">{dayEvents.length}</span>
           ) : null}
         </div>
         {dayEvents.length === 0 ? (
-          <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
             Keine Termine an diesem Tag.
           </div>
         ) : (
-          <ul className="divide-y divide-border overflow-hidden rounded-lg border">
+          <ul className="space-y-1.5">
             {dayEvents.map((ev) => (
               <li
                 key={ev.key}
-                className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/50"
+                className="flex items-center gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
               >
-                <span className="w-28 shrink-0 text-sm tabular-nums text-muted-foreground">
+                <span className="w-24 shrink-0 text-xs tabular-nums text-muted-foreground sm:w-28 sm:text-sm">
                   {eventTimeLabel(ev)}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{ev.title}</span>
+                  <span className="block truncate text-sm font-medium">{ev.title}</span>
                   {ev.location ? (
                     <span className="block truncate text-xs text-muted-foreground">{ev.location}</span>
                   ) : null}
                 </span>
-                <Badge variant="outline" className="max-w-28 shrink-0 truncate">
+                <Badge variant="outline" className="max-w-28 shrink-0 truncate border-border/60 bg-background/60">
                   {sourceName(ev.sourceId)}
                 </Badge>
               </li>
@@ -149,12 +155,12 @@ export function DayCalendar({
         )}
       </div>
 
-      <div className="mt-4 space-y-2">
+      <div className="mt-5 space-y-2">
         <div className="flex items-center justify-between">
-          <h4 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Fällig an diesem Tag
             {dayTasks.length > 0 ? (
-              <span className="tabular-nums">{dayTasks.length}</span>
+              <span className="ml-1.5 tracking-normal tabular-nums">{dayTasks.length}</span>
             ) : null}
           </h4>
           <Button
@@ -168,7 +174,7 @@ export function DayCalendar({
           </Button>
         </div>
         {dayTasks.length === 0 ? (
-          <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
             Keine Aufgaben mit Fälligkeit an diesem Tag.
           </div>
         ) : (
