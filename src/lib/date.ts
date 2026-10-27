@@ -85,3 +85,54 @@ export function formatTime(hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number);
   return `${h}:${pad2(m ?? 0)}`;
 }
+
+const monthLongFormat = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' });
+
+/** 'Oktober 2026' for any ISO date within the month. */
+export function formatMonthLong(iso: string): string {
+  const { y, m } = parseISO(iso);
+  return monthLongFormat.format(new Date(y, m - 1, 15, 12));
+}
+
+const mediumFormat = new Intl.DateTimeFormat('de-DE', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+/**
+ * '13.–19. Oktober 2026' within one month, otherwise
+ * '29. Sep. 2026 – 5. Okt. 2026' (crossing months or years).
+ */
+export function formatWeekRange(startIso: string, endIso: string): string {
+  const a = parseISO(startIso);
+  const b = parseISO(endIso);
+  if (a.y === b.y && a.m === b.m) {
+    return `${a.d}.–${b.d}. ${monthLongFormat.format(new Date(a.y, a.m - 1, 15, 12))}`;
+  }
+  const fmt = (iso: string) => {
+    const { y, m, d } = parseISO(iso);
+    return mediumFormat.format(new Date(y, m - 1, d, 12));
+  };
+  return `${fmt(startIso)} – ${fmt(endIso)}`;
+}
+
+/** ISO 8601 week number (Monday-based; week 1 contains the first Thursday). */
+export function isoWeekNumber(iso: string): number {
+  const { y, m, d } = parseISO(iso);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = date.getUTCDay() || 7; // Mon = 1 … Sun = 7
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum); // Thursday of this week
+  const yearStart = Date.UTC(date.getUTCFullYear(), 0, 1);
+  return Math.ceil(((date.getTime() - yearStart) / 86400000 + 1) / 7);
+}
+
+/**
+ * The 42 Monday-based ISO days (6 weeks) covering the month grid that
+ * contains iso — the fixed-height layout month calendars use.
+ */
+export function monthGrid(iso: string): string[] {
+  const { y, m } = parseISO(iso);
+  const start = startOfWeekISO(isoFromParts(y, m, 1));
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+}
