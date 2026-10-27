@@ -114,17 +114,22 @@ export function DayCalendar({
       </div>
 
       <div className="space-y-2">
-        <h4 className="text-sm font-medium text-muted-foreground">Termine</h4>
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-medium text-muted-foreground">Termine</h4>
+          {dayEvents.length > 0 ? (
+            <span className="text-xs tabular-nums text-muted-foreground">{dayEvents.length}</span>
+          ) : null}
+        </div>
         {dayEvents.length === 0 ? (
           <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
             Keine Termine an diesem Tag.
           </div>
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-border overflow-hidden rounded-lg border">
             {dayEvents.map((ev) => (
               <li
                 key={ev.key}
-                className="flex items-center gap-3 rounded-lg border bg-background px-3 py-2"
+                className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/50"
               >
                 <span className="w-28 shrink-0 text-sm tabular-nums text-muted-foreground">
                   {eventTimeLabel(ev)}
@@ -146,8 +151,11 @@ export function DayCalendar({
 
       <div className="mt-4 space-y-2">
         <div className="flex items-center justify-between">
-          <h4 className="text-sm font-medium text-muted-foreground">
+          <h4 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
             Fällig an diesem Tag
+            {dayTasks.length > 0 ? (
+              <span className="tabular-nums">{dayTasks.length}</span>
+            ) : null}
           </h4>
           <Button
             variant="ghost"

@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { formatDateShort } from '@/lib/date';
+import { addDays, formatDateShort } from '@/lib/date';
 import { describeRecurrence } from '@/lib/recurrence';
 import { newId, type Bucket, type Subtask, type Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -142,7 +142,7 @@ export function TaskCard({
           ) : showDue && task.due && task.due !== today ? (
             <Badge variant="outline" className="gap-1">
               <CalendarClock className="h-3 w-3" />
-              {formatDateShort(task.due)}
+              {task.due === addDays(today, 1) ? 'Morgen' : formatDateShort(task.due)}
             </Badge>
           ) : null}
           {recurrenceLabel ? (
