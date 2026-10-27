@@ -86,6 +86,12 @@
 :root {
   --radius: 0.75rem;
 
+  /* Height of the mobile bottom tab bar. Single source of truth: the nav
+     renders at this height (plus the safe-area inset) and the mobile scroll
+     container reserves the same space below its content, so the bar can
+     never cut content off. Change it here only. */
+  --mobile-nav-h: 4.25rem;
+
   --background: hsl(160 16% 97%);
   --foreground: hsl(170 15% 12%);
 

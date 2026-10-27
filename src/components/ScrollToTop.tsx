@@ -6,6 +6,8 @@ export function ScrollToTop() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
+    // On mobile the shell scrolls inside <main>, not the document.
+    document.querySelector('main')?.scrollTo?.({ top: 0 });
   }, [pathname]);
 
   return null;

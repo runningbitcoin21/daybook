@@ -139,8 +139,8 @@ const Index = () => {
   );
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="mx-auto flex w-full max-w-7xl">
+    <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
+      <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
         {/* Sidebar (desktop): brand, mini calendar with real navigation, areas */}
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-border/60 bg-card/40 px-4 py-5 md:flex">
           <span className="flex items-center gap-2.5 px-1">
@@ -188,7 +188,7 @@ const Index = () => {
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 md:px-4 md:py-3">
               {/* Brand on mobile — the sidebar carries it from md upwards. */}
@@ -209,11 +209,15 @@ const Index = () => {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-3 pb-24 pt-3 md:px-4 md:pb-8 md:pt-6">
+          {/* `main` is the mobile scroll container: its bottom padding reserves
+              the bottom tab bar (variable height + safe-area + air), so the
+              fixed-height shell never hides content behind the nav. From md
+              upwards the document scrolls again, exactly as before. */}
+          <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+4.5rem)] pt-3 md:overflow-visible md:px-4 md:pb-8 md:pt-6">
             <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-2">
               <div
                 id="pane-calendar"
-                className={cn('space-y-3 md:block', activePane === 'calendar' ? 'block' : 'hidden')}
+                className={cn('min-w-0 space-y-3 md:block', activePane === 'calendar' ? 'block' : 'hidden')}
               >
                 <div
                   role="group"
@@ -267,7 +271,7 @@ const Index = () => {
 
               <div
                 id="pane-tasks"
-                className={cn('space-y-4 md:block', activePane === 'tasks' ? 'block' : 'hidden')}
+                className={cn('min-w-0 space-y-4 md:block', activePane === 'tasks' ? 'block' : 'hidden')}
               >
                 <TaskPanel
                   tasks={daybook.tasks}
@@ -294,12 +298,15 @@ const Index = () => {
         </div>
       </div>
 
-      {/* Mobile: bottom tab bar over the two real panes, FAB for quick capture */}
+      {/* Mobile: bottom tab bar as a layout sibling of the scroll area — a
+          static flex child of the 100dvh shell, so it is always fully on
+          screen (also while a mobile browser's toolbar is visible) and can
+          never sit on top of content. */}
       <nav
         aria-label="Hauptnavigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border/60 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/85 md:hidden"
+        className="h-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom))] shrink-0 border-t border-border/60 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/85 md:hidden"
       >
-        <div className="mx-auto flex max-w-md items-stretch">
+        <div className="mx-auto flex h-[var(--mobile-nav-h)] max-w-md items-stretch">
           {NAV_ITEMS.map((item) => {
             const active = activePane === item.key;
             return (
@@ -335,7 +342,7 @@ const Index = () => {
           type="button"
           onClick={() => openNew(selectedDay)}
           aria-label="Aufgabe neu anlegen"
-          className="fixed bottom-24 right-4 z-40 flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95 md:hidden"
+          className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95 md:hidden"
         >
           <Plus className="size-5" aria-hidden="true" />
         </button>
