@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
 import { CalendarDays, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
+import { ContactsPanel } from '@/components/daybook/ContactsPanel';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
@@ -317,10 +318,7 @@ const Index = () => {
                 id="pane-contacts"
                 className={cn('min-w-0 space-y-4', activePane === 'contacts' ? 'block' : 'hidden')}
               >
-                <section aria-label="Kontakte" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
-                  <h2 className="text-base font-semibold tracking-tight">Kontakte</h2>
-                  <p className="text-xs text-muted-foreground">Kleine lokale Liste, ohne Server.</p>
-                </section>
+                <ContactsPanel />
               </div>
 
               <div

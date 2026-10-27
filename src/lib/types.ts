@@ -50,6 +50,15 @@ export interface CalEvent {
   categories: string[];
 }
 
+/** A locally kept contact — name plus an optional note, nothing else. */
+export interface Contact {
+  id: string;
+  name: string;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** An uploaded ICS file (e.g. Tunia export), kept verbatim for re-parsing. */
 export interface IcsSource {
   id: string;

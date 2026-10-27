@@ -1,14 +1,18 @@
 // Local persistence via IndexedDB. When IndexedDB is unavailable (jsdom test
 // environment), an in-memory fallback keeps the app functional.
-import type { IcsSource, Task } from './types';
+import type { Contact, IcsSource, Task } from './types';
 
 const DB_NAME = 'daybook';
-const DB_VERSION = 1;
+// v2 adds the contacts store; the upgrade path only ever creates what is
+// missing, so existing task/source data survives untouched.
+const DB_VERSION = 2;
 const TASK_STORE = 'tasks';
 const SOURCE_STORE = 'sources';
+const CONTACT_STORE = 'contacts';
 
 const memTasks = new Map<string, Task>();
 const memSources = new Map<string, IcsSource>();
+const memContacts = new Map<string, Contact>();
 
 function hasIdb(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -28,6 +32,9 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(SOURCE_STORE)) {
           db.createObjectStore(SOURCE_STORE, { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains(CONTACT_STORE)) {
+          db.createObjectStore(CONTACT_STORE, { keyPath: 'id' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('IndexedDB konnte nicht geöffnet werden'));
@@ -43,7 +50,7 @@ function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function put(store: string, value: Task | IcsSource): Promise<void> {
+async function put(store: string, value: Task | IcsSource | Contact): Promise<void> {
   const db = await openDb();
   await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).put(value));
 }
@@ -102,4 +109,33 @@ export async function deleteSource(id: string): Promise<void> {
     return;
   }
   await del(SOURCE_STORE, id);
+}
+
+// --- Contacts ----------------------------------------------------------------
+
+async function allContacts(): Promise<Contact[]> {
+  if (!hasIdb()) return [...memContacts.values()];
+  return getAll<Contact>(CONTACT_STORE);
+}
+
+/** Contacts, sorted by name (German collation). */
+export async function loadContacts(): Promise<Contact[]> {
+  const contacts = await allContacts();
+  return contacts.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+}
+
+export async function saveContact(contact: Contact): Promise<void> {
+  if (!hasIdb()) {
+    memContacts.set(contact.id, contact);
+    return;
+  }
+  await put(CONTACT_STORE, contact);
+}
+
+export async function deleteContact(id: string): Promise<void> {
+  if (!hasIdb()) {
+    memContacts.delete(id);
+    return;
+  }
+  await del(CONTACT_STORE, id);
 }
