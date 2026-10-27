@@ -167,7 +167,7 @@ it('a due task of the selected day shows in the Woche view and in the month agen
       name: 'Monat',
     }),
   );
-  const agendaTasks = screen.getByLabelText('Aufgaben an diesem Tag');
+  const agendaTasks = screen.getByLabelText('Fällig an diesem Tag');
   expect(within(agendaTasks).getByText('Wochenprobe')).toBeInTheDocument();
   expect(within(agendaTasks).getByLabelText('Wochenprobe als erledigt markieren')).toBeInTheDocument();
 });

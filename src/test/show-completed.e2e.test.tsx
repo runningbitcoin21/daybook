@@ -130,7 +130,7 @@ it('filters completed tasks out of every list when switched off, and back in whe
   // The month agenda lists the selected day's tasks too — the done one must
   // be gone there as well.
   fireEvent.click(screen.getByRole('button', { name: 'Monat' }));
-  const monthTasks = screen.getByLabelText('Aufgaben an diesem Tag');
+  const monthTasks = screen.getByLabelText('Fällig an diesem Tag');
   expect(within(monthTasks).queryByText(DONE_TITLE)).toBeNull();
   expect(within(monthTasks).getByText(OPEN_TITLE)).toBeInTheDocument();
 

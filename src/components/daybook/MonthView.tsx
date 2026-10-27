@@ -195,8 +195,25 @@ export function MonthView({
       <section aria-label="Agenda" className="mt-4 space-y-2 border-t border-border/60 pt-3">
         <div className="flex items-baseline justify-between gap-2">
           <h3 className="text-sm font-semibold tracking-tight">{formatDateLong(selectedDay)}</h3>
-          <span className="text-xs tabular-nums text-muted-foreground">{dayEvents.length}</span>
         </div>
+        {/* Same top-to-bottom order as the day view: events, then the red
+            overdue backlog, then the tasks due on this day. */}
+        <section aria-label="Termine" className="space-y-2">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Termine · <span className="tabular-nums">{dayEvents.length}</span>
+          </h4>
+          {dayEvents.length === 0 ? (
+            <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground">
+              Keine Termine an diesem Tag.
+            </div>
+          ) : (
+            <ul className="space-y-1.5">
+              {dayEvents.map((ev) => (
+                <AgendaEventRow key={ev.key} event={ev} />
+              ))}
+            </ul>
+          )}
+        </section>
         <OverdueTasksBlock
           today={today}
           tasks={overdue}
@@ -206,30 +223,10 @@ export function MonthView({
           onUpdateSubtasks={onUpdateSubtasks}
           onMove={onMoveTask}
         />
-        {dayEvents.length === 0 ? (
-          <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground">
-            Keine Termine an diesem Tag.
-          </div>
-        ) : (
-          <ul className="space-y-1.5">
-            {dayEvents.map((ev) => (
-              <AgendaEventRow key={ev.key} event={ev} />
-            ))}
-          </ul>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start text-xs text-muted-foreground"
-          onClick={() => onSelectDay(addDays(selectedDay, 1))}
-        >
-          Nächster Tag
-          <ChevronRight className="h-3.5 w-3.5" />
-        </Button>
       </section>
 
       <DayTaskSection
-        label="Aufgaben an diesem Tag"
+        label="Fällig an diesem Tag"
         day={selectedDay}
         today={today}
         tasks={dayTasks}
@@ -240,6 +237,16 @@ export function MonthView({
         onMove={onMoveTask}
         onAddTaskForDay={onAddTaskForDay}
       />
+
+      <Button
+        variant="ghost"
+        size="sm"
+        className="mt-4 w-full justify-start text-xs text-muted-foreground"
+        onClick={() => onSelectDay(addDays(selectedDay, 1))}
+      >
+        Nächster Tag
+        <ChevronRight className="h-3.5 w-3.5" />
+      </Button>
     </section>
   );
 }

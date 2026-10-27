@@ -202,7 +202,7 @@ describe('tasks of the selected day', () => {
       tasks: [makeTask({ id: 't-1', title: 'Anruf erledigen', due: '2026-10-29' })],
     });
 
-    const section = screen.getByLabelText('Aufgaben an diesem Tag');
+    const section = screen.getByLabelText('Fällig an diesem Tag');
     expect(within(section).getByText('Anruf erledigen')).toBeInTheDocument();
     expect(
       within(section).getByLabelText('Anruf erledigen als erledigt markieren'),
@@ -215,7 +215,7 @@ describe('tasks of the selected day', () => {
       tasks: [makeTask({ id: 't-1', title: 'Nur Donnerstag', due: '2026-10-29' })],
     });
 
-    const section = screen.getByLabelText('Aufgaben an diesem Tag');
+    const section = screen.getByLabelText('Fällig an diesem Tag');
     expect(within(section).queryByText('Nur Donnerstag')).toBeNull();
     expect(
       within(section).getByText('Keine Aufgaben mit Fälligkeit an diesem Tag.'),
@@ -227,7 +227,7 @@ describe('tasks of the selected day', () => {
 describe('overdue tasks in the month agenda (round 12)', () => {
   const YESTERDAY = '2026-10-26';
 
-  it('shows yesterday’s overdue task above today’s event list, in red', () => {
+  it('shows yesterday’s overdue task below today’s event list, in red', () => {
     renderMonth({
       events: [makeEvent({ start: `${TODAY}T09:00`, end: `${TODAY}T10:00` })],
       tasks: [makeTask({ id: 't-over', title: 'Gestern liegengeblieben', due: YESTERDAY })],
@@ -239,12 +239,38 @@ describe('overdue tasks in the month agenda (round 12)', () => {
     // Same red coding as the day view: red tinted block + overdue badge.
     expect(within(block).getByText(/überfällig seit/)).toBeInTheDocument();
 
-    // The block sits ABOVE the event list of the agenda.
+    // The block sits BELOW the event list of the agenda.
     const firstRow = within(agenda).getAllByTestId('agenda-event')[0];
-    expect(block.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(firstRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // Exactly one occurrence of the task in the whole view.
     expect(screen.getAllByText('Gestern liegengeblieben')).toHaveLength(1);
+  });
+
+  it('keeps the day view’s section order: events, then Überfällig, then due tasks', () => {
+    renderMonth({
+      events: [makeEvent({ start: `${TODAY}T09:00`, end: `${TODAY}T10:00` })],
+      tasks: [
+        makeTask({ id: 't-over', title: 'Gestern liegengeblieben', due: YESTERDAY }),
+        makeTask({ id: 't-today', title: 'Heute fällig', due: TODAY }),
+      ],
+    });
+
+    const view = screen.getByLabelText('Monatsansicht');
+    expect(
+      within(view)
+        .getAllByRole('region')
+        .map((el) => el.getAttribute('aria-label')),
+    ).toEqual(['Agenda', 'Termine', 'Überfällig', 'Fällig an diesem Tag']);
+
+    // Belt and braces on the concrete nodes: the event row is above the red
+    // block, the red block above the due-today section.
+    const eventRow = screen.getByTestId('agenda-event');
+    const block = screen.getByLabelText('Überfällig');
+    const dueToday = screen.getByLabelText('Fällig an diesem Tag');
+    expect(eventRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(block.compareDocumentPosition(dueToday) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('Heute fällig')).toHaveLength(1);
   });
 
   it('lists a missed occurrence of a recurring series as overdue', () => {
@@ -293,7 +319,7 @@ describe('overdue tasks in the month agenda (round 12)', () => {
     expect(within(block).queryByText('Täglich offen')).toBeNull();
     expect(within(block).queryByText('Heute fällig')).toBeNull();
 
-    const dueToday = screen.getByLabelText('Aufgaben an diesem Tag');
+    const dueToday = screen.getByLabelText('Fällig an diesem Tag');
     expect(within(dueToday).getByText('Täglich offen')).toBeInTheDocument();
     expect(within(dueToday).getByText('Heute fällig')).toBeInTheDocument();
     expect(screen.getAllByText('Täglich offen')).toHaveLength(1);
@@ -359,7 +385,7 @@ describe('task toggling in the month agenda', () => {
     renderMonth({ selectedDay: '2026-10-29', tasks: [task], onToggleTask });
 
     fireEvent.click(
-      within(screen.getByLabelText('Aufgaben an diesem Tag')).getByLabelText(
+      within(screen.getByLabelText('Fällig an diesem Tag')).getByLabelText(
         'Abhaken als erledigt markieren',
       ),
     );
