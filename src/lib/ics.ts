@@ -28,8 +28,8 @@ export interface ParsedRrule {
   count: number | null;
   /** Normalized UNTIL bound (inclusive, date precision). */
   until: string | null;
-  /** Weekday numbers (0 = Sunday … 6 = Saturday). */
-  byday: number[];
+  /** BYDAY entries; ordinal = nth weekday within the month (null = every). */
+  byday: Array<{ ordinal: number | null; day: number }>;
 }
 
 export interface ParsedEvent {
@@ -168,7 +168,7 @@ function parseRrule(value: string, warnings: string[]): ParsedRrule | null {
   let interval = 1;
   let count: number | null = null;
   let until: string | null = null;
-  let byday: number[] = [];
+  let byday: Array<{ ordinal: number | null; day: number }> = [];
   for (const part of value.trim().split(';')) {
     const eq = part.indexOf('=');
     if (eq < 0) continue;
@@ -192,8 +192,14 @@ function parseRrule(value: string, warnings: string[]): ParsedRrule | null {
     } else if (key === 'BYDAY') {
       byday = v
         .split(',')
-        .map((code) => WEEKDAY_CODES[code.trim().toUpperCase().slice(-2)])
-        .filter((n) => n !== undefined);
+        .map((code) => {
+          const m = /^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$/i.exec(code.trim());
+          if (!m) return null;
+          const day = WEEKDAY_CODES[m[2].toUpperCase()];
+          const ordinal = m[1] ? Number.parseInt(m[1], 10) : null;
+          return { ordinal, day };
+        })
+        .filter((b): b is { ordinal: number | null; day: number } => b !== null);
     }
   }
   if (!freq) {
@@ -349,6 +355,22 @@ export function parseIcs(text: string): ParseResult {
   return { events, warnings };
 }
 
+/** Dates within year/month matching one BYDAY entry (ordinal-aware). */
+function bydayDatesInMonth(y: number, m: number, entry: { ordinal: number | null; day: number }): string[] {
+  const dim = daysInMonth(y, m);
+  const firstWeekday = new Date(y, m - 1, 1, 12).getDay();
+  const offset = (entry.day - firstWeekday + 7) % 7;
+  const matching: number[] = [];
+  for (let d = 1 + offset; d <= dim; d += 7) matching.push(d);
+  if (entry.ordinal === null) return matching.map((d) => isoFromParts(y, m, d));
+  if (entry.ordinal > 0) {
+    const d = matching[entry.ordinal - 1];
+    return d === undefined ? [] : [isoFromParts(y, m, d)];
+  }
+  const d = matching.slice(entry.ordinal)[0];
+  return d === undefined ? [] : [isoFromParts(y, m, d)];
+}
+
 function occurrenceDates(ev: ParsedEvent, range: ExpandRange): string[] {
   const start = ev.start.slice(0, 10);
   const r = ev.rrule;
@@ -370,15 +392,16 @@ function occurrenceDates(ev: ParsedEvent, range: ExpandRange): string[] {
     if (d >= range.from) out.push(d);
     if (r.count !== null && count >= r.count) stop = true;
   };
+  const bydayDays = [...new Set(r.byday.map((b) => b.day))];
 
   if (r.freq === 'DAILY') {
     let d = start;
     for (let i = 0; i < MAX_ITERATIONS && !stop; i++) {
-      push(d);
+      if (bydayDays.length === 0 || bydayDays.includes(weekdayOf(d))) push(d);
       d = addDays(d, r.interval);
     }
   } else if (r.freq === 'WEEKLY') {
-    const days = (r.byday.length > 0 ? [...new Set(r.byday)] : [weekdayOf(start)]).sort((a, b) => a - b);
+    const days = (bydayDays.length > 0 ? bydayDays : [weekdayOf(start)]).sort((a, b) => a - b);
     const weekStart = startOfWeekISO(start);
     for (let w = 0; w < 530 && !stop; w++) {
       const weekBegin = addDays(weekStart, w * 7 * r.interval);
@@ -396,7 +419,18 @@ function occurrenceDates(ev: ParsedEvent, range: ExpandRange): string[] {
       const t = m - 1 + i * r.interval;
       const ny = y + Math.floor(t / 12);
       const nm = (t % 12) + 1;
-      push(isoFromParts(ny, nm, Math.min(day, daysInMonth(ny, nm))));
+      if (r.byday.length === 0) {
+        push(isoFromParts(ny, nm, Math.min(day, daysInMonth(ny, nm))));
+      } else {
+        // BYDAY replaces the day-of-month rule: every matching weekday of the
+        // month (ordinal entries pick the nth/last one).
+        const monthDays = r.byday.flatMap((b) => bydayDatesInMonth(ny, nm, b)).sort();
+        for (const d of monthDays) {
+          if (d < start) continue;
+          push(d);
+          if (stop) break;
+        }
+      }
     }
   } else {
     const { y, m, d: day } = parseISO(start);

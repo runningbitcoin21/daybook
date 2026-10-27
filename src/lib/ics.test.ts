@@ -190,6 +190,85 @@ describe('expandEvents — RRULE', () => {
   });
 });
 
+// Round-3 repro: BYDAY must NARROW the occurrence set. Before the fix these
+// rules expanded onto days that are not true occurrence dates (weekends for
+// DAILY;BYDAY=Mo–Fr, every Monday for MONTHLY;BYDAY=1MO) — the over-expansion
+// the user reported as "the series is now shown on every calendar day".
+describe('expandEvents — BYDAY narrows the occurrence set (round 3 repro)', () => {
+  const range = { from: '2026-10-01', to: '2026-12-31' };
+  const weekday = (iso: string): number => new Date(iso + 'T12:00').getDay();
+
+  it('DAILY;BYDAY=Mo–Fr expands on weekdays only — never on weekends', () => {
+    const { events } = parseIcs(
+      event(['UID:d1', 'SUMMARY:Werktage', 'DTSTART;VALUE=DATE:20261102', 'RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR']),
+    );
+    const days = expandEvents(events, range).map((o) => o.start);
+    expect(days).toContain('2026-11-02'); // Monday
+    expect(days).not.toContain('2026-11-07'); // Saturday
+    expect(days).not.toContain('2026-11-08'); // Sunday
+    expect(days.every((d) => weekday(d) >= 1 && weekday(d) <= 5)).toBe(true);
+  });
+
+  it('DAILY;BYDAY honours COUNT on the filtered set', () => {
+    const { events } = parseIcs(
+      event(['UID:d2', 'SUMMARY:Drei Werktage', 'DTSTART;VALUE=DATE:20261106', 'RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;COUNT=3']),
+    );
+    // 6.11. is a Friday → the first three matching weekdays are Mo 9., Di 10., Mi 11.
+    const days = expandEvents(events, range).map((o) => o.start);
+    expect(days).toEqual(['2026-11-06', '2026-11-09', '2026-11-10']);
+  });
+
+  it('MONTHLY;BYDAY=1MO expands on the first Monday of each month only', () => {
+    const { events } = parseIcs(
+      event(['UID:m1', 'SUMMARY:Erster Montag', 'DTSTART;VALUE=DATE:20261005', 'RRULE:FREQ=MONTHLY;BYDAY=1MO']),
+    );
+    const days = expandEvents(events, range).map((o) => o.start);
+    expect(days).toEqual(['2026-10-05', '2026-11-02', '2026-12-07']);
+  });
+
+  it('MONTHLY;BYDAY=-1FR expands on the last Friday of each month only', () => {
+    const { events } = parseIcs(
+      event(['UID:m2', 'SUMMARY:Letzter Freitag', 'DTSTART;VALUE=DATE:20261030', 'RRULE:FREQ=MONTHLY;BYDAY=-1FR']),
+    );
+    const days = expandEvents(events, range).map((o) => o.start);
+    expect(days).toEqual(['2026-10-30', '2026-11-27', '2026-12-25']);
+  });
+
+  it('MONTHLY;BYDAY without ordinal expands on every matching weekday of the month', () => {
+    const { events } = parseIcs(
+      event(['UID:m3', 'SUMMARY:Wochenenden', 'DTSTART;VALUE=DATE:20261107', 'RRULE:FREQ=MONTHLY;BYDAY=SA,SU']),
+    );
+    const days = expandEvents(events, { from: '2026-11-01', to: '2026-11-30' }).map((o) => o.start);
+    // November 2026: Saturdays 7/14/21/28, Sundays 1/8/15/22/29; DTSTART 7.11.
+    expect(days).toEqual([
+      '2026-11-07',
+      '2026-11-08',
+      '2026-11-14',
+      '2026-11-15',
+      '2026-11-21',
+      '2026-11-22',
+      '2026-11-28',
+      '2026-11-29',
+    ]);
+  });
+
+  it('MONTHLY;BYDAY=1MO with INTERVAL=2 steps months', () => {
+    const { events } = parseIcs(
+      event(['UID:m4', 'SUMMARY:Erster Montag alle 2 Monate', 'DTSTART;VALUE=DATE:20261005', 'RRULE:FREQ=MONTHLY;INTERVAL=2;BYDAY=1MO']),
+    );
+    const days = expandEvents(events, { from: '2026-10-01', to: '2027-03-31' }).map((o) => o.start);
+    expect(days).toEqual(['2026-10-05', '2026-12-07', '2027-02-01']);
+  });
+
+  it('WEEKLY tolerates ordinal-prefixed BYDAY codes (treats them as weekdays)', () => {
+    const { events } = parseIcs(
+      event(['UID:w1', 'SUMMARY:Montage', 'DTSTART;VALUE=DATE:20261102', 'RRULE:FREQ=WEEKLY;BYDAY=1MO']),
+    );
+    const days = expandEvents(events, { from: '2026-11-01', to: '2026-11-30' }).map((o) => o.start);
+    expect(days).toEqual(['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30']);
+  });
+});
+
 describe('tasksToIcs', () => {
   const base: Task = {
     id: 't1',
