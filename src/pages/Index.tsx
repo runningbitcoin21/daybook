@@ -8,11 +8,14 @@ import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { WeekView } from '@/components/daybook/WeekView';
+import { SettingsSheet } from '@/components/SettingsSheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useAppContext } from '@/hooks/useAppContext';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
 import { monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
+import { filterCompleted } from '@/lib/tasks';
 import type { Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -42,8 +45,12 @@ const Index = () => {
   });
 
   const { toast } = useToast();
+  const { config } = useAppContext();
   const daybook = useDaybook();
   const today = todayISO();
+
+  // "Erledigte anzeigen" — done tasks vanish from every list when switched off.
+  const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted);
 
   const [selectedDay, setSelectedDay] = useState(today);
   const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
@@ -156,7 +163,7 @@ const Index = () => {
             selectedDay={selectedDay}
             today={today}
             events={daybook.calendar.events}
-            tasks={daybook.tasks}
+            tasks={visibleTasks}
             onSelectDay={selectDayAndFocus}
           />
 
@@ -205,6 +212,7 @@ const Index = () => {
                   onExport={handleExport}
                 />
                 <LoginArea className="max-w-44" />
+                <SettingsSheet />
               </div>
             </div>
           </header>
@@ -248,7 +256,7 @@ const Index = () => {
                     today={today}
                     events={daybook.calendar.events}
                     sources={daybook.sources}
-                    tasks={daybook.tasks}
+                    tasks={visibleTasks}
                     onSelectDay={selectDay}
                     onToggleTask={daybook.toggleTaskDone}
                     onEditTask={openEdit}
@@ -262,7 +270,7 @@ const Index = () => {
                     selectedDay={selectedDay}
                     today={today}
                     events={daybook.calendar.events}
-                    tasks={daybook.tasks}
+                    tasks={visibleTasks}
                     onSelectDay={selectDay}
                     onToggleTask={daybook.toggleTaskDone}
                   />
@@ -274,7 +282,7 @@ const Index = () => {
                 className={cn('min-w-0 space-y-4 md:block', activePane === 'tasks' ? 'block' : 'hidden')}
               >
                 <TaskPanel
-                  tasks={daybook.tasks}
+                  tasks={visibleTasks}
                   today={today}
                   onQuickAdd={(title, bucket) =>
                     daybook.addTask({ title, due: dueForBucket(bucket, today) })

@@ -30,6 +30,11 @@ export interface AppConfig {
    * are used.
    */
   useAppBlossomServers: boolean;
+  /**
+   * When true (default), completed tasks stay visible (struck through) in the
+   * day view, week view and task panel. When false they are filtered out.
+   */
+  showCompleted: boolean;
 }
 
 export interface AppContextType {
