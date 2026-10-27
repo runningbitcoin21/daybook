@@ -98,6 +98,34 @@ describe('month grid', () => {
     );
   });
 
+  it('keeps a done task on its day green instead of red', () => {
+    renderMonth({ tasks: [makeTask({ due: '2026-10-20', done: true, completedAt: 1 })] });
+    const dot = dayButton('2026-10-20').querySelector('[data-dot]');
+    expect(dot).toHaveAttribute('data-dot', 'content');
+    expect(dot?.className).not.toMatch(/bg-red-500/);
+  });
+
+  it('marks only past days red — a task due today stays green', () => {
+    renderMonth({
+      tasks: [
+        makeTask({ id: 't-today', title: 'Heute', due: TODAY }),
+        makeTask({ id: 't-over', title: 'Gestern', due: '2026-10-26' }),
+      ],
+    });
+
+    expect(dayButton('2026-10-26').querySelector('[data-dot]')).toHaveAttribute('data-dot', 'overdue');
+    expect(dayButton(TODAY).querySelector('[data-dot]')).toHaveAttribute('data-dot', 'content');
+    expect(dayButton(TODAY).querySelector('[data-dot]')?.className).not.toMatch(/bg-red-500/);
+  });
+
+  it('prefers red over a plain content dot on an overdue day with events', () => {
+    renderMonth({
+      events: [makeEvent({ start: '2026-10-26T09:00', end: '2026-10-26T10:00' })],
+      tasks: [makeTask({ due: '2026-10-26' })],
+    });
+    expect(dayButton('2026-10-26').querySelector('[data-dot]')).toHaveAttribute('data-dot', 'overdue');
+  });
+
   it('selects a clicked day instead of navigating away', () => {
     const { onSelectDay } = renderMonth();
     fireEvent.click(dayButton('2026-10-14'));
@@ -194,6 +222,95 @@ describe('tasks of the selected day', () => {
     ).toBeInTheDocument();
   });
 
+});
+
+describe('overdue tasks in the month agenda (round 12)', () => {
+  const YESTERDAY = '2026-10-26';
+
+  it('shows yesterday’s overdue task above today’s event list, in red', () => {
+    renderMonth({
+      events: [makeEvent({ start: `${TODAY}T09:00`, end: `${TODAY}T10:00` })],
+      tasks: [makeTask({ id: 't-over', title: 'Gestern liegengeblieben', due: YESTERDAY })],
+    });
+
+    const agenda = screen.getByLabelText('Agenda');
+    const block = within(agenda).getByLabelText('Überfällig');
+    expect(within(block).getByText('Gestern liegengeblieben')).toBeInTheDocument();
+    // Same red coding as the day view: red tinted block + overdue badge.
+    expect(within(block).getByText(/überfällig seit/)).toBeInTheDocument();
+
+    // The block sits ABOVE the event list of the agenda.
+    const firstRow = within(agenda).getAllByTestId('agenda-event')[0];
+    expect(block.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Exactly one occurrence of the task in the whole view.
+    expect(screen.getAllByText('Gestern liegengeblieben')).toHaveLength(1);
+  });
+
+  it('lists a missed occurrence of a recurring series as overdue', () => {
+    renderMonth({
+      tasks: [
+        makeTask({
+          id: 't-series',
+          title: 'Serie verpasst',
+          due: YESTERDAY,
+          recurrence: { freq: 'daily', interval: 3 },
+        }),
+      ],
+    });
+
+    expect(within(screen.getByLabelText('Überfällig')).getByText('Serie verpasst')).toBeInTheDocument();
+  });
+
+  it('has no overdue block when another day is selected', () => {
+    renderMonth({
+      selectedDay: '2026-10-29',
+      tasks: [makeTask({ id: 't-over', title: 'Gestern liegengeblieben', due: YESTERDAY })],
+    });
+
+    expect(screen.queryByLabelText('Überfällig')).toBeNull();
+  });
+
+  it('hides a completed overdue task', () => {
+    renderMonth({
+      tasks: [makeTask({ id: 't-done', title: 'Erledigt', due: YESTERDAY, done: true, completedAt: 1 })],
+    });
+
+    expect(screen.queryByLabelText('Überfällig')).toBeNull();
+  });
+
+  it('keeps a task due today out of the block, even next to real overdue ones', () => {
+    renderMonth({
+      tasks: [
+        makeTask({ id: 't-over', title: 'Wirklich überfällig', due: '2026-10-25' }),
+        makeTask({ id: 't-series', title: 'Täglich offen', due: YESTERDAY, recurrence: { freq: 'daily', interval: 1 } }),
+        makeTask({ id: 't-today', title: 'Heute fällig', due: TODAY }),
+      ],
+    });
+
+    const block = screen.getByLabelText('Überfällig');
+    expect(within(block).getByText('Wirklich überfällig')).toBeInTheDocument();
+    expect(within(block).queryByText('Täglich offen')).toBeNull();
+    expect(within(block).queryByText('Heute fällig')).toBeNull();
+
+    const dueToday = screen.getByLabelText('Aufgaben an diesem Tag');
+    expect(within(dueToday).getByText('Täglich offen')).toBeInTheDocument();
+    expect(within(dueToday).getByText('Heute fällig')).toBeInTheDocument();
+    expect(screen.getAllByText('Täglich offen')).toHaveLength(1);
+    expect(screen.getAllByText('Heute fällig')).toHaveLength(1);
+  });
+
+  it('toggles an overdue task from the block', () => {
+    const onToggleTask = vi.fn();
+    const task = makeTask({ id: 't-over', title: 'Abhaken', due: YESTERDAY });
+    renderMonth({ tasks: [task], onToggleTask });
+
+    fireEvent.click(within(screen.getByLabelText('Überfällig')).getByLabelText('Abhaken als erledigt markieren'));
+    expect(onToggleTask).toHaveBeenCalledWith(task);
+  });
+});
+
+describe('task toggling in the month agenda', () => {
   it('toggles a task from the month agenda', () => {
     const onToggleTask = vi.fn();
     const task = makeTask({ id: 't-1', title: 'Abhaken', due: '2026-10-29' });

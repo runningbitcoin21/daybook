@@ -4,7 +4,7 @@
 import { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { eventsOnDay, taskOccurrences, tasksDueOn } from '@/lib/calendar';
+import { eventsOnDay, overdueTasks, taskOccurrences, tasksDueOn } from '@/lib/calendar';
 import {
   addDays,
   formatDateLong,
@@ -17,6 +17,7 @@ import type { Bucket, CalEvent, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
 import { DayTaskSection } from './DayTaskSection';
+import { OverdueTasksBlock } from './OverdueTasksBlock';
 
 export interface MonthViewProps {
   /** Displayed month; owned by the parent so navigation and selection agree. */
@@ -83,6 +84,13 @@ export function MonthView({
 
   const dayEvents = eventsOnDay(events, selectedDay);
   const dayTasks = tasksDueOn(tasks, selectedDay);
+  // Same rule as the day view: the overdue backlog belongs to TODAY's agenda
+  // only, and a task also due today stays in the due-today list, so nothing is
+  // listed twice.
+  const overdue =
+    selectedDay === today
+      ? overdueTasks(tasks, today).filter((t) => !dayTasks.some((d) => d.id === t.id))
+      : [];
 
   const goToday = () => {
     const iso = todayISO();
@@ -162,6 +170,15 @@ export function MonthView({
           <h3 className="text-sm font-semibold tracking-tight">{formatDateLong(selectedDay)}</h3>
           <span className="text-xs tabular-nums text-muted-foreground">{dayEvents.length}</span>
         </div>
+        <OverdueTasksBlock
+          today={today}
+          tasks={overdue}
+          onToggle={onToggleTask}
+          onEdit={onEditTask}
+          onRemove={onRemoveTask}
+          onUpdateSubtasks={onUpdateSubtasks}
+          onMove={onMoveTask}
+        />
         {dayEvents.length === 0 ? (
           <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground">
             Keine Termine an diesem Tag.

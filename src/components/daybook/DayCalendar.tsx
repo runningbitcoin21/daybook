@@ -14,7 +14,7 @@ import type { CalEvent, IcsSource, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
 import { DayTaskSection } from './DayTaskSection';
-import { TaskCard } from './TaskCard';
+import { OverdueTasksBlock } from './OverdueTasksBlock';
 
 export interface DayCalendarProps {
   selectedDay: string;
@@ -171,35 +171,16 @@ export function DayCalendar({
         ))}
       </div>
 
-      {overdue.length > 0 ? (
-        <section
-          aria-label="Überfällig"
-          className="mt-4 space-y-2 rounded-xl border border-red-600/30 bg-red-500/5 p-2 dark:border-red-500/30 dark:bg-red-500/10"
-        >
-          <div className="flex items-baseline justify-between gap-2">
-            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-red-700 dark:text-red-300">
-              Überfällig · <span className="tabular-nums">{overdue.length}</span>
-            </h4>
-            <span className="text-[11px] text-muted-foreground">noch offen</span>
-          </div>
-          <div className="space-y-2">
-            {overdue.map((task) => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                today={today}
-                showDue
-                overdue
-                onToggle={onToggleTask}
-                onEdit={onEditTask}
-                onRemove={onRemoveTask}
-                onUpdateSubtasks={onUpdateSubtasks}
-                onMove={onMoveTask}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <OverdueTasksBlock
+        today={today}
+        tasks={overdue}
+        className="mt-4"
+        onToggle={onToggleTask}
+        onEdit={onEditTask}
+        onRemove={onRemoveTask}
+        onUpdateSubtasks={onUpdateSubtasks}
+        onMove={onMoveTask}
+      />
 
       <DayTaskSection
         label="Fällig an diesem Tag"
