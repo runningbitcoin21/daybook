@@ -13,7 +13,7 @@ import {
   isoWeekNumber,
   monthGrid,
 } from '@/lib/date';
-import type { Bucket, CalEvent, Subtask, Task } from '@/lib/types';
+import type { Bucket, Calendar, CalEvent, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
 import { DayTaskSection } from './DayTaskSection';
@@ -26,6 +26,8 @@ export interface MonthViewProps {
   selectedDay: string;
   today: string;
   events: CalEvent[];
+  /** Calendars, for the colour dot on each row. */
+  calendars?: Calendar[];
   tasks: Task[];
   onSelectDay: (iso: string) => void;
   onToggleTask: (task: Task) => void;
@@ -50,6 +52,7 @@ export function MonthView({
   selectedDay,
   today,
   events,
+  calendars = [],
   tasks,
   onSelectDay,
   onToggleTask,
@@ -232,6 +235,7 @@ export function MonthView({
                 <AgendaEventRow
                   key={ev.key}
                   event={ev}
+                  calendar={calendars.find((c) => c.id === ev.calendarId)}
                   onEditEvent={onEditEvent}
                   onRemoveEvent={onRemoveEvent}
                 />

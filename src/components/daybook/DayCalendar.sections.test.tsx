@@ -24,6 +24,7 @@ function makeEvent(over: Partial<CalEvent> = {}): CalEvent {
     location: '',
     description: '',
     sourceId: 'src-1',
+    calendarId: 'cal-privat',
     categories: [],
     ...over,
   };

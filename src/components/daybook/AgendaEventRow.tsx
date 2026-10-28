@@ -4,13 +4,16 @@
 // own edit/delete actions — imported ICS rows stay read-only.
 import { Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { calendarDotClass } from '@/lib/calendar-color';
 import { categoryDotClass, categoryLabelClass } from '@/lib/category';
 import { eventTimeLabel } from '@/lib/date';
-import type { CalEvent } from '@/lib/types';
+import type { Calendar, CalEvent } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export interface AgendaEventRowProps {
   event: CalEvent;
+  /** Calendar the entry belongs to — its colour dot leads the row. */
+  calendar?: Calendar;
   /** Source calendar name, shown as small trailing text when known. */
   sourceName?: string;
   /** Present for manual entries only. */
@@ -18,7 +21,13 @@ export interface AgendaEventRowProps {
   onRemoveEvent?: (event: CalEvent) => void;
 }
 
-export function AgendaEventRow({ event, sourceName, onEditEvent, onRemoveEvent }: AgendaEventRowProps) {
+export function AgendaEventRow({
+  event,
+  calendar,
+  sourceName,
+  onEditEvent,
+  onRemoveEvent,
+}: AgendaEventRowProps) {
   return (
     <li
       data-testid="agenda-event"
@@ -28,6 +37,14 @@ export function AgendaEventRow({ event, sourceName, onEditEvent, onRemoveEvent }
       <span className="w-16 shrink-0 pt-px text-xs tabular-nums text-muted-foreground sm:w-20 sm:text-sm">
         {eventTimeLabel(event)}
       </span>
+      {/* Calendar colour (which list it belongs to), then category colour
+          (what it is about) — two dots, two meanings. */}
+      <span
+        aria-hidden="true"
+        data-testid="calendar-dot"
+        title={calendar?.name}
+        className={cn('mt-2 size-2 shrink-0 rounded-full', calendarDotClass(calendar?.color))}
+      />
       <span
         aria-hidden="true"
         data-testid="category-dot"

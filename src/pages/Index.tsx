@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import { useSeoMeta } from '@unhead/react';
-import { CalendarDays, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
+import { CalendarDays, Layers, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
+import { CalendarDialog, type CalendarDraft } from '@/components/daybook/CalendarDialog';
+import { CalendarList } from '@/components/daybook/CalendarList';
 import { ContactsPanel } from '@/components/daybook/ContactsPanel';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { EventDialog, type EventDraft } from '@/components/daybook/EventDialog';
@@ -14,10 +24,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAppContext } from '@/hooks/useAppContext';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
+import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
 import { monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
 import { filterCompleted } from '@/lib/tasks';
-import type { CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
+import type { Calendar, CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface DialogDraft {
@@ -79,6 +90,46 @@ const Index = () => {
     setDialogOpen(true);
   };
 
+  // Calendar management: the list lives in the sidebar (desktop) and in a
+  // header sheet on phones, the dialog creates and edits entries.
+  const [calendarSheetOpen, setCalendarSheetOpen] = useState(false);
+  const [calendarDialogOpen, setCalendarDialogOpen] = useState(false);
+  const [calendarDialogEntry, setCalendarDialogEntry] = useState<Calendar | null>(null);
+
+  /** Events per calendar — the counter next to each list row. */
+  const eventCounts: Record<string, number> = {};
+  for (const event of daybook.calendar.events) {
+    eventCounts[event.calendarId] = (eventCounts[event.calendarId] ?? 0) + 1;
+  }
+
+  const openNewCalendar = () => {
+    setCalendarDialogEntry(null);
+    setCalendarDialogOpen(true);
+  };
+
+  const openEditCalendar = (calendar: Calendar) => {
+    setCalendarDialogEntry(calendar);
+    setCalendarDialogOpen(true);
+  };
+
+  const handleSaveCalendar = (draft: CalendarDraft) => {
+    if (calendarDialogEntry) {
+      daybook.updateCalendar(calendarDialogEntry.id, draft);
+    } else {
+      daybook.addCalendar(draft);
+    }
+  };
+
+  const calendarList = (
+    <CalendarList
+      calendars={daybook.calendars}
+      counts={eventCounts}
+      onToggleVisible={daybook.toggleCalendarVisible}
+      onEdit={openEditCalendar}
+      onNew={openNewCalendar}
+    />
+  );
+
   // Manual calendar entries (own local events, separate from the ICS import).
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventDialogId, setEventDialogId] = useState<string | null>(null);
@@ -97,6 +148,7 @@ const Index = () => {
 
   const handleSaveEvent = (draft: EventDraft) => {
     const payload = {
+      calendarId: draft.calendarId,
       title: draft.title,
       date: draft.date,
       allDay: draft.allDay,
@@ -215,6 +267,8 @@ const Index = () => {
             onSelectDay={selectDayAndFocus}
           />
 
+          {calendarList}
+
           <nav aria-label="Bereiche" className="space-y-1">
             {NAV_ITEMS.map((item) => (
               <button
@@ -252,6 +306,20 @@ const Index = () => {
                 <h1 className="text-base font-semibold leading-tight tracking-tight">Daybook</h1>
               </div>
               <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Sheet open={calendarSheetOpen} onOpenChange={setCalendarSheetOpen}>
+                  <SheetTrigger asChild>
+                    <Button variant="outline" size="sm" className="md:hidden" aria-label="Kalender verwalten">
+                      <Layers className="h-4 w-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">Kalender</span>
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent side="left" className="w-[85vw] max-w-xs px-4">
+                    <SheetHeader className="px-0">
+                      <SheetTitle>Kalender</SheetTitle>
+                    </SheetHeader>
+                    <div className="pb-6">{calendarList}</div>
+                  </SheetContent>
+                </Sheet>
                 <IcsControls
                   sources={daybook.sources}
                   taskCount={daybook.tasks.length}
@@ -302,6 +370,7 @@ const Index = () => {
                     today={today}
                     events={daybook.calendar.events}
                     sources={daybook.sources}
+                    calendars={daybook.calendars}
                     tasks={visibleTasks}
                     onSelectDay={selectDay}
                     onToggleTask={daybook.toggleTaskDone}
@@ -322,6 +391,7 @@ const Index = () => {
                     selectedDay={selectedDay}
                     today={today}
                     events={daybook.calendar.events}
+                    calendars={daybook.calendars}
                     tasks={visibleTasks}
                     onSelectDay={selectDay}
                     onToggleTask={daybook.toggleTaskDone}
@@ -443,11 +513,24 @@ const Index = () => {
         />
       ) : null}
 
+      {calendarDialogOpen ? (
+        <CalendarDialog
+          open
+          calendar={calendarDialogEntry}
+          defaultColor={nextCalendarColor(daybook.calendars)}
+          onOpenChange={setCalendarDialogOpen}
+          onSave={handleSaveCalendar}
+          onRemove={daybook.removeCalendar}
+        />
+      ) : null}
+
       {eventDialogOpen ? (
         <EventDialog
           open
           event={editedEvent}
           defaultDate={eventDefaultDate}
+          calendars={daybook.calendars}
+          defaultCalendarId={defaultCalendarForEntry(daybook.calendars)}
           onOpenChange={setEventDialogOpen}
           onSave={handleSaveEvent}
           onRemove={daybook.removeEvent}

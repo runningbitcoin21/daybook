@@ -11,6 +11,7 @@
 // - VTODO blocks are parsed and returned for task import (dedupe by UID);
 //   the calendar itself stays read-only.
 import type { CalEvent, Recurrence, Task } from './types';
+import { DEFAULT_CALENDAR_ID } from './calendars';
 import { newId } from './types';
 import {
   addDays,
@@ -59,6 +60,8 @@ export interface ParseResult {
   events: ParsedEvent[];
   /** VTODO blocks — imported as local tasks by the app state hook. */
   todos: ParsedTodo[];
+  /** VCALENDAR-level X-WR-CALNAME, if the file carries one. */
+  calendarName: string | null;
   warnings: string[];
 }
 
@@ -334,6 +337,7 @@ export function parseIcs(text: string): ParseResult {
   const todos: ParsedTodo[] = [];
   let current: ParsedEventInternal | null = null;
   let currentTodo: ParsedTodo | null = null;
+  let calendarName: string | null = null;
 
   for (const line of unfoldLines(text)) {
     if (!line.trim()) continue;
@@ -400,7 +404,11 @@ export function parseIcs(text: string): ParseResult {
       }
       continue;
     }
-    if (!current) continue;
+    if (!current) {
+      // Calendar-level properties arrive before any VEVENT/VTODO block.
+      if (name === 'X-WR-CALNAME') calendarName = unescapeText(value).trim() || null;
+      continue;
+    }
 
     switch (name) {
       case 'UID':
@@ -448,7 +456,7 @@ export function parseIcs(text: string): ParseResult {
     }
   }
 
-  return { events, todos, warnings };
+  return { events, todos, calendarName, warnings };
 }
 
 /**
@@ -647,6 +655,8 @@ function spanEntries(ev: ParsedEvent, startDate: string, time: string | null, sp
       location: ev.location,
       description: ev.description,
       sourceId: ev.sourceId,
+      // Placeholder: buildCalendar stamps the real calendar on the occurrence.
+      calendarId: DEFAULT_CALENDAR_ID,
       categories: ev.categories,
     });
   }

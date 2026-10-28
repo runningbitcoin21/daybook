@@ -16,10 +16,12 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { categoryDotClass } from '@/lib/category';
-import type { ManualEvent } from '@/lib/types';
+import { calendarDotClass } from '@/lib/calendar-color';
+import type { Calendar, ManualEvent } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export interface EventDraft {
+  calendarId: string;
   title: string;
   date: string;
   allDay: boolean;
@@ -31,9 +33,10 @@ export interface EventDraft {
 
 const KNOWN_CATEGORIES = ['Arbeit', 'Privat', 'Familie', 'Sport', 'Arzt', 'Termin'];
 
-function toDraft(event: ManualEvent | null, defaultDate: string): EventDraft {
+function toDraft(event: ManualEvent | null, defaultDate: string, defaultCalendarId: string): EventDraft {
   if (!event) {
     return {
+      calendarId: defaultCalendarId,
       title: '',
       date: defaultDate,
       allDay: false,
@@ -44,6 +47,7 @@ function toDraft(event: ManualEvent | null, defaultDate: string): EventDraft {
     };
   }
   return {
+    calendarId: event.calendarId ?? defaultCalendarId,
     title: event.title,
     date: event.date,
     allDay: event.allDay,
@@ -59,13 +63,25 @@ export interface EventDialogProps {
   /** Entry being edited, null when creating a new one. */
   event: ManualEvent | null;
   defaultDate: string;
+  /** Selectable calendars (hidden ones included — the entry keeps its own). */
+  calendars: Calendar[];
+  defaultCalendarId: string;
   onOpenChange: (open: boolean) => void;
   onSave: (draft: EventDraft) => void;
   onRemove: (id: string) => void;
 }
 
-export function EventDialog({ open, event, defaultDate, onOpenChange, onSave, onRemove }: EventDialogProps) {
-  const [draft, setDraft] = useState<EventDraft>(() => toDraft(event, defaultDate));
+export function EventDialog({
+  open,
+  event,
+  defaultDate,
+  calendars,
+  defaultCalendarId,
+  onOpenChange,
+  onSave,
+  onRemove,
+}: EventDialogProps) {
+  const [draft, setDraft] = useState<EventDraft>(() => toDraft(event, defaultDate, defaultCalendarId));
 
   const patch = (partial: Partial<EventDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
 
@@ -101,6 +117,36 @@ export function EventDialog({ open, event, defaultDate, onOpenChange, onSave, on
               }}
               autoFocus
             />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Kalender</Label>
+            <div role="radiogroup" aria-label="Kalender" className="flex flex-wrap gap-1.5">
+              {calendars.map((calendar) => {
+                const active = draft.calendarId === calendar.id;
+                return (
+                  <button
+                    key={calendar.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => patch({ calendarId: calendar.id })}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
+                      active
+                        ? 'border-foreground/40 bg-muted font-medium'
+                        : 'border-border/70 text-muted-foreground hover:bg-muted',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn('size-2 rounded-full', calendarDotClass(calendar.color))}
+                    />
+                    {calendar.name}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="grid gap-2">

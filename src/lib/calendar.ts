@@ -4,6 +4,7 @@ import type { Bucket, CalEvent, IcsSource, ManualEvent, Task } from './types';
 import { MANUAL_SOURCE_ID } from './types';
 import { addDays, todayISO } from './date';
 import { expandEvents, parseIcs, type ParsedEvent } from './ics';
+import { DEFAULT_CALENDAR_ID } from './calendars';
 import { nextDue } from './recurrence';
 
 export interface BuiltCalendar {
@@ -26,6 +27,7 @@ export function manualEventToCalEvent(event: ManualEvent): CalEvent {
     location: '',
     description: event.notes,
     sourceId: MANUAL_SOURCE_ID,
+    calendarId: event.calendarId || DEFAULT_CALENDAR_ID,
     categories: event.category.trim() ? [event.category.trim()] : [],
     manual: true,
   };
@@ -71,7 +73,10 @@ export function buildCalendar(sources: IcsSource[], manualEvents: ManualEvent[] 
     });
     // Masters and their RECURRENCE-ID overrides share a UID and are kept
     // together, so overrides keep applying within the winning version.
-    events.push(...expandEvents(kept, { from, to }));
+    // Every occurrence inherits its source's calendar.
+    const occurrences = expandEvents(kept, { from, to });
+    for (const ev of occurrences) ev.calendarId = source.calendarId || DEFAULT_CALENDAR_ID;
+    events.push(...occurrences);
   }
   if (superseded > 0) {
     warnings.push(

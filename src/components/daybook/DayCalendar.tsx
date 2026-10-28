@@ -10,7 +10,14 @@ import {
   startOfWeekISO,
   todayISO,
 } from '@/lib/date';
-import { MANUAL_SOURCE_ID, type CalEvent, type IcsSource, type Subtask, type Task } from '@/lib/types';
+import {
+  MANUAL_SOURCE_ID,
+  type Calendar,
+  type CalEvent,
+  type IcsSource,
+  type Subtask,
+  type Task,
+} from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgendaEventRow } from './AgendaEventRow';
 import { DayTaskSection } from './DayTaskSection';
@@ -21,6 +28,8 @@ export interface DayCalendarProps {
   today: string;
   events: CalEvent[];
   sources: IcsSource[];
+  /** Calendars, for the colour dot on each row. */
+  calendars?: Calendar[];
   tasks: Task[];
   onSelectDay: (iso: string) => void;
   onToggleTask: (task: Task) => void;
@@ -42,6 +51,7 @@ export function DayCalendar({
   today,
   events,
   sources,
+  calendars = [],
   tasks,
   onSelectDay,
   onToggleTask,
@@ -191,6 +201,7 @@ export function DayCalendar({
                   <AgendaEventRow
                     key={ev.key}
                     event={ev}
+                    calendar={calendars.find((c) => c.id === ev.calendarId)}
                     sourceName={sourceName(ev.sourceId)}
                     onEditEvent={onEditEvent}
                     onRemoveEvent={onRemoveEvent}

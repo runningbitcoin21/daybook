@@ -38,13 +38,14 @@ export interface Task {
   position?: number;
 }
 
-/**
- * A locally created calendar entry (no ICS source). Manual events are merged
+/** One locally created calendar entry (no ICS source). Manual events are merged
  * into the derived calendar and can be edited and deleted in place — the
  * imported ICS sources stay untouched.
  */
 export interface ManualEvent {
   id: string;
+  /** Calendar the entry belongs to (absent on pre-calendar rows). */
+  calendarId?: string;
   title: string;
   /** 'YYYY-MM-DD' — the day the entry sits on. */
   date: string;
@@ -76,6 +77,8 @@ export interface CalEvent {
   location: string;
   description: string;
   sourceId: string;
+  /** Calendar this occurrence belongs to (its source's calendar). */
+  calendarId: string;
   /** CATEGORIES of the source event (may be empty). */
   categories: string[];
   /** Locally created entry (editable) rather than a read-only ICS event. */
@@ -97,6 +100,26 @@ export interface IcsSource {
   name: string;
   raw: string;
   uploadedAt: number;
+  /** Calendar this import feeds (one calendar per import; absent on legacy rows). */
+  calendarId?: string;
+}
+
+/**
+ * A calendar: the container every event belongs to. Local-only for now; the
+ * `shared` flag is reserved for the later sync stage (CalDAV / sharing) and
+ * stays false until then.
+ */
+export interface Calendar {
+  id: string;
+  name: string;
+  /** Palette key, see lib/calendar-color.ts. */
+  color: string;
+  /** Reserved: shared with other people once sync exists. */
+  shared: boolean;
+  /** Unchecked = its events are hidden in every view. */
+  visible: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export function newId(): string {

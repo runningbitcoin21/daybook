@@ -137,6 +137,18 @@
   --cat-7: hsl(265 58% 48%);
   --cat-8: hsl(330 68% 44%);
 
+  /* Calendar palette — deliberately its own slots so a calendar colour and a
+     category colour never share a token. */
+  --cal-1: hsl(210 12% 32%);
+  --cal-2: hsl(212 76% 44%);
+  --cal-3: hsl(186 72% 30%);
+  --cal-4: hsl(150 62% 30%);
+  --cal-5: hsl(80 52% 32%);
+  --cal-6: hsl(45 88% 40%);
+  --cal-7: hsl(24 84% 46%);
+  --cal-8: hsl(356 72% 46%);
+  --cal-9: hsl(268 60% 50%);
+
   --sidebar: hsl(0 0% 98%);
   --sidebar-foreground: hsl(240 5.3% 26.1%);
   --sidebar-primary: hsl(240 5.9% 10%);
@@ -190,6 +202,16 @@
   --cat-6: hsl(205 78% 66%);
   --cat-7: hsl(265 70% 72%);
   --cat-8: hsl(330 76% 68%);
+
+  --cal-1: hsl(210 10% 62%);
+  --cal-2: hsl(212 84% 66%);
+  --cal-3: hsl(186 62% 52%);
+  --cal-4: hsl(150 58% 54%);
+  --cal-5: hsl(80 50% 54%);
+  --cal-6: hsl(45 88% 58%);
+  --cal-7: hsl(24 88% 62%);
+  --cal-8: hsl(356 80% 66%);
+  --cal-9: hsl(268 74% 72%);
 
   --sidebar: hsl(240 5.9% 10%);
   --sidebar-foreground: hsl(240 4.8% 95.9%);

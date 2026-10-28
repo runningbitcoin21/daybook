@@ -3,11 +3,30 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as db from '@/lib/db';
 import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
+import {
+  DEFAULT_CALENDAR_ID,
+  defaultCalendarForEntry,
+  ensureDefaultCalendar,
+  filterVisibleEvents,
+  importCalendarName,
+  migrateEventsToDefault,
+  newCalendar,
+  nextCalendarColor,
+} from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
 import { parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
 import { nextPosition, ranksFor } from '@/lib/tasks';
-import { newId, type Bucket, type IcsSource, type ManualEvent, type Recurrence, type Subtask, type Task } from '@/lib/types';
+import {
+  newId,
+  type Bucket,
+  type Calendar,
+  type IcsSource,
+  type ManualEvent,
+  type Recurrence,
+  type Subtask,
+  type Task,
+} from '@/lib/types';
 
 export function dueForBucket(bucket: Bucket, todayIso: string): string | null {
   if (bucket === 'today') return todayIso;
@@ -31,6 +50,8 @@ export interface NewTaskInput {
 }
 
 export interface NewEventInput {
+  /** Target calendar; the first visible one when omitted. */
+  calendarId?: string;
   title: string;
   date: string;
   allDay: boolean;
@@ -40,11 +61,19 @@ export interface NewEventInput {
   notes?: string;
 }
 
+export interface NewCalendarInput {
+  name: string;
+  color: string;
+}
+
 export interface Daybook {
   ready: boolean;
   tasks: Task[];
   sources: IcsSource[];
   manualEvents: ManualEvent[];
+  calendars: Calendar[];
+  /** Events of all VISIBLE calendars (hidden ones are filtered out here, so
+   *  every view, counter and dot follows automatically). */
   calendar: BuiltCalendar;
   addTask: (input: NewTaskInput) => Task;
   updateTask: (id: string, patch: Partial<Omit<Task, 'id' | 'createdAt'>>) => void;
@@ -59,6 +88,11 @@ export interface Daybook {
   removeEvent: (id: string) => void;
   importIcs: (name: string, raw: string) => Promise<string[]>;
   removeSource: (id: string) => void;
+  addCalendar: (input: NewCalendarInput) => Calendar;
+  updateCalendar: (id: string, patch: Partial<Omit<Calendar, 'id' | 'createdAt'>>) => void;
+  /** Deletes the calendar and moves its events to the default calendar. */
+  removeCalendar: (id: string) => void;
+  toggleCalendarVisible: (id: string) => void;
 }
 
 /**
@@ -82,17 +116,35 @@ export function useDaybook(): Daybook {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sources, setSources] = useState<IcsSource[]>([]);
   const [manualEvents, setManualEvents] = useState<ManualEvent[]>([]);
+  const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([db.loadTasks(), db.loadSources(), db.loadManualEvents()])
-      .then(([loadedTasks, loadedSources, loadedEvents]) => {
+    Promise.all([db.loadTasks(), db.loadSources(), db.loadManualEvents(), db.loadCalendars()])
+      .then(([loadedTasks, loadedSources, loadedEvents, loadedCalendars]) => {
         if (!alive) return;
+        // Migration of pre-calendar data: the default calendar is created once
+        // and every row without a calendarId is folded into it.
+        const withDefault = ensureDefaultCalendar(loadedCalendars);
+        const migrated = migrateEventsToDefault(loadedSources, loadedEvents);
         setTasks(loadedTasks.map((t) => ({ ...t, recurrence: normalizeRecurrence(t.recurrence) })));
-        setSources(loadedSources);
-        setManualEvents(loadedEvents);
+        setSources(migrated.sources);
+        setManualEvents(migrated.events);
+        setCalendars(withDefault);
         setReady(true);
+        // Persist what the migration changed (idempotent, one write per row).
+        if (withDefault.length !== loadedCalendars.length) {
+          for (const cal of withDefault) {
+            if (!loadedCalendars.some((c) => c.id === cal.id)) void db.saveCalendar(cal);
+          }
+        }
+        for (const source of migrated.sources) {
+          if (!loadedSources.some((s) => s.id === source.id && s.calendarId)) void db.saveSource(source);
+        }
+        for (const event of migrated.events) {
+          if (!loadedEvents.some((e) => e.id === event.id && e.calendarId)) void db.saveManualEvent(event);
+        }
       })
       .catch((err) => {
         console.error('daybook: Laden fehlgeschlagen', err);
@@ -205,15 +257,26 @@ export function useDaybook(): Daybook {
 
   const importIcs = useCallback(
     async (name: string, raw: string): Promise<string[]> => {
+      // One calendar per import: X-WR-CALNAME, else the file name. The import
+      // never lands in the shared pile, so it can be hidden or deleted alone.
+      const parsedAll = parseIcs(raw);
+      const calendar = newCalendar(
+        importCalendarName(parsedAll.calendarName, name),
+        nextCalendarColor(calendars),
+      );
+      setCalendars((prev) => [...prev, calendar]);
+      await db.saveCalendar(calendar);
+
       const source: IcsSource = {
         id: newId(),
-        name: name.trim() || 'Kalender',
+        name: calendar.name,
         raw,
         uploadedAt: Date.now(),
+        calendarId: calendar.id,
       };
       setSources((prev) => [...prev, source]);
       await db.saveSource(source);
-      const { todos, warnings } = parseIcs(source.raw);
+      const { todos, warnings } = parsedAll;
       // VTODOs become local tasks (the calendar itself stays read-only).
       // Re-imports of the same file dedupe by their ICS UID.
       const now = Date.now();
@@ -237,13 +300,83 @@ export function useDaybook(): Daybook {
       }
       return warnings;
     },
-    [],
+    [calendars],
   );
 
   const removeSource = useCallback((id: string) => {
     setSources((prev) => prev.filter((s) => s.id !== id));
     db.deleteSource(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
   }, []);
+
+  // --- Calendars -------------------------------------------------------------
+
+  const persistCalendar = useCallback((cal: Calendar) => {
+    db.saveCalendar(cal).catch((err) => console.error('daybook: Kalender speichern fehlgeschlagen', err));
+  }, []);
+
+  const addCalendar = useCallback(
+    (input: NewCalendarInput): Calendar => {
+      const cal = newCalendar(input.name, input.color || nextCalendarColor(calendars));
+      setCalendars((prev) => [...prev, cal]);
+      persistCalendar(cal);
+      return cal;
+    },
+    [calendars, persistCalendar],
+  );
+
+  const updateCalendar = useCallback(
+    (id: string, patch: Partial<Omit<Calendar, 'id' | 'createdAt'>>) => {
+      setCalendars((prev) => {
+        const next = prev.map((c) => (c.id === id ? { ...c, ...patch, updatedAt: Date.now() } : c));
+        const updated = next.find((c) => c.id === id);
+        if (updated) persistCalendar(updated);
+        return next;
+      });
+    },
+    [persistCalendar],
+  );
+
+  const toggleCalendarVisible = useCallback(
+    (id: string) => {
+      setCalendars((prev) => {
+        const next = prev.map((c) =>
+          c.id === id ? { ...c, visible: !c.visible, updatedAt: Date.now() } : c,
+        );
+        const updated = next.find((c) => c.id === id);
+        if (updated) persistCalendar(updated);
+        return next;
+      });
+    },
+    [persistCalendar],
+  );
+
+  /**
+   * Deletes a calendar but keeps its events: they move to the default calendar
+   * (deleting a calendar should never silently drop appointments).
+   */
+  const removeCalendar = useCallback(
+    (id: string) => {
+      if (id === DEFAULT_CALENDAR_ID) return;
+      const target = DEFAULT_CALENDAR_ID;
+      setCalendars((prev) => prev.filter((c) => c.id !== id));
+      db.deleteCalendar(id).catch((err) => console.error('daybook: Kalender löschen fehlgeschlagen', err));
+      setSources((prev) => {
+        const next = prev.map((s) => (s.calendarId === id ? { ...s, calendarId: target } : s));
+        for (const source of next) if (source.calendarId === target && prev.some((s) => s.id === source.id && s.calendarId === id)) {
+          db.saveSource(source).catch(() => undefined);
+        }
+        return next;
+      });
+      setManualEvents((prev) => {
+        const next = prev.map((e) => (e.calendarId === id ? { ...e, calendarId: target } : e));
+        for (const event of next) if (event.calendarId === target && prev.some((e) => e.id === event.id && e.calendarId === id)) {
+          db.saveManualEvent(event).catch(() => undefined);
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const persistEvent = useCallback((event: ManualEvent) => {
     db.saveManualEvent(event).catch((err) => console.error('daybook: Termin speichern fehlgeschlagen', err));
@@ -254,6 +387,7 @@ export function useDaybook(): Daybook {
       const now = Date.now();
       const event: ManualEvent = {
         id: newId(),
+        calendarId: input.calendarId || defaultCalendarForEntry(calendars),
         title: input.title.trim(),
         date: input.date,
         allDay: input.allDay,
@@ -268,7 +402,7 @@ export function useDaybook(): Daybook {
       persistEvent(event);
       return event;
     },
-    [persistEvent],
+    [persistEvent, calendars],
   );
 
   const updateEvent = useCallback(
@@ -288,13 +422,19 @@ export function useDaybook(): Daybook {
     db.deleteManualEvent(id).catch((err) => console.error('daybook: Termin löschen fehlgeschlagen', err));
   }, []);
 
-  const calendar = useMemo(() => buildCalendar(sources, manualEvents), [sources, manualEvents]);
+  // Hidden calendars are filtered here, once: every view, counter, dot and
+  // reminder-like list works off this single derived result.
+  const calendar = useMemo(() => {
+    const built = buildCalendar(sources, manualEvents);
+    return { ...built, events: filterVisibleEvents(built.events, calendars) };
+  }, [sources, manualEvents, calendars]);
 
   return {
     ready,
     tasks,
     sources,
     manualEvents,
+    calendars,
     calendar,
     addTask,
     updateTask,
@@ -308,5 +448,9 @@ export function useDaybook(): Daybook {
     removeEvent,
     importIcs,
     removeSource,
+    addCalendar,
+    updateCalendar,
+    removeCalendar,
+    toggleCalendarVisible,
   };
 }
