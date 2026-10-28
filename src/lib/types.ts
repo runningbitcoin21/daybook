@@ -155,7 +155,47 @@ export type ShareRole = 'read' | 'write';
 export interface CalendarShare {
   pubkey: string;
   role: ShareRole;
+  /** Delivery state of the invitation; missing = invited (legacy rows). */
+  status?: ShareStatus;
 }
+
+/**
+ * Where an invitation stands: it went out as a gift wrap (`invited`) or the
+ * invited person answered with an ack wrap (`accepted`).
+ */
+export type ShareStatus = 'invited' | 'accepted';
+
+/** A received invite whose calendar the user has not accepted yet. */
+export interface CalendarInvite {
+  /** Gift-wrap event id — idempotent: the same wrap never lands twice. */
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  /** Calendar key from the wrap, hex. */
+  key: string;
+  role: ShareRole;
+  /** Pubkey of the person who invited us. */
+  sender: string;
+  createdAt: number;
+}
+
+/** Body of a gift wrap — invite, or the ack that answers one. */
+export type InviteMessage =
+  | {
+      v: 1;
+      type: 'invite';
+      calendarId: string;
+      calendarName: string;
+      /** Calendar key, hex — rotated on every removal. */
+      key: string;
+      role: ShareRole;
+    }
+  | {
+      v: 1;
+      type: 'ack';
+      calendarId: string;
+      role: ShareRole;
+    };
 
 /**
  * A calendar: the container every event belongs to. Still local-only — sharing
@@ -182,6 +222,13 @@ export interface Calendar {
   key?: string;
   /** `created_at` of the newest known remote version (last-writer-wins). */
   nostrCreatedAt?: number;
+  /**
+   * Pubkey of the owner when the calendar was received through an invite.
+   * Absent on the user's own calendars.
+   */
+  sharedFrom?: string;
+  /** Own role in a received calendar (absent on own calendars). */
+  role?: ShareRole;
 }
 
 export function newId(): string {
