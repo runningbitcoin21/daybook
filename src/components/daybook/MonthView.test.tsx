@@ -164,12 +164,56 @@ describe('agenda of the selected day', () => {
     expect(within(agenda).getByText('1')).toBeInTheDocument();
   });
 
-  it('labels all-day events as ganztägig', () => {
+  it('leaves the time column empty for all-day events but keeps its width', () => {
     renderMonth({
       selectedDay: '2026-10-29',
       events: [makeEvent({ allDay: true, start: '2026-10-29', end: '2026-10-30' })],
     });
-    expect(within(screen.getByLabelText('Agenda')).getByText('ganztägig')).toBeInTheDocument();
+    const row = within(screen.getByLabelText('Agenda')).getByTestId('agenda-event');
+    const column = row.firstElementChild;
+    expect(column).not.toBeNull();
+    expect(column?.textContent).toBe('');
+    expect(column?.className).toMatch(/\bw-16\b/);
+    expect(within(row).queryByText('ganztägig')).toBeNull();
+  });
+
+  it('hides type-word descriptions and locations, keeps real ones', () => {
+    renderMonth({
+      selectedDay: '2026-10-29',
+      events: [
+        makeEvent({ description: 'Serientermin', location: 'Termin' }),
+        makeEvent({
+          key: 'uid-2#2026-10-29T11:00',
+          uid: 'uid-2',
+          title: 'Laufen',
+          start: '2026-10-29T11:00',
+          end: '2026-10-29T12:00',
+          description: 'Serientermin · Ganztägig',
+          location: 'Termin',
+        }),
+        makeEvent({
+          key: 'uid-3#2026-10-29T13:00',
+          uid: 'uid-3',
+          title: 'Zahnarzt',
+          start: '2026-10-29T13:00',
+          end: '2026-10-29T14:00',
+          description: 'Unterlagen mitbringen',
+          location: 'Praxis Nord',
+        }),
+      ],
+    });
+
+    const rows = within(screen.getByLabelText('Agenda')).getAllByTestId('agenda-event');
+    expect(rows).toHaveLength(3);
+    // Pure type words: nothing under the title.
+    for (const row of rows.slice(0, 2)) {
+      expect(within(row).queryByText('Serientermin')).toBeNull();
+      expect(within(row).queryByText('Termin')).toBeNull();
+      expect(within(row).queryByText('Serientermin · Ganztägig')).toBeNull();
+    }
+    // A real description and location survive.
+    expect(within(rows[2]).getByText('Unterlagen mitbringen')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('Praxis Nord')).toBeInTheDocument();
   });
 
   it('shows an empty state for a day without events', () => {

@@ -83,7 +83,9 @@ it('creates an all-day entry without times', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
 
   await waitFor(() => expect(rows()).toHaveLength(1));
-  expect(within(rows()[0]).getByText('ganztägig')).toBeInTheDocument();
+  // No time, and no "ganztägig" placeholder either — the column stays empty.
+  expect(within(rows()[0]).queryByText('ganztägig')).toBeNull();
+  expect(rows()[0].firstElementChild?.textContent).toBe('');
   const stored = await db.loadManualEvents();
   expect(stored[0]).toMatchObject({ title: 'Umzugstag', allDay: true, startTime: null, endTime: null });
 });

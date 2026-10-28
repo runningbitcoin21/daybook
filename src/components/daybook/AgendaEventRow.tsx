@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { calendarDotClass } from '@/lib/calendar-color';
 import { categoryLabelClass } from '@/lib/category';
 import { eventTimeLabel } from '@/lib/date';
+import { contentText } from '@/lib/event-text';
 import type { Calendar, CalEvent } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -28,6 +29,11 @@ export function AgendaEventRow({
   onEditEvent,
   onRemoveEvent,
 }: AgendaEventRowProps) {
+  // Boilerplate descriptions ("Serientermin", "Ganztägig", …) only repeat the
+  // entry type — the row shows them only when they say something real.
+  const location = contentText(event.location);
+  const description = contentText(event.description);
+
   return (
     <li
       data-testid="agenda-event"
@@ -56,11 +62,11 @@ export function AgendaEventRow({
             {event.categories.join(' · ')}
           </span>
         ) : null}
-        {event.location ? (
-          <span className="block truncate text-xs text-muted-foreground">{event.location}</span>
+        {location ? (
+          <span className="block truncate text-xs text-muted-foreground">{location}</span>
         ) : null}
-        {event.description ? (
-          <span className="block truncate text-xs text-muted-foreground">{event.description}</span>
+        {description ? (
+          <span className="block truncate text-xs text-muted-foreground">{description}</span>
         ) : null}
       </span>
       {event.manual ? (

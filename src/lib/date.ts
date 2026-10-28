@@ -87,11 +87,12 @@ export function formatTime(hhmm: string): string {
 }
 
 /**
- * Agenda time column: 'ganztägig', '9:07' or '9:07 – 10:00' for the event
- * start/end wall times.
+ * Agenda time column: '', '9:07' or '9:07 – 10:00' for the event
+ * start/end wall times. All-day entries keep the column empty (its width is
+ * reserved by the layout) instead of writing "ganztägig" on every row.
  */
 export function eventTimeLabel(event: { allDay: boolean; start: string; end: string | null }): string {
-  if (event.allDay) return 'ganztägig';
+  if (event.allDay) return '';
   const start = formatTime(event.start.slice(11, 16));
   const end = event.end ? formatTime(event.end.slice(11, 16)) : null;
   return end ? `${start} – ${end}` : start;
