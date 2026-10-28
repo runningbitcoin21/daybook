@@ -57,7 +57,10 @@ it('creates a term through the dialog, shows it in the agenda and stores it', as
   expect(within(row).getByText('Zahnarzt')).toBeInTheDocument();
   expect(within(row).getByText('14:30 – 15:15')).toBeInTheDocument();
   expect(within(row).getByText('Arzt')).toBeInTheDocument();
-  expect(within(row).getByText('Eigener Termin')).toBeInTheDocument();
+  // One dot only (the calendar), no calendar name text in the row.
+  expect(within(row).getAllByTestId(/dot/)).toHaveLength(1);
+  expect(within(row).getByTestId('calendar-dot')).toBeInTheDocument();
+  expect(within(row).queryByText('Eigener Termin')).toBeNull();
 
   const stored = await db.loadManualEvents();
   expect(stored).toHaveLength(1);

@@ -181,7 +181,7 @@ describe('agenda of the selected day', () => {
 });
 
 describe('category rendering', () => {
-  it('shows the category as a coloured label with a matching dot', () => {
+  it('shows the category as a coloured label, with one calendar dot instead of a second dot', () => {
     renderMonth({
       selectedDay: '2026-10-29',
       events: [makeEvent({ categories: ['Arbeit'] })],
@@ -189,14 +189,17 @@ describe('category rendering', () => {
 
     const agenda = screen.getByLabelText('Agenda');
     expect(within(agenda).getByText('Arbeit')).toBeInTheDocument();
-    const dot = within(agenda).getByTestId('category-dot');
-    expect(dot.className).toMatch(/bg-\[var\(--cat-[1-8]\)\]/);
+    // No category dot any more — the row carries exactly the calendar dot.
+    expect(within(agenda).queryByTestId('category-dot')).toBeNull();
+    expect(within(agenda).getAllByTestId(/dot/)).toHaveLength(1);
+    expect(within(agenda).getByTestId('calendar-dot')).toBeInTheDocument();
   });
 
-  it('keeps the dot neutral without a category', () => {
+  it('shows no category label and still one dot without a category', () => {
     renderMonth({ selectedDay: '2026-10-29', events: [makeEvent()] });
-    const dot = within(screen.getByLabelText('Agenda')).getByTestId('category-dot');
-    expect(dot.className).toContain('bg-muted-foreground/40');
+    const agenda = screen.getByLabelText('Agenda');
+    expect(within(agenda).getAllByTestId(/dot/)).toHaveLength(1);
+    expect(within(agenda).getByTestId('calendar-dot').className).toMatch(/bg-\[var\(--cal-\d\)\]/);
   });
 });
 

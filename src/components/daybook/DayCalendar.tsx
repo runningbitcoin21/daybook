@@ -11,10 +11,8 @@ import {
   todayISO,
 } from '@/lib/date';
 import {
-  MANUAL_SOURCE_ID,
   type Calendar,
   type CalEvent,
-  type IcsSource,
   type Subtask,
   type Task,
 } from '@/lib/types';
@@ -27,7 +25,6 @@ export interface DayCalendarProps {
   selectedDay: string;
   today: string;
   events: CalEvent[];
-  sources: IcsSource[];
   /** Calendars, for the colour dot on each row. */
   calendars?: Calendar[];
   tasks: Task[];
@@ -50,7 +47,6 @@ export function DayCalendar({
   selectedDay,
   today,
   events,
-  sources,
   calendars = [],
   tasks,
   onSelectDay,
@@ -84,10 +80,6 @@ export function DayCalendar({
     selectedDay === today
       ? overdueTasks(tasks, today).filter((t) => !dayTasks.some((d) => d.id === t.id))
       : [];
-  const sourceName = (id: string) => {
-    if (id === MANUAL_SOURCE_ID) return 'Eigener Termin';
-    return sources.find((s) => s.id === id)?.name ?? 'Kalender';
-  };
 
   const weekdayHeads = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
@@ -202,7 +194,6 @@ export function DayCalendar({
                     key={ev.key}
                     event={ev}
                     calendar={calendars.find((c) => c.id === ev.calendarId)}
-                    sourceName={sourceName(ev.sourceId)}
                     onEditEvent={onEditEvent}
                     onRemoveEvent={onRemoveEvent}
                   />

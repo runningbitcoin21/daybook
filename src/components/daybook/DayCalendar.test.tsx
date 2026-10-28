@@ -34,7 +34,6 @@ function renderDay(selectedDay: string, tasks: Task[]) {
       selectedDay={selectedDay}
       today={TODAY}
       events={[]}
-      sources={[]}
       tasks={tasks}
       onSelectDay={vi.fn()}
       onToggleTask={vi.fn()}
@@ -133,7 +132,6 @@ it('toggles an overdue task from the block', () => {
       selectedDay={TODAY}
       today={TODAY}
       events={[]}
-      sources={[]}
       tasks={[task]}
       onSelectDay={vi.fn()}
       onToggleTask={onToggleTask}

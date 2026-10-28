@@ -51,7 +51,6 @@ function renderDay(over: Partial<Parameters<typeof DayCalendar>[0]> = {}) {
     selectedDay: TODAY,
     today: TODAY,
     events: [] as CalEvent[],
-    sources: [{ id: 'src-1', name: 'Privat', raw: '', uploadedAt: 0 }],
     tasks: [] as Task[],
     onSelectDay: vi.fn(),
     onToggleTask: vi.fn(),
