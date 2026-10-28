@@ -39,9 +39,9 @@ export function AgendaEventRow({
     <li
       data-testid="agenda-event"
       data-manual={event.manual ? 'true' : undefined}
-      className="flex items-start gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
+      className="flex items-center gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
     >
-      <span className="w-16 shrink-0 pt-px text-xs tabular-nums text-muted-foreground sm:w-20 sm:text-sm">
+      <span className="w-16 shrink-0 text-xs tabular-nums text-muted-foreground sm:w-20 sm:text-sm">
         {eventTimeLabel(event)}
       </span>
       {/* The one dot: which calendar the entry belongs to. */}
@@ -49,7 +49,7 @@ export function AgendaEventRow({
         aria-hidden="true"
         data-testid="calendar-dot"
         title={calendar?.name}
-        className={cn('mt-2 size-2 shrink-0 rounded-full', calendarDotClass(calendar?.color))}
+        className={cn('size-2 shrink-0 rounded-full', calendarDotClass(calendar?.color))}
       />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium">{event.title}</span>
