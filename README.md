@@ -26,8 +26,18 @@ Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
 - **Verknüpfung:** Die Tagesansicht zeigt zu jedem Kalendertag die Termine **und** die
   Spalte „Fällig an diesem Tag“ mit den Aufgaben dieses Datums.
 - **ICS-Export:** Aufgaben als VTODO (inkl. RRULE, Subtasks in DESCRIPTION).
-- **Persistenz:** IndexedDB (DB v3, Stores tasks/sources/contacts/events; Fallback: In-Memory,
-  falls IndexedDB fehlt). Reload-fest.
+- **Mehrere Kalender:** Kalender sind Container für Termine (ein Thema pro Kalender, Tuta-
+  Vorbild). Liste in der Sidebar bzw. im Kopf-Sheet auf dem Handy: Farbpunkt, Ein-/Ausblenden,
+  Bearbeiten, Löschen, Anlegen. Ausgeblendete Kalender verschwinden aus **allen** Ansichten,
+  Zählern und Punkten (Filter einmal im State, nicht je View). Die Kalenderfarbe steht als
+  eigener Punkt **vor** dem Kategorie-Punkt; eigene Termine wählen im Dialog einen Kalender.
+  Löschen eines Kalenders verschiebt seine Termine nach „Privat“ (nichts geht verloren).
+  Jeder ICS-Import legt einen eigenen Kalender an (Name aus `X-WR-CALNAME`, sonst Dateiname).
+  Das „Geteilt“-Kennzeichen ist bis zur Sync-Stufe fest aus.
+- **Migration:** Bestandsdaten (Termine, Quellen, eigene Termine ohne Kalender) landen beim
+  ersten Start im Standard-Kalender „Privat“ (dunkel, nicht geteilt); idempotent.
+- **Persistenz:** IndexedDB (DB v4, Stores tasks/sources/contacts/events/calendars; Fallback:
+  In-Memory, falls IndexedDB fehlt). Reload-fest.
 
 ## Entwicklung
 

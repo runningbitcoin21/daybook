@@ -55,8 +55,8 @@ export interface NewEventInput {
   title: string;
   date: string;
   allDay: boolean;
-  startTime: string | null;
-  endTime: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
   category?: string;
   notes?: string;
 }
