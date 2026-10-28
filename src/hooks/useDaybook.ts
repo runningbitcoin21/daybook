@@ -2,7 +2,7 @@
 // IndexedDB on every mutation.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as db from '@/lib/db';
-import { buildCalendar, occurrenceKey, type BuiltCalendar } from '@/lib/calendar';
+import { buildCalendar, expansionRange, occurrenceKey, type BuiltCalendar } from '@/lib/calendar';
 import {
   DEFAULT_CALENDAR_ID,
   calendarNeedsNormalizing,
@@ -19,7 +19,7 @@ import {
   upsertShare,
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
-import { parseIcs, todoToTask } from '@/lib/ics';
+import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
 import { nextPosition, ranksFor } from '@/lib/tasks';
 import {
@@ -317,6 +317,27 @@ export function useDaybook(): Daybook {
       setSources((prev) => [...prev, source]);
       await db.saveSource(source);
       const { todos, warnings } = parsedAll;
+
+      // Local edits and tombstones win over the incoming file. The events are
+      // derived, so the import only has to report how many occurrences it
+      // leaves alone — otherwise a re-import silently looks like a revert.
+      const overrideByKey = new Map(overrides.map((o) => [o.key, o]));
+      let keptEdited = 0;
+      let keptDeleted = 0;
+      if (overrideByKey.size > 0) {
+        for (const occurrence of expandEvents(parsedAll.events, expansionRange())) {
+          const override = overrideByKey.get(occurrence.key);
+          if (!override) continue;
+          if (override.deletedAt) keptDeleted++;
+          else keptEdited++;
+        }
+      }
+      if (keptEdited > 0 || keptDeleted > 0) {
+        const parts: string[] = [];
+        if (keptEdited > 0) parts.push(`${keptEdited} lokal bearbeitete Termin(e)`);
+        if (keptDeleted > 0) parts.push(`${keptDeleted} lokal gelöschte Termin(e)`);
+        warnings.unshift(`${parts.join(' und ')} bleiben unverändert — die lokale Änderung gilt.`);
+      }
       // VTODOs become local tasks (the calendar itself stays read-only).
       // Re-imports of the same file dedupe by their ICS UID.
       const now = Date.now();
@@ -340,7 +361,7 @@ export function useDaybook(): Daybook {
       }
       return warnings;
     },
-    [calendars],
+    [calendars, overrides],
   );
 
   const removeSource = useCallback((id: string) => {
