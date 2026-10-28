@@ -23,6 +23,7 @@ export interface ShareCalendarDialogProps {
   calendar: Calendar;
   onOpenChange: (open: boolean) => void;
   onAdd: (id: string, pubkey: string, role: ShareRole) => void;
+  onRole: (id: string, pubkey: string, role: ShareRole) => void;
   onRemove: (id: string, pubkey: string) => void;
 }
 
@@ -33,11 +34,31 @@ const ROLES: { key: ShareRole; label: string; hint: string }[] = [
 
 const roleLabel = (role: ShareRole) => ROLES.find((r) => r.key === role)?.label ?? role;
 
+/** Delivery state of one invitation, shown next to the person. */
+function StatusBadge({ status }: { status: 'invited' | 'accepted' | undefined }) {
+  const accepted = status === 'accepted';
+  return (
+    <span
+      data-testid="share-status"
+      data-status={accepted ? 'accepted' : 'invited'}
+      className={cn(
+        'rounded-full border px-1.5 py-0.5 text-[10px] font-medium',
+        accepted
+          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+          : 'border-border text-muted-foreground',
+      )}
+    >
+      {accepted ? 'akzeptiert' : 'eingeladen'}
+    </span>
+  );
+}
+
 export function ShareCalendarDialog({
   open,
   calendar,
   onOpenChange,
   onAdd,
+  onRole,
   onRemove,
 }: ShareCalendarDialogProps) {
   const [value, setValue] = useState('');
@@ -145,7 +166,7 @@ export function ShareCalendarDialog({
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Geteilt mit · <span className="tabular-nums">{calendar.sharedWith.length}</span>
               </h3>
-              <span className="text-[11px] text-muted-foreground">Wird mit der Sync-Stufe aktiv</span>
+              <span className="text-[11px] text-muted-foreground">Schlüssel per Gift-Wrap</span>
             </div>
             {calendar.sharedWith.length === 0 ? (
               <p
@@ -161,12 +182,30 @@ export function ShareCalendarDialog({
                     key={share.pubkey}
                     data-testid="share-row"
                     data-pubkey={share.pubkey}
-                    className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2"
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 px-3 py-2"
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-xs">{shortNpub(share.pubkey)}</span>
-                      <span className="block text-[11px] text-muted-foreground">
-                        {roleLabel(share.role)}
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-mono text-xs">{shortNpub(share.pubkey)}</span>
+                        <StatusBadge status={share.status} />
+                      </span>
+                      <span className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        {ROLES.map((option) => (
+                          <button
+                            key={option.key}
+                            type="button"
+                            aria-pressed={share.role === option.key}
+                            onClick={() => share.role !== option.key && onRole(calendar.id, share.pubkey, option.key)}
+                            className={cn(
+                              'rounded-full border px-2 py-0.5 transition-colors',
+                              share.role === option.key
+                                ? 'border-primary/50 bg-primary/5 font-medium text-foreground'
+                                : 'border-transparent hover:bg-muted',
+                            )}
+                          >
+                            {roleLabel(option.key)}
+                          </button>
+                        ))}
                       </span>
                     </span>
                     <Button

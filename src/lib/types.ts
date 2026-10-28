@@ -177,6 +177,8 @@ export interface CalendarInvite {
   /** Pubkey of the person who invited us. */
   sender: string;
   createdAt: number;
+  /** Declined invites stay stored, so the same wrap never re-appears. */
+  declined?: boolean;
 }
 
 /** Body of a gift wrap — invite, or the ack that answers one. */

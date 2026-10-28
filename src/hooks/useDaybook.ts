@@ -8,8 +8,11 @@ import { buildCalendar, expansionRange, occurrenceKey, type BuiltCalendar } from
 import {
   DEFAULT_CALENDAR_ID,
   calendarNeedsNormalizing,
+  canWriteCalendar,
   defaultCalendarForEntry,
   ensureDefaultCalendar,
+  isReceivedCalendar,
+  markShareAccepted,
   normalizeCalendar,
   removeShare,
   sortCalendars,
@@ -25,23 +28,27 @@ import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
 import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
 import { CALENDAR_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '@/lib/nostr/nip52';
-import { publishDraft } from '@/lib/nostr/publish';
+import { publishDraft, publishSigned } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
+import { fetchSharedData, receiveWraps } from '@/lib/nostr/share';
+import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
 import { nextPosition, ranksFor } from '@/lib/tasks';
 import {
   newId,
   type Bucket,
   type Calendar,
-  type CalendarShare,
+  type CalendarInvite,
   type CalEvent,
   type EventOverride,
   type IcsSource,
+  type InviteMessage,
   type ManualEvent,
   type Recurrence,
   type ShareRole,
   type Subtask,
   type Task,
 } from '@/lib/types';
+
 
 export function dueForBucket(bucket: Bucket, todayIso: string): string | null {
   if (bucket === 'today') return todayIso;
@@ -123,9 +130,20 @@ export interface Daybook {
   /** Deletes the calendar and moves its events to the default calendar. */
   removeCalendar: (id: string) => void;
   toggleCalendarVisible: (id: string) => void;
-  /** Shares the calendar with a hex pubkey (adds, or updates the role). */
+  /** Invites received but not answered yet (newest first). */
+  invites: CalendarInvite[];
+  /** Shares the calendar with a hex pubkey: key wrap, 31924 update, rename. */
   addCalendarShare: (id: string, pubkey: string, role: ShareRole) => void;
+  /** Updates a role — sends the key again with the new role. */
+  setCalendarShareRole: (id: string, pubkey: string, role: ShareRole) => void;
+  /** Removes a person and rotates the calendar key. */
   removeCalendarShare: (id: string, pubkey: string) => void;
+  /** Adopts an invited calendar and tells the owner we did. */
+  acceptInvite: (invite: CalendarInvite) => void;
+  /** Drops an invite without adopting the calendar. */
+  declineInvite: (invite: CalendarInvite) => void;
+  /** Whether we may write into the calendar (read-only shares may not). */
+  canWrite: (calendarId: string) => boolean;
 }
 
 /**
@@ -174,6 +192,7 @@ export function useDaybook(): Daybook {
   const [manualEvents, setManualEvents] = useState<ManualEvent[]>([]);
   const [overrides, setOverrides] = useState<EventOverride[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
+  const [invites, setInvites] = useState<CalendarInvite[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -184,8 +203,9 @@ export function useDaybook(): Daybook {
       db.loadManualEvents(),
       db.loadCalendars(),
       db.loadEventOverrides(),
+      db.loadInvites(),
     ])
-      .then(([loadedTasks, loadedSources, loadedEvents, loadedCalendars, loadedOverrides]) => {
+      .then(([loadedTasks, loadedSources, loadedEvents, loadedCalendars, loadedOverrides, loadedInvites]) => {
         if (!alive) return;
         // Migration of pre-calendar data: the default calendar is created once
         // and every row without a calendarId is folded into it.
@@ -198,6 +218,7 @@ export function useDaybook(): Daybook {
         // Shares are normalized too: legacy rows get an empty list, a stored
         // `shared` flag that disagrees is corrected.
         setCalendars(withDefault.map(normalizeCalendar));
+        setInvites(loadedInvites);
         setReady(true);
         // Persist what the migration changed (idempotent, one write per row).
         if (withDefault.length !== loadedCalendars.length) {
@@ -547,6 +568,66 @@ export function useDaybook(): Daybook {
           setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
         }
         if (snapshot.events.length > 0) setManualEvents(await db.loadManualEvents());
+
+        // --- Gift wraps: invitations and acks ------------------------------
+        if (!user.signer.nip44) return;
+        const wraps = await receiveWraps(nostr, user.signer, user.pubkey, controller.signal);
+        if (cancelled) return;
+        const knownInvites = new Map((await db.loadInvites()).map((i) => [i.id, i]));
+
+        for (const invite of wraps.invites) {
+          const own = localCalendars.find((c) => c.id === invite.calendarId);
+          if (own && isReceivedCalendar(own)) {
+            // A known shared calendar: this wrap is a role change or a rotated
+            // key. Apply it in place (the sender is the owner).
+            if (own.sharedFrom !== invite.sender) continue;
+            const merged = normalizeCalendar({
+              ...own,
+              name: invite.calendarName || own.name,
+              key: invite.key,
+              role: invite.role,
+              updatedAt: Date.now(),
+            });
+            await db.saveCalendar(merged);
+            continue;
+          }
+          if (own || knownInvites.has(invite.id)) continue;
+          await db.saveInvite(invite);
+          knownInvites.set(invite.id, invite);
+        }
+
+        for (const ack of wraps.acks) {
+          const own = (await db.loadCalendars()).map(normalizeCalendar).find(
+            (c) =>
+              c.id === ack.calendarId &&
+              c.sharedWith.some((s) => s.pubkey === ack.sender && s.status !== 'accepted'),
+          );
+          if (!own) continue;
+          const merged = normalizeCalendar({
+            ...own,
+            sharedWith: markShareAccepted(own.sharedWith, ack.sender),
+            updatedAt: Date.now(),
+          });
+          await db.saveCalendar(merged);
+        }
+
+        const storedInvites = (await db.loadInvites()).filter((i) => !i.declined);
+        setInvites(storedInvites);
+        setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+
+        // --- Events and updates of calendars shared with us ----------------
+        const sharedCalendars = (await db.loadCalendars()).map(normalizeCalendar).filter(isReceivedCalendar);
+        if (sharedCalendars.length > 0) {
+          const outgoing = await fetchSharedData(nostr, user.pubkey, {
+            signal: controller.signal,
+            calendars: sharedCalendars,
+          });
+          if (cancelled) return;
+          if (outgoing.calendars.length > 0) {
+            setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+          }
+          if (outgoing.events.length > 0) setManualEvents(await db.loadManualEvents());
+        }
       } catch {
         // Offline or no relay answered — the cache stays as it is.
       }
@@ -589,36 +670,149 @@ export function useDaybook(): Daybook {
     [persistCalendar, publishCalendarRow],
   );
 
-  /** Replaces one calendar's share list and keeps the derived flag in sync. */
-  const writeShares = useCallback(
-    (id: string, change: (shares: CalendarShare[]) => CalendarShare[]) => {
-      setCalendars((prev) => {
-        const next = prev.map((c) =>
-          c.id === id
-            ? normalizeCalendar({ ...c, sharedWith: change(c.sharedWith), updatedAt: Date.now() })
-            : c,
-        );
-        const updated = next.find((c) => c.id === id);
-        if (updated) persistCalendar(updated);
-        return next;
-      });
+  /** The signer as the wrap builder needs it (NIP-44 is mandatory there). */
+  const wrapSigner = (): WrapSigner | null => {
+    if (!user?.signer?.nip44) return null;
+    return {
+      getPublicKey: () => user.signer.getPublicKey(),
+      nip44: user.signer.nip44,
+      signEvent: (draft) => user.signer.signEvent(draft),
+    };
+  };
+
+  /**
+   * Gift-wraps `calendar`'s current key to one person. A missing key is
+   * generated first, so sharing also works on a calendar that never synced.
+   */
+  const sendInvite = useCallback(
+    async (calendar: Calendar, pubkey: string, role: ShareRole) => {
+      const signer = wrapSigner();
+      if (!signer) return;
+      const key = isValidCalendarKey(calendar.key) ? calendar.key : await ensureCalendarKey(calendar.id);
+      if (!key) return;
+      const message: InviteMessage = {
+        v: 1,
+        type: 'invite',
+        calendarId: calendar.id,
+        calendarName: calendar.name,
+        key,
+        role,
+      };
+      const wrap = await buildInviteWrap(signer, pubkey, message).catch(() => null);
+      if (wrap) await publishSigned(wrap);
     },
-    [persistCalendar],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, ensureCalendarKey],
   );
 
+  /**
+   * Adds a person or changes their role: the current key goes out as a gift
+   * wrap and the 31924 event is updated so the `p` tags match.
+   */
   const addCalendarShare = useCallback(
     (id: string, pubkey: string, role: ShareRole) => {
-      writeShares(id, (shares) => upsertShare(shares, pubkey, role));
+      const calendar = calendars.find((c) => c.id === id);
+      if (!calendar) return;
+      // The key has to be part of the SAME state update — `ensureCalendarKey`
+      // writes back a calendar snapshot and would otherwise clobber the new
+      // share row with the pre-share version.
+      const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
+      const next = normalizeCalendar({
+        ...calendar,
+        key,
+        sharedWith: upsertShare(calendar.sharedWith, pubkey, role),
+        updatedAt: Date.now(),
+      });
+      setCalendars((prev) => prev.map((c) => (c.id === id ? next : c)));
+      persistCalendar(next);
+      void (async () => {
+        await db.saveCalendar(next);
+        publishCalendarRow(next);
+        await sendInvite(next, pubkey, role);
+      })();
     },
-    [writeShares],
+    [calendars, persistCalendar, publishCalendarRow, sendInvite],
   );
 
+  const setCalendarShareRole = addCalendarShare;
+
+  /**
+   * Removing somebody rotates the key: the person keeps the old one, so every
+   * entry has to be re-published with the new key, the calendar event updated
+   * (p tags without them) and the new key wrapped to everybody who stays.
+   */
   const removeCalendarShare = useCallback(
     (id: string, pubkey: string) => {
-      writeShares(id, (shares) => removeShare(shares, pubkey));
+      const calendar = calendars.find((c) => c.id === id);
+      if (!calendar) return;
+      const remaining = removeShare(calendar.sharedWith, pubkey);
+      const key = generateCalendarKey();
+      const next = normalizeCalendar({ ...calendar, key, sharedWith: remaining, updatedAt: Date.now() });
+      setCalendars((prev) => prev.map((c) => (c.id === id ? next : c)));
+      persistCalendar(next);
+      void (async () => {
+        await db.saveCalendar(next);
+        publishCalendarRow(next);
+        // Re-encrypt every entry of this calendar with the new key.
+        if (user) {
+          for (const row of manualEvents.filter((e) => e.calendarId === id)) {
+            await publishDraft(eventToNip52(row, key, user.pubkey));
+          }
+        }
+        for (const share of remaining) await sendInvite(next, share.pubkey, share.role);
+      })();
     },
-    [writeShares],
+    [calendars, manualEvents, persistCalendar, publishCalendarRow, sendInvite, user],
   );
+
+  const canWrite = useCallback(
+    (calendarId: string) => canWriteCalendar(calendars.find((c) => c.id === calendarId)),
+    [calendars],
+  );
+
+  /** Adopts an invited calendar locally and acks it back to the owner. */
+  const acceptInvite = useCallback(
+    (invite: CalendarInvite) => {
+      void (async () => {
+        const now = Date.now();
+        const existing = calendars.find((c) => c.id === invite.calendarId);
+        const calendar: Calendar = normalizeCalendar({
+          ...(existing ?? newCalendar(invite.calendarName, nextCalendarColor(calendars), now)),
+          id: invite.calendarId,
+          name: invite.calendarName || existing?.name || 'Geteilter Kalender',
+          key: invite.key,
+          role: invite.role,
+          sharedFrom: invite.sender,
+          visible: existing?.visible ?? true,
+          updatedAt: now,
+        });
+        await db.saveCalendar(calendar);
+        setCalendars((prev) =>
+          sortCalendars(existing ? prev.map((c) => (c.id === calendar.id ? calendar : c)) : [...prev, calendar]),
+        );
+        await db.deleteInvite(invite.id);
+        setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+
+        const signer = wrapSigner();
+        if (signer) {
+          const ack = await buildInviteWrap(signer, invite.sender, {
+            v: 1,
+            type: 'ack',
+            calendarId: invite.calendarId,
+            role: invite.role,
+          }).catch(() => null);
+          if (ack) await publishSigned(ack);
+        }
+      })();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [calendars],
+  );
+
+  const declineInvite = useCallback((invite: CalendarInvite) => {
+    setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+    db.saveInvite({ ...invite, declined: true }).catch(() => undefined);
+  }, []);
 
   const toggleCalendarVisible = useCallback(
     (id: string) => {
@@ -676,6 +870,12 @@ export function useDaybook(): Daybook {
     db.saveManualEvent(event).catch((err) => console.error('daybook: Termin speichern fehlgeschlagen', err));
   }, []);
 
+  /** Publish gate: a received read-only calendar never publishes. */
+  const mayPublishIn = useCallback(
+    (calendarId: string | undefined) => canWriteCalendar(calendars.find((c) => c.id === calendarId)),
+    [calendars],
+  );
+
   const addEvent = useCallback(
     (input: NewEventInput): ManualEvent => {
       const now = Date.now();
@@ -695,10 +895,10 @@ export function useDaybook(): Daybook {
       };
       setManualEvents((prev) => [...prev, event]);
       persistEvent(event);
-      publishEventRow(event);
+      if (mayPublishIn(event.calendarId)) publishEventRow(event);
       return event;
     },
-    [persistEvent, calendars, publishEventRow],
+    [persistEvent, calendars, publishEventRow, mayPublishIn],
   );
 
   const updateEvent = useCallback(
@@ -708,24 +908,24 @@ export function useDaybook(): Daybook {
         const updated = next.find((e) => e.id === id);
         if (updated) {
           persistEvent(updated);
-          publishEventRow(updated);
+          if (mayPublishIn(updated.calendarId)) publishEventRow(updated);
         }
         return next;
       });
     },
-    [persistEvent, publishEventRow],
+    [persistEvent, publishEventRow, mayPublishIn],
   );
 
   const removeEvent = useCallback(
     (id: string) => {
       setManualEvents((prev) => {
         const removed = prev.find((e) => e.id === id);
-        if (removed?.nostrId) publishDeletion([removed.nostrId]);
+        if (removed?.nostrId && mayPublishIn(removed.calendarId)) publishDeletion([removed.nostrId]);
         return prev.filter((e) => e.id !== id);
       });
       db.deleteManualEvent(id).catch((err) => console.error('daybook: Termin löschen fehlgeschlagen', err));
     },
-    [publishDeletion],
+    [publishDeletion, mayPublishIn],
   );
 
   // --- Overrides on imported occurrences -------------------------------------
@@ -845,7 +1045,12 @@ export function useDaybook(): Daybook {
     updateCalendar,
     removeCalendar,
     toggleCalendarVisible,
+    invites,
     addCalendarShare,
+    setCalendarShareRole,
     removeCalendarShare,
+    acceptInvite,
+    declineInvite,
+    canWrite,
   };
 }

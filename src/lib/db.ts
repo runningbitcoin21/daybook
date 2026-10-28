@@ -1,14 +1,15 @@
 // Local persistence via IndexedDB. When IndexedDB is unavailable (jsdom test
 // environment), an in-memory fallback keeps the app functional.
-import type { Calendar, Contact, EventOverride, IcsSource, ManualEvent, Task } from './types';
+import type { Calendar, CalendarInvite, Contact, EventOverride, IcsSource, ManualEvent, Task } from './types';
 import type { OutboxEntry } from './nostr/outbox';
 
 const DB_NAME = 'daybook';
 // v4 adds the calendars store (multi-calendar model), v5 the eventOverrides
 // store (local edits/tombstones on imported occurrences), v6 the outbox store
-// (queued encrypted publishes); the upgrade path only ever creates what is
+// (queued encrypted publishes), v7 the invites store (received gift wraps the
+// user has not answered yet); the upgrade path only ever creates what is
 // missing, so existing task/source/contact/event data survives untouched.
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 const TASK_STORE = 'tasks';
 const SOURCE_STORE = 'sources';
 const CONTACT_STORE = 'contacts';
@@ -16,6 +17,7 @@ const EVENT_STORE = 'events';
 const CALENDAR_STORE = 'calendars';
 const OVERRIDE_STORE = 'eventOverrides';
 const OUTBOX_STORE = 'outbox';
+const INVITE_STORE = 'invites';
 
 const memTasks = new Map<string, Task>();
 const memSources = new Map<string, IcsSource>();
@@ -24,6 +26,8 @@ const memEvents = new Map<string, ManualEvent>();
 const memCalendars = new Map<string, Calendar>();
 const memOverrides = new Map<string, EventOverride>();
 const memOutbox = new Map<string, OutboxEntry>();
+const memInvites = new Map<string, CalendarInvite>();
+
 
 function hasIdb(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -58,6 +62,9 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
           db.createObjectStore(OUTBOX_STORE, { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains(INVITE_STORE)) {
+          db.createObjectStore(INVITE_STORE, { keyPath: 'id' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('IndexedDB konnte nicht geöffnet werden'));
@@ -75,7 +82,7 @@ function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
 
 async function put(
   store: string,
-  value: Task | IcsSource | Contact | ManualEvent | Calendar | EventOverride | OutboxEntry,
+  value: Task | IcsSource | Contact | ManualEvent | Calendar | CalendarInvite | EventOverride | OutboxEntry,
 ): Promise<void> {
   const db = await openDb();
   await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).put(value));
@@ -256,4 +263,28 @@ export async function deleteOutboxEntry(id: string): Promise<void> {
     return;
   }
   await del(OUTBOX_STORE, id);
+}
+
+// --- Received invites (unanswered gift wraps) ---------------------------------
+
+/** Open invites, newest first. */
+export async function loadInvites(): Promise<CalendarInvite[]> {
+  const invites = hasIdb() ? await getAll<CalendarInvite>(INVITE_STORE) : [...memInvites.values()];
+  return invites.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveInvite(invite: CalendarInvite): Promise<void> {
+  if (!hasIdb()) {
+    memInvites.set(invite.id, invite);
+    return;
+  }
+  await put(INVITE_STORE, invite);
+}
+
+export async function deleteInvite(id: string): Promise<void> {
+  if (!hasIdb()) {
+    memInvites.delete(id);
+    return;
+  }
+  await del(INVITE_STORE, id);
 }

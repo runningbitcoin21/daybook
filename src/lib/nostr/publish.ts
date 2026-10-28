@@ -4,6 +4,7 @@
 // still unsigned draft; `publishDraft` resolves with what happened and the
 // caller only uses it for the status line.
 import * as db from '../db';
+import type { NostrEvent } from '@nostrify/nostrify';
 import { Outbox, describeQueue, type FlushResult, type OutboxEntry } from './outbox';
 import type { EventDraft } from './nip52';
 
@@ -13,7 +14,11 @@ import type { EventDraft } from './nip52';
  */
 export type Sender = (draft: EventDraft) => Promise<string | void>;
 
+/** Publishes an already signed event (gift wraps). */
+export type SignedSender = (event: NostrEvent) => Promise<void>;
+
 let sender: Sender | null = null;
+let signedSender: SignedSender | null = null;
 let outbox: Outbox | null = null;
 
 const listeners = new Set<() => void>();
@@ -38,9 +43,15 @@ export function outboxInstance(): Outbox {
   return outbox;
 }
 
-/** Installs (or clears at logout) the sender. */
+/** Installs (or clears at logout) the senders. */
 export function setSender(next: Sender | null): void {
   sender = next;
+  notify();
+}
+
+/** Installs the publisher for already signed events (login only). */
+export function setSignedSender(next: SignedSender | null): void {
+  signedSender = next;
   notify();
 }
 
@@ -74,11 +85,26 @@ export async function publishDraft(draft: EventDraft): Promise<PublishResult> {
   }
 }
 
+/** Publishes a signed event, or queues it (same contract as `publishDraft`). */
+export async function publishSigned(event: NostrEvent): Promise<PublishResult> {
+  if (!signedSender) return { outcome: 'local-only' };
+  try {
+    await signedSender(event);
+    notify();
+    return { outcome: 'sent', eventId: event.id };
+  } catch {
+    await outboxInstance().addSigned(event);
+    notify();
+    return { outcome: 'queued' };
+  }
+}
+
 /** Retries everything currently due. Returns null while logged out. */
 export async function flushOutbox(): Promise<FlushResult | null> {
   if (!sender) return null;
   const active: Sender = sender;
-  const result = await outboxInstance().flush(active);
+  const activeSigned = signedSender ?? undefined;
+  const result = await outboxInstance().flush(active, activeSigned);
   notify();
   return result;
 }

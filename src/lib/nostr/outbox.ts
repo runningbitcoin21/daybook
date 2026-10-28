@@ -6,6 +6,7 @@
 //
 // The queue is deliberately pure: storage and clock are injected, so the retry
 // logic is testable without IndexedDB or fake sockets.
+import type { NostrEvent } from '@nostrify/nostrify';
 import type { EventDraft } from './nip52';
 
 export interface OutboxEntry {
@@ -14,6 +15,11 @@ export interface OutboxEntry {
   tags: string[][];
   content: string;
   created_at: number;
+  /**
+   * Set for already signed events (gift wraps are signed by a throwaway key,
+   * so re-signing them with the user's signer would break the wrapper).
+   */
+  signedEvent?: NostrEvent;
   /** Queue order (ms) — keeps the queue FIFO. */
   createdAt: number;
   attempts: number;
@@ -85,13 +91,19 @@ export class Outbox {
         if (replaceableKey(entry) === key) await this.store.remove(entry.id);
       }
     }
+    return this.push({ ...draft });
+  }
+
+  /** Queues an already signed event (no re-signing on the way out). */
+  async addSigned(event: NostrEvent): Promise<OutboxEntry> {
+    return this.push({ ...event, signedEvent: event });
+  }
+
+  private async push(draft: EventDraft | (EventDraft & { signedEvent: NostrEvent })): Promise<OutboxEntry> {
     const now = this.now();
     const entry: OutboxEntry = {
+      ...draft,
       id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
-      kind: draft.kind,
-      tags: draft.tags,
-      content: draft.content,
-      created_at: draft.created_at,
       createdAt: now,
       attempts: 0,
       nextAttemptAt: now,
@@ -121,7 +133,7 @@ export class Outbox {
     return Math.min(...entries.map((entry) => entry.nextAttemptAt));
   }
 
-  async flush(send: (draft: EventDraft) => Promise<unknown>): Promise<FlushResult> {
+  async flush(send: (draft: EventDraft) => Promise<unknown>, sendSigned?: (event: NostrEvent) => Promise<unknown>): Promise<FlushResult> {
     const entries = await this.pending();
     let sent = 0;
     let failed = 0;
@@ -129,9 +141,13 @@ export class Outbox {
       if (sent + failed >= 20) break; // one burst per pass
       if (!isReady(entry, this.now())) continue;
       try {
-        // A copy: signers mutate the draft (finalizeEvent writes id/pubkey/sig),
-        // which would otherwise overwrite the queue's own id.
-        await send({ kind: entry.kind, tags: entry.tags, content: entry.content, created_at: entry.created_at });
+        if (entry.signedEvent && sendSigned) {
+          await sendSigned(entry.signedEvent);
+        } else {
+          // A copy: signers mutate the draft (finalizeEvent writes id/pubkey/sig),
+          // which would otherwise overwrite the queue's own id.
+          await send({ kind: entry.kind, tags: entry.tags, content: entry.content, created_at: entry.created_at });
+        }
         await this.store.remove(entry.id);
         sent += 1;
       } catch (error) {

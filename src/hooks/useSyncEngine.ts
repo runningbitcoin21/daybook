@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { flushOutbox, pendingEntries, retryOutboxNow, setSender, subscribe } from '@/lib/nostr/publish';
+import { flushOutbox, pendingEntries, retryOutboxNow, setSender, setSignedSender, subscribe } from '@/lib/nostr/publish';
 import type { OutboxEntry } from '@/lib/nostr/outbox';
 
 /** How often a due outbox entry is retried while the tab stays open. */
@@ -39,6 +39,7 @@ export function useSyncEngine(): SyncEngine {
   useEffect(() => {
     if (!user) {
       setSender(null);
+      setSignedSender(null);
       return;
     }
     setSender(async (draft) => {
@@ -46,7 +47,14 @@ export function useSyncEngine(): SyncEngine {
       await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
       return event.id;
     });
-    return () => setSender(null);
+    // Gift wraps are already signed by a throwaway key: publish as they are.
+    setSignedSender(async (event) => {
+      await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
+    });
+    return () => {
+      setSender(null);
+      setSignedSender(null);
+    };
   }, [user, nostr]);
 
   useEffect(() => {

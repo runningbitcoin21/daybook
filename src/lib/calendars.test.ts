@@ -217,12 +217,12 @@ describe('shares', () => {
 
   it('adds once, updates the role instead of duplicating, and removes', () => {
     let shares = upsertShare([], FRIEND, 'read');
-    expect(shares).toEqual([{ pubkey: FRIEND, role: 'read' }]);
+    expect(shares).toEqual([{ pubkey: FRIEND, role: 'read', status: 'invited' }]);
     shares = upsertShare(shares, FRIEND, 'write');
-    expect(shares).toEqual([{ pubkey: FRIEND, role: 'write' }]);
+    expect(shares).toEqual([{ pubkey: FRIEND, role: 'write', status: 'invited' }]);
     shares = upsertShare(shares, OTHER, 'read');
     expect(shares).toHaveLength(2);
-    expect(removeShare(shares, FRIEND)).toEqual([{ pubkey: OTHER, role: 'read' }]);
+    expect(removeShare(shares, FRIEND)).toEqual([{ pubkey: OTHER, role: 'read', status: 'invited' }]);
   });
 
   it('shortens an npub for display', () => {

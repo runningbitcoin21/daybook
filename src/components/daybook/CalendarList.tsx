@@ -2,29 +2,37 @@
 // visibility toggle (eye), a share action, an edit action and a "new calendar"
 // button. Rendered in the desktop sidebar and inside the mobile header sheet —
 // same component, same behaviour.
-import { Eye, EyeOff, Pencil, Plus, Share2 } from 'lucide-react';
+import { Eye, EyeOff, Pencil, Plus, Share2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { calendarDotClass } from '@/lib/calendar-color';
-import type { Calendar } from '@/lib/types';
+import { isReceivedCalendar, shortNpub } from '@/lib/calendars';
+import type { Calendar, CalendarInvite } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export interface CalendarListProps {
   calendars: Calendar[];
   /** Event count per calendar, shown as a small counter. */
   counts: Record<string, number>;
+  /** Received invites waiting for an answer. */
+  invites?: CalendarInvite[];
   onToggleVisible: (id: string) => void;
   onEdit: (calendar: Calendar) => void;
   /** Opens the share dialog for that calendar. */
   onShare: (calendar: Calendar) => void;
+  onAcceptInvite?: (invite: CalendarInvite) => void;
+  onDeclineInvite?: (invite: CalendarInvite) => void;
   onNew: () => void;
 }
 
 export function CalendarList({
   calendars,
   counts,
+  invites = [],
   onToggleVisible,
   onEdit,
   onShare,
+  onAcceptInvite,
+  onDeclineInvite,
   onNew,
 }: CalendarListProps) {
   return (
@@ -43,6 +51,44 @@ export function CalendarList({
           <Plus className="size-4" aria-hidden="true" />
         </Button>
       </div>
+
+      {invites.length > 0 ? (
+        <div
+          data-testid="invite-section"
+          className="space-y-1 rounded-lg border border-primary/30 bg-primary/5 p-1.5"
+        >
+          <h3 className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
+            <UserPlus className="size-3" aria-hidden="true" />
+            Einladungen
+          </h3>
+          {invites.map((invite) => (
+            <div
+              key={invite.id}
+              data-testid="invite-row"
+              data-calendar-id={invite.calendarId}
+              className="rounded-md bg-background/80 px-2 py-1.5"
+            >
+              <p className="truncate text-sm font-medium">{invite.calendarName}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                geteilt von {shortNpub(invite.sender)} · {invite.role === 'write' ? 'lesen + schreiben' : 'nur lesen'}
+              </p>
+              <div className="mt-1.5 flex gap-1.5">
+                <Button size="sm" className="h-7 px-2 text-xs" onClick={() => onAcceptInvite?.(invite)}>
+                  Annehmen
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => onDeclineInvite?.(invite)}
+                >
+                  Ablehnen
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       <ul className="space-y-0.5">
         {calendars.map((calendar) => (
@@ -69,13 +115,24 @@ export function CalendarList({
                   !calendar.visible && 'opacity-40',
                 )}
               />
-              <span
-                className={cn(
-                  'min-w-0 flex-1 truncate text-sm',
-                  calendar.visible ? 'text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                {calendar.name}
+              <span className="min-w-0 flex-1">
+                <span
+                  className={cn(
+                    'block truncate text-sm',
+                    calendar.visible ? 'text-foreground' : 'text-muted-foreground',
+                  )}
+                >
+                  {calendar.name}
+                </span>
+                {isReceivedCalendar(calendar) ? (
+                  <span
+                    data-testid="shared-from"
+                    className="block truncate text-[11px] text-muted-foreground"
+                  >
+                    geteilt von {shortNpub(calendar.sharedFrom as string)} ·{' '}
+                    {calendar.role === 'write' ? 'lesen + schreiben' : 'nur lesen'}
+                  </span>
+                ) : null}
               </span>
               {calendar.shared ? (
                 <Share2

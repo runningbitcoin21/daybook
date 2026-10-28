@@ -33,6 +33,8 @@ export interface EventDialogProps {
   defaultDate: string;
   /** Selectable calendars (hidden ones included — the entry keeps its own). */
   calendars: Calendar[];
+  /** Ids of read-only shared calendars: shown, but not selectable. */
+  lockedCalendarIds?: string[];
   defaultCalendarId: string;
   onOpenChange: (open: boolean) => void;
   onSave: (draft: EventDraft) => void;
@@ -45,6 +47,7 @@ export function EventDialog({
   imported = false,
   defaultDate,
   calendars,
+  lockedCalendarIds = [],
   defaultCalendarId,
   onOpenChange,
   onSave,
@@ -97,18 +100,22 @@ export function EventDialog({
             <div role="radiogroup" aria-label="Kalender" className="flex flex-wrap gap-1.5">
               {calendars.map((calendar) => {
                 const active = draft.calendarId === calendar.id;
+                const locked = lockedCalendarIds.includes(calendar.id);
                 return (
                   <button
                     key={calendar.id}
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => patch({ calendarId: calendar.id })}
+                    aria-disabled={locked || undefined}
+                    title={locked ? 'Geteilter Kalender, nur lesen' : undefined}
+                    onClick={() => !locked && patch({ calendarId: calendar.id })}
                     className={cn(
                       'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
                       active
                         ? 'border-foreground/40 bg-muted font-medium'
                         : 'border-border/70 text-muted-foreground hover:bg-muted',
+                      locked && !active && 'opacity-50',
                     )}
                   >
                     <span

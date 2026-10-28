@@ -15,7 +15,7 @@
 //
 // The invitation and its ack carry only the essentials: calendar id and name,
 // the calendar key, the role. No event data, no names.
-import { finalizeEvent, generateSecretKey, getPublicKey, nip44, verifyEvent } from 'nostr-tools';
+import { finalizeEvent, generateSecretKey, nip44, verifyEvent } from 'nostr-tools';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { z } from 'zod';
 import type { InviteMessage } from '../types';
@@ -101,7 +101,6 @@ export async function buildInviteWrap(
   });
 
   const ephemeral = generateSecretKey();
-  const ephemeralPubkey = getPublicKey(ephemeral);
   const content = nip44.encrypt(
     JSON.stringify(seal),
     nip44.getConversationKey(ephemeral, recipient),

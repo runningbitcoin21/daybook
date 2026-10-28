@@ -17,6 +17,7 @@ export const DEFAULT_CALENDAR_ID = 'cal-privat';
 const CalendarShareSchema = z.object({
   pubkey: z.string().regex(/^[0-9a-f]{64}$/),
   role: z.enum(['read', 'write']),
+  status: z.enum(['invited', 'accepted']).optional(),
 }) satisfies z.ZodType<CalendarShare>;
 
 /**
@@ -67,13 +68,35 @@ export function shortNpub(pubkey: string): string {
 /** Adds a person to a share list, or updates the role of an existing one. */
 export function upsertShare(shares: CalendarShare[], pubkey: string, role: ShareRole): CalendarShare[] {
   if (shares.some((s) => s.pubkey === pubkey)) {
-    return shares.map((s) => (s.pubkey === pubkey ? { ...s, role } : s));
+    // A role change is a fresh invitation: the wrap goes out again and the
+    // person has to accept the new role.
+    return shares.map((s) => (s.pubkey === pubkey ? { ...s, role, status: 'invited' as const } : s));
   }
-  return [...shares, { pubkey, role }];
+  return [...shares, { pubkey, role, status: 'invited' as const }];
 }
 
 export function removeShare(shares: CalendarShare[], pubkey: string): CalendarShare[] {
   return shares.filter((s) => s.pubkey !== pubkey);
+}
+
+/** Marks one person's invitation as accepted; other rows stay untouched. */
+export function markShareAccepted(shares: CalendarShare[], pubkey: string): CalendarShare[] {
+  return shares.map((s) => (s.pubkey === pubkey ? { ...s, status: 'accepted' as const } : s));
+}
+
+/** A calendar somebody else invited us to (as opposed to one of our own). */
+export function isReceivedCalendar(calendar: Calendar): boolean {
+  return typeof calendar.sharedFrom === 'string' && calendar.sharedFrom.length === 64;
+}
+
+/**
+ * Whether this device may write into the calendar: our own calendars always,
+ * a received one only with the "read + write" role. Read-only share calendars
+ * are locked in the UI and skipped by the publish path.
+ */
+export function canWriteCalendar(calendar: Calendar | undefined): boolean {
+  if (!calendar) return true;
+  return !isReceivedCalendar(calendar) || calendar.role === 'write';
 }
 
 export function defaultCalendar(now = Date.now()): Calendar {
@@ -171,9 +194,14 @@ export function calendarOf(calendars: Calendar[], id: string): Calendar | undefi
   return calendars.find((c) => c.id === id);
 }
 
-/** First visible calendar — the default for new manual entries. */
+/** First visible calendar — the default for new manual entries. Read-only
+ *  received calendars are skipped: an entry there could never be published. */
 export function defaultCalendarForEntry(calendars: Calendar[]): string {
-  return calendars.find((c) => c.visible)?.id ?? DEFAULT_CALENDAR_ID;
+  return (
+    calendars.find((c) => c.visible && canWriteCalendar(c))?.id ??
+    calendars.find((c) => c.visible)?.id ??
+    DEFAULT_CALENDAR_ID
+  );
 }
 
 /**

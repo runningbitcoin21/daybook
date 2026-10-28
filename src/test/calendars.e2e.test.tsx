@@ -248,7 +248,7 @@ it('offers the share entry on the calendar row and in the edit dialog', async ()
   fireEvent.click(within(dialog()).getByRole('button', { name: 'Teilen' }));
   await waitFor(() => expect(shareDialog()).toBeInTheDocument());
   // The edit dialog stepped aside, the share dialog explains the state.
-  expect(within(shareDialog()).getByText(/Wird mit der Sync-Stufe aktiv/)).toBeInTheDocument();
+  expect(within(shareDialog()).getByText(/Schlüssel per Gift-Wrap/)).toBeInTheDocument();
   expect(within(shareDialog()).getByTestId('share-empty')).toBeInTheDocument();
 });
 
@@ -258,13 +258,15 @@ it('adds a person with a role, switches the role and removes them again', async 
   await shareWith(FRIEND_NPUB, 'nur lesen');
 
   const stored = async () => (await db.loadCalendars()).find((c) => c.id === DEFAULT_CALENDAR_ID)!;
-  expect((await stored()).sharedWith).toEqual([{ pubkey: FRIEND_HEX, role: 'read' }]);
+  expect((await stored()).sharedWith).toEqual([{ pubkey: FRIEND_HEX, role: 'read', status: 'invited' }]);
   expect((await stored()).shared).toBe(true);
   expect(within(shareDialog()).getByTestId('share-row')).toHaveAttribute('data-pubkey', FRIEND_HEX);
 
   // Sharing the same person again updates the role instead of duplicating.
   await shareWith(FRIEND_NPUB, 'lesen + schreiben');
-  await waitFor(async () => expect((await stored()).sharedWith).toEqual([{ pubkey: FRIEND_HEX, role: 'write' }]));
+  await waitFor(async () =>
+    expect((await stored()).sharedWith).toEqual([{ pubkey: FRIEND_HEX, role: 'write', status: 'invited' }]),
+  );
   expect(within(shareDialog()).getAllByTestId('share-row')).toHaveLength(1);
   expect(within(within(shareDialog()).getByTestId('share-row')).getByText('lesen + schreiben')).toBeInTheDocument();
 

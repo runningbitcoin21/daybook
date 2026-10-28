@@ -136,9 +136,12 @@ const Index = () => {
     <CalendarList
       calendars={daybook.calendars}
       counts={eventCounts}
+      invites={daybook.invites}
       onToggleVisible={daybook.toggleCalendarVisible}
       onEdit={openEditCalendar}
       onShare={openShareCalendar}
+      onAcceptInvite={daybook.acceptInvite}
+      onDeclineInvite={daybook.declineInvite}
       onNew={openNewCalendar}
     />
   );
@@ -158,7 +161,15 @@ const Index = () => {
 
   // A manual entry is edited in place; an imported occurrence gets the same
   // dialog but its save writes a local override for exactly that occurrence.
+  // Read-only shared calendars cannot be changed (no publish would reach them).
   const openEditEvent = (event: CalEvent) => {
+    if (!daybook.canWrite(event.calendarId)) {
+      toast({
+        title: 'Kalender ist nur lesbar',
+        description: 'Der Besitzer hat dir „nur lesen“ gegeben. Du siehst die Termine, änderst sie aber nicht.',
+      });
+      return;
+    }
     setEventDefaultDate(event.start.slice(0, 10));
     if (event.manual) {
       setEventDialogId(event.uid);
@@ -590,6 +601,7 @@ const Index = () => {
             if (!open) setShareCalendarId(null);
           }}
           onAdd={daybook.addCalendarShare}
+          onRole={daybook.setCalendarShareRole}
           onRemove={daybook.removeCalendarShare}
         />
       ) : null}
@@ -601,6 +613,7 @@ const Index = () => {
           imported={eventDialogOccurrence !== null}
           defaultDate={eventDefaultDate}
           calendars={daybook.calendars}
+          lockedCalendarIds={daybook.calendars.filter((c) => !daybook.canWrite(c.id)).map((c) => c.id)}
           defaultCalendarId={defaultCalendarForEntry(daybook.calendars)}
           onOpenChange={setEventDialogOpen}
           onSave={handleSaveEvent}
