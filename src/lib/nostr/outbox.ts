@@ -1,0 +1,157 @@
+// Offline outbox for encrypted publishes.
+//
+// A publish that fails (relay gone, offline, signer asleep) must not be lost and
+// must not block the UI. Failed drafts wait here and are retried with growing
+// delays; the views never wait for a relay.
+//
+// The queue is deliberately pure: storage and clock are injected, so the retry
+// logic is testable without IndexedDB or fake sockets.
+import type { EventDraft } from './nip52';
+
+export interface OutboxEntry {
+  id: string;
+  kind: number;
+  tags: string[][];
+  content: string;
+  created_at: number;
+  /** Queue order (ms) — keeps the queue FIFO. */
+  createdAt: number;
+  attempts: number;
+  nextAttemptAt: number;
+  lastError: string | null;
+}
+
+export interface OutboxStore {
+  load(): Promise<OutboxEntry[]>;
+  save(entry: OutboxEntry): Promise<void>;
+  remove(id: string): Promise<void>;
+}
+
+export interface OutboxOptions {
+  now?: () => number;
+  /** Delay before the first retry, doubled per attempt. */
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+}
+
+const MAX_ATTEMPTS_REPORTED = 8;
+
+/** Growing delay: 2 s, 4 s, … capped at five minutes (plus a little spread). */
+export function backoffMs(attempts: number, baseDelayMs = 2000, maxDelayMs = 300_000): number {
+  const exponential = Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempts - 1));
+  return exponential + Math.floor(Math.random() * 500);
+}
+
+export function isReady(entry: OutboxEntry, now: number): boolean {
+  return entry.nextAttemptAt <= now;
+}
+
+/** Replaceable identity of a draft: kind + `d` tag, or nothing. */
+function replaceableKey(draft: EventDraft): string | null {
+  const d = draft.tags.find(([name]) => name === 'd')?.[1];
+  if (!d) return null;
+  if (draft.kind !== 31922 && draft.kind !== 31923 && draft.kind !== 31924) return null;
+  return `${draft.kind}:${d}`;
+}
+
+export interface FlushResult {
+  sent: number;
+  failed: number;
+  remaining: number;
+}
+
+/**
+ * Queued publishes with retry bookkeeping.
+ *
+ * Kind 31922/31923/31924 drafts are addressable: a newer draft for the same
+ * `d` replaces the queued older one, so an edit made offline does not publish
+ * a stale version first.
+ */
+export class Outbox {
+  constructor(
+    private readonly store: OutboxStore,
+    private readonly options: OutboxOptions = {},
+  ) {}
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  async add(draft: EventDraft): Promise<OutboxEntry> {
+    const key = replaceableKey(draft);
+    if (key) {
+      const existing = await this.store.load();
+      for (const entry of existing) {
+        if (replaceableKey(entry) === key) await this.store.remove(entry.id);
+      }
+    }
+    const now = this.now();
+    const entry: OutboxEntry = {
+      id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+      kind: draft.kind,
+      tags: draft.tags,
+      content: draft.content,
+      created_at: draft.created_at,
+      createdAt: now,
+      attempts: 0,
+      nextAttemptAt: now,
+      lastError: null,
+    };
+    await this.store.save(entry);
+    return entry;
+  }
+
+  async pending(): Promise<OutboxEntry[]> {
+    const entries = await this.store.load();
+    return entries.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** Makes every entry due now (manual "Jetzt senden"). */
+  async retryNow(): Promise<void> {
+    const now = this.now();
+    for (const entry of await this.store.load()) {
+      if (entry.nextAttemptAt <= now) continue;
+      await this.store.save({ ...entry, nextAttemptAt: now });
+    }
+  }
+
+  /** Next due time, or null when the queue is empty. */
+  nextAttemptAt(entries: OutboxEntry[]): number | null {
+    if (entries.length === 0) return null;
+    return Math.min(...entries.map((entry) => entry.nextAttemptAt));
+  }
+
+  async flush(send: (draft: EventDraft) => Promise<void>): Promise<FlushResult> {
+    const entries = await this.pending();
+    let sent = 0;
+    let failed = 0;
+    for (const entry of entries) {
+      if (sent + failed >= 20) break; // one burst per pass
+      if (!isReady(entry, this.now())) continue;
+      try {
+        await send(entry);
+        await this.store.remove(entry.id);
+        sent += 1;
+      } catch (error) {
+        failed += 1;
+        const attempts = entry.attempts + 1;
+        await this.store.save({
+          ...entry,
+          attempts,
+          nextAttemptAt: this.now() + backoffMs(attempts, this.options.baseDelayMs, this.options.maxDelayMs),
+          lastError: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return { sent, failed, remaining: (await this.pending()).length };
+  }
+}
+
+/** Human-readable summary for the status line. */
+export function describeQueue(entries: OutboxEntry[]): string | null {
+  if (entries.length === 0) return null;
+  const attempts = Math.max(...entries.map((e) => e.attempts));
+  const suffix = attempts > MAX_ATTEMPTS_REPORTED ? ' (weiter versuchen)' : '';
+  const one = entries.length === 1;
+  return `${entries.length} ${one ? 'Änderung wartet' : 'Änderungen warten'} auf Verbindung${suffix}`;
+}

@@ -60,6 +60,10 @@ export interface ManualEvent {
   notes: string;
   createdAt: number;
   updatedAt: number;
+  /** id of the published NIP-52 event once this entry has synced. */
+  nostrId?: string;
+  /** `created_at` of the newest known remote version (last-writer-wins). */
+  nostrCreatedAt?: number;
 }
 
 /**
@@ -171,6 +175,13 @@ export interface Calendar {
   visible: boolean;
   createdAt: number;
   updatedAt: number;
+  /**
+   * NIP-44 key of this calendar (32 bytes, hex), generated on first publish and
+   * kept locally. Stage 3 hands it to invited people.
+   */
+  key?: string;
+  /** `created_at` of the newest known remote version (last-writer-wins). */
+  nostrCreatedAt?: number;
 }
 
 export function newId(): string {

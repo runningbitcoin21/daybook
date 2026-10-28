@@ -1,0 +1,92 @@
+// Publish path: try the relays, else park the draft in the outbox.
+//
+// Nothing here blocks a UI action. Callers hand over an already encrypted,
+// still unsigned draft; `publishDraft` resolves with what happened and the
+// caller only uses it for the status line.
+import * as db from '../db';
+import { Outbox, describeQueue, type FlushResult, type OutboxEntry } from './outbox';
+import type { EventDraft } from './nip52';
+
+/** Signs and publishes one draft. Installed by the sync engine while logged in. */
+export type Sender = (draft: EventDraft) => Promise<void>;
+
+let sender: Sender | null = null;
+let outbox: Outbox | null = null;
+
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function outboxInstance(): Outbox {
+  if (!outbox) {
+    outbox = new Outbox({
+      load: db.loadOutbox,
+      save: db.saveOutboxEntry,
+      remove: db.deleteOutboxEntry,
+    });
+  }
+  return outbox;
+}
+
+/** Installs (or clears at logout) the sender. */
+export function setSender(next: Sender | null): void {
+  sender = next;
+  notify();
+}
+
+export function hasSender(): boolean {
+  return sender !== null;
+}
+
+export type PublishOutcome = 'sent' | 'queued' | 'local-only';
+
+/**
+ * Publishes a draft, or queues it when the relays/signer fail. Without a sender
+ * (logged out) the draft is local-only and is not queued — local calendars keep
+ * working exactly as before.
+ */
+export async function publishDraft(draft: EventDraft): Promise<PublishOutcome> {
+  if (!sender) return 'local-only';
+  try {
+    await sender(draft);
+    notify();
+    return 'sent';
+  } catch {
+    await outboxInstance().add(draft);
+    notify();
+    return 'queued';
+  }
+}
+
+/** Retries everything currently due. Returns null while logged out. */
+export async function flushOutbox(): Promise<FlushResult | null> {
+  if (!sender) return null;
+  const active: Sender = sender;
+  const result = await outboxInstance().flush(active);
+  notify();
+  return result;
+}
+
+export async function retryOutboxNow(): Promise<void> {
+  await outboxInstance().retryNow();
+  notify();
+}
+
+export async function pendingEntries(): Promise<OutboxEntry[]> {
+  return outboxInstance().pending();
+}
+
+export async function pendingSummary(): Promise<string | null> {
+  return describeQueue(await pendingEntries());
+}
+
+export async function nextDueAt(): Promise<number | null> {
+  return outboxInstance().nextAttemptAt(await pendingEntries());
+}
