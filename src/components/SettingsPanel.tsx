@@ -1,6 +1,7 @@
 import { Lock, Settings as SettingsIcon } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { AccountPanel } from '@/components/daybook/AccountPanel';
 import { useAppContext } from '@/hooks/useAppContext';
 
 /**
@@ -39,9 +40,11 @@ export function SettingsPanel() {
         />
       </div>
 
+      <AccountPanel />
+
       <div className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
         <Lock className="size-3" aria-hidden="true" />
-        Alle Daten bleiben auf diesem Gerät.
+        Lokal zuerst — gesichert wird nur verschlüsselt.
       </div>
     </section>
   );

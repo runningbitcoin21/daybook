@@ -1,6 +1,8 @@
 // Central local state for Daybook: tasks + ICS sources, persisted to
 // IndexedDB on every mutation.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNostr } from '@nostrify/react';
+import { useCurrentUser } from '@/hooks/useCurrentUser';
 import * as db from '@/lib/db';
 import { buildCalendar, expansionRange, occurrenceKey, type BuiltCalendar } from '@/lib/calendar';
 import {
@@ -21,6 +23,10 @@ import {
 import { addDays, todayISO } from '@/lib/date';
 import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
+import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
+import { CALENDAR_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '@/lib/nostr/nip52';
+import { publishDraft } from '@/lib/nostr/publish';
+import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import { nextPosition, ranksFor } from '@/lib/tasks';
 import {
   newId,
@@ -139,7 +145,30 @@ function normalizeRecurrence(r: Recurrence): Recurrence {
   return r;
 }
 
+/**
+ * Hook tests render useDaybook without the Nostr/Query providers around it, so
+ * both context hooks may throw. Reading them through a try keeps the local
+ * behaviour identical and simply switches sync off in that environment.
+ */
+function useOptionalUser() {
+  try {
+    return useCurrentUser().user;
+  } catch {
+    return undefined;
+  }
+}
+
+function useOptionalNostr() {
+  try {
+    return useNostr().nostr;
+  } catch {
+    return null;
+  }
+}
+
 export function useDaybook(): Daybook {
+  const user = useOptionalUser();
+  const nostr = useOptionalNostr();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sources, setSources] = useState<IcsSource[]>([]);
   const [manualEvents, setManualEvents] = useState<ManualEvent[]>([]);
@@ -375,14 +404,152 @@ export function useDaybook(): Daybook {
     db.saveCalendar(cal).catch((err) => console.error('daybook: Kalender speichern fehlgeschlagen', err));
   }, []);
 
+  // --- Encrypted publish (NIP-52 / NIP-44) -----------------------------------
+  // Publishing never blocks a mutation: the draft goes out in the background and
+  // falls into the outbox when the relays or the signer are unavailable.
+
+  /** Calendar key, generated and persisted on first use. */
+  const ensureCalendarKey = useCallback(
+    async (calendarId: string): Promise<string | null> => {
+      const calendar = calendars.find((c) => c.id === calendarId);
+      if (!calendar) return null;
+      if (isValidCalendarKey(calendar.key)) return calendar.key;
+      const key = generateCalendarKey();
+      const updated: Calendar = { ...calendar, key, updatedAt: Date.now() };
+      setCalendars((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      await db.saveCalendar(updated);
+      return key;
+    },
+    [calendars],
+  );
+
+  /** Publishes one manual entry; remembers the event id for later deletes. */
+  const publishEventRow = useCallback(
+    (row: ManualEvent) => {
+      if (!user) return;
+      void (async () => {
+        const key = await ensureCalendarKey(row.calendarId ?? DEFAULT_CALENDAR_ID);
+        if (!key) return;
+        const result = await publishDraft(eventToNip52(row, key, user.pubkey));
+        if (result.eventId) {
+          setManualEvents((prev) => {
+            const next = prev.map((e) => (e.id === row.id ? { ...e, nostrId: result.eventId } : e));
+            const stored = next.find((e) => e.id === row.id);
+            if (stored) void db.saveManualEvent(stored);
+            return next;
+          });
+        }
+      })();
+    },
+    [ensureCalendarKey, user],
+  );
+
+  /** Publishes the calendar itself (kind 31924, key self-wrapped). */
+  const publishCalendarRow = useCallback(
+    (calendar: Calendar) => {
+      if (!user) return;
+      void (async () => {
+        const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
+        if (key !== calendar.key) {
+          const withKey: Calendar = { ...calendar, key };
+          setCalendars((prev) => prev.map((c) => (c.id === withKey.id ? withKey : c)));
+          await db.saveCalendar(withKey);
+        }
+        const wrapped = user.signer.nip44
+          ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
+          : undefined;
+        await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
+      })();
+    },
+    [user],
+  );
+
+  /** Publishes a NIP-09 deletion for the given event ids. */
+  const publishDeletion = useCallback(
+    (eventIds: string[], addresses: string[] = []) => {
+      if (!user || (eventIds.length === 0 && addresses.length === 0)) return;
+      void publishDraft(deletionTemplate(eventIds, addresses));
+    },
+    [user],
+  );
+
+  // --- Subscribing to the user's own encrypted data --------------------------
+  // Reads own calendars/events back, decrypts with the calendar keys and caches
+  // them. Only runs while logged in, so local-only use stays network-free.
+  useEffect(() => {
+    if (!user || !nostr) return;
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const round = async () => {
+      try {
+        const localCalendars = (await db.loadCalendars()).map(normalizeCalendar);
+        const keys = new Map(
+          localCalendars.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]),
+        );
+        const snapshot = await fetchOwnData(nostr, user.pubkey, {
+          signal: controller.signal,
+          keyFor: (id) => keys.get(id),
+          unwrapKey: unwrapWithSigner(user.signer, user.pubkey),
+          adoptCalendar: async (partial, key, remoteCreatedAt) => {
+            if (!partial.id) return null;
+            const now = Date.now();
+            const existing = localCalendars.find((c) => c.id === partial.id);
+            if (existing) {
+              // Local wins unless the remote version is newer than our last edit.
+              if ((existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0)) return null;
+              const merged = normalizeCalendar({
+                ...existing,
+                ...partial,
+                key: key ?? existing.key,
+                nostrCreatedAt: remoteCreatedAt,
+                updatedAt: now,
+              });
+              await db.saveCalendar(merged);
+              if (merged.key) keys.set(merged.id, merged.key);
+              return merged;
+            }
+            const created = normalizeCalendar({
+              ...newCalendar(partial.name ?? 'Geteilter Kalender', nextCalendarColor(localCalendars)),
+              ...partial,
+              key,
+              nostrCreatedAt: remoteCreatedAt,
+              createdAt: now,
+              updatedAt: now,
+            });
+            await db.saveCalendar(created);
+            if (created.key) keys.set(created.id, created.key);
+            return created;
+          },
+        });
+        if (cancelled) return;
+        if (snapshot.calendars.length > 0) {
+          setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+        }
+        if (snapshot.events.length > 0) setManualEvents(await db.loadManualEvents());
+      } catch {
+        // Offline or no relay answered — the cache stays as it is.
+      }
+    };
+
+    void round();
+    const timer = window.setInterval(() => void round(), 60_000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [user, nostr]);
+
   const addCalendar = useCallback(
     (input: NewCalendarInput): Calendar => {
       const cal = newCalendar(input.name, input.color || nextCalendarColor(calendars));
       setCalendars((prev) => [...prev, cal]);
       persistCalendar(cal);
+      publishCalendarRow(cal);
       return cal;
     },
-    [calendars, persistCalendar],
+    [calendars, persistCalendar, publishCalendarRow],
   );
 
   const updateCalendar = useCallback(
@@ -392,11 +559,14 @@ export function useDaybook(): Daybook {
           c.id === id ? normalizeCalendar({ ...c, ...patch, updatedAt: Date.now() }) : c,
         );
         const updated = next.find((c) => c.id === id);
-        if (updated) persistCalendar(updated);
+        if (updated) {
+          persistCalendar(updated);
+          publishCalendarRow(updated);
+        }
         return next;
       });
     },
-    [persistCalendar],
+    [persistCalendar, publishCalendarRow],
   );
 
   /** Replaces one calendar's share list and keeps the derived flag in sync. */
@@ -452,6 +622,7 @@ export function useDaybook(): Daybook {
     (id: string) => {
       if (id === DEFAULT_CALENDAR_ID) return;
       const target = DEFAULT_CALENDAR_ID;
+      if (user) publishDeletion([], [`${CALENDAR_KIND}:${user.pubkey}:${id}`]);
       setCalendars((prev) => prev.filter((c) => c.id !== id));
       db.deleteCalendar(id).catch((err) => console.error('daybook: Kalender löschen fehlgeschlagen', err));
       setSources((prev) => {
@@ -478,7 +649,7 @@ export function useDaybook(): Daybook {
         return next;
       });
     },
-    [],
+    [user, publishDeletion],
   );
 
   const persistEvent = useCallback((event: ManualEvent) => {
@@ -504,9 +675,10 @@ export function useDaybook(): Daybook {
       };
       setManualEvents((prev) => [...prev, event]);
       persistEvent(event);
+      publishEventRow(event);
       return event;
     },
-    [persistEvent, calendars],
+    [persistEvent, calendars, publishEventRow],
   );
 
   const updateEvent = useCallback(
@@ -514,17 +686,27 @@ export function useDaybook(): Daybook {
       setManualEvents((prev) => {
         const next = prev.map((e) => (e.id === id ? { ...e, ...patch, updatedAt: Date.now() } : e));
         const updated = next.find((e) => e.id === id);
-        if (updated) persistEvent(updated);
+        if (updated) {
+          persistEvent(updated);
+          publishEventRow(updated);
+        }
         return next;
       });
     },
-    [persistEvent],
+    [persistEvent, publishEventRow],
   );
 
-  const removeEvent = useCallback((id: string) => {
-    setManualEvents((prev) => prev.filter((e) => e.id !== id));
-    db.deleteManualEvent(id).catch((err) => console.error('daybook: Termin löschen fehlgeschlagen', err));
-  }, []);
+  const removeEvent = useCallback(
+    (id: string) => {
+      setManualEvents((prev) => {
+        const removed = prev.find((e) => e.id === id);
+        if (removed?.nostrId) publishDeletion([removed.nostrId]);
+        return prev.filter((e) => e.id !== id);
+      });
+      db.deleteManualEvent(id).catch((err) => console.error('daybook: Termin löschen fehlgeschlagen', err));
+    },
+    [publishDeletion],
+  );
 
   // --- Overrides on imported occurrences -------------------------------------
   // The occurrence identity is `uid#<original start>`: it stays stable when the

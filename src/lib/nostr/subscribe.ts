@@ -1,0 +1,116 @@
+// Reads the user's own encrypted events back from the relays and turns them
+// into local rows. Transport-only: no React, no state — the caller decides how
+// the decrypted rows reach the views.
+import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
+import type { Calendar, ManualEvent } from '../types';
+import { saveManualEvent } from '../db';
+import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
+import { isValidCalendarKey } from './nip44';
+
+export interface SubscribeOptions {
+  signal?: AbortSignal;
+  /** Lookup of the local key for a calendar id. */
+  keyFor: (calendarId: string) => string | undefined;
+  /** Resolves a wrapped calendar key with the user's own signer. */
+  unwrapKey?: (wrapped: string) => Promise<string | null>;
+  /** Creates/updates a calendar row that only exists on the network so far. */
+  adoptCalendar: (partial: Partial<Calendar>, key?: string, createdAt?: number) => Promise<Calendar | null>;
+}
+
+export interface SyncSnapshot {
+  events: ManualEvent[];
+  calendars: Calendar[];
+}
+
+function tagValue(ev: NostrEvent, name: string): string | undefined {
+  return ev.tags.find(([n]) => n === name)?.[1];
+}
+
+/** Whether a kind 5 event of the same batch removes this event. */
+function hasDeletion(batch: NostrEvent[], ev: NostrEvent): boolean {
+  const d = tagValue(ev, 'd');
+  return batch.some(
+    (candidate) =>
+      candidate.kind === 5 &&
+      candidate.tags.some(
+        ([name, value]) => (name === 'e' && value === ev.id) || (name === 'a' && !!d && value.endsWith(`:${d}`)),
+      ),
+  );
+}
+
+/**
+ * One query + decrypt round. Returns the stored rows so the caller can reload
+ * its state. Failures stay local to a single event: one undecryptable row must
+ * not drop the rest of the round.
+ */
+export async function fetchOwnData(
+  nostr: NPool,
+  pubkey: string,
+  opts: SubscribeOptions,
+): Promise<SyncSnapshot> {
+  const batch = await nostr.query(
+    [
+      { kinds: [CALENDAR_KIND], authors: [pubkey] },
+      { kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], authors: [pubkey] },
+    ],
+    { signal: opts.signal },
+  );
+
+  const keys = new Map<string, string>();
+  const calendars: Calendar[] = [];
+
+  // Calendars first: their keys unlock this round's events.
+  for (const ev of batch) {
+    if (ev.kind !== CALENDAR_KIND) continue;
+    if (hasDeletion(batch, ev)) continue;
+    const id = tagValue(ev, 'd');
+    if (!id) continue;
+    let key = opts.keyFor(id);
+    if (!key) {
+      const wrapped = tagValue(ev, 'key_self');
+      const unwrapped = wrapped && opts.unwrapKey ? await opts.unwrapKey(wrapped) : null;
+      if (isValidCalendarKey(unwrapped)) key = unwrapped;
+    }
+    if (key) keys.set(id, key);
+    const adopted = await opts.adoptCalendar(parseNip52Calendar(ev, key) ?? {}, key, ev.created_at);
+    if (adopted) calendars.push(adopted);
+  }
+
+  const stored: ManualEvent[] = [];
+  for (const ev of batch) {
+    if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
+    if (hasDeletion(batch, ev)) continue;
+    const id = tagValue(ev, 'd');
+    if (!id) continue;
+    const calendarRef = tagValue(ev, 'a');
+    const calendarId = calendarRef?.split(':')[2];
+    const key = calendarId ? (keys.get(calendarId) ?? opts.keyFor(calendarId)) : undefined;
+    const row = parseNip52(ev, key);
+    if (!row) continue;
+    const storedRow: ManualEvent = {
+      ...row,
+      id,
+      calendarId: calendarId ?? row.calendarId,
+      createdAt: ev.created_at * 1000,
+      updatedAt: ev.created_at * 1000,
+      nostrId: ev.id,
+      nostrCreatedAt: ev.created_at,
+    };
+    await saveManualEvent(storedRow);
+    stored.push(storedRow);
+  }
+
+  return { events: stored, calendars };
+}
+
+/** NIP-44 self-decrypt through the user's signer. */
+export function unwrapWithSigner(signer: NostrSigner | undefined, pubkey: string) {
+  return async (wrapped: string): Promise<string | null> => {
+    if (!signer?.nip44) return null;
+    try {
+      return await signer.nip44.decrypt(pubkey, wrapped);
+    } catch {
+      return null;
+    }
+  };
+}

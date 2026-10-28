@@ -7,8 +7,11 @@ import * as db from '../db';
 import { Outbox, describeQueue, type FlushResult, type OutboxEntry } from './outbox';
 import type { EventDraft } from './nip52';
 
-/** Signs and publishes one draft. Installed by the sync engine while logged in. */
-export type Sender = (draft: EventDraft) => Promise<void>;
+/**
+ * Signs and publishes one draft; resolves with the published event id when the
+ * transport knows it. Installed by the sync engine while a user is logged in.
+ */
+export type Sender = (draft: EventDraft) => Promise<string | void>;
 
 let sender: Sender | null = null;
 let outbox: Outbox | null = null;
@@ -47,21 +50,27 @@ export function hasSender(): boolean {
 
 export type PublishOutcome = 'sent' | 'queued' | 'local-only';
 
+export interface PublishResult {
+  outcome: PublishOutcome;
+  /** The published event id, when the transport returned one. */
+  eventId?: string;
+}
+
 /**
  * Publishes a draft, or queues it when the relays/signer fail. Without a sender
  * (logged out) the draft is local-only and is not queued — local calendars keep
  * working exactly as before.
  */
-export async function publishDraft(draft: EventDraft): Promise<PublishOutcome> {
-  if (!sender) return 'local-only';
+export async function publishDraft(draft: EventDraft): Promise<PublishResult> {
+  if (!sender) return { outcome: 'local-only' };
   try {
-    await sender(draft);
+    const eventId = await sender(draft);
     notify();
-    return 'sent';
+    return { outcome: 'sent', eventId: typeof eventId === 'string' ? eventId : undefined };
   } catch {
     await outboxInstance().add(draft);
     notify();
-    return 'queued';
+    return { outcome: 'queued' };
   }
 }
 

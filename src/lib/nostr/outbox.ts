@@ -121,7 +121,7 @@ export class Outbox {
     return Math.min(...entries.map((entry) => entry.nextAttemptAt));
   }
 
-  async flush(send: (draft: EventDraft) => Promise<void>): Promise<FlushResult> {
+  async flush(send: (draft: EventDraft) => Promise<unknown>): Promise<FlushResult> {
     const entries = await this.pending();
     let sent = 0;
     let failed = 0;
@@ -129,7 +129,9 @@ export class Outbox {
       if (sent + failed >= 20) break; // one burst per pass
       if (!isReady(entry, this.now())) continue;
       try {
-        await send(entry);
+        // A copy: signers mutate the draft (finalizeEvent writes id/pubkey/sig),
+        // which would otherwise overwrite the queue's own id.
+        await send({ kind: entry.kind, tags: entry.tags, content: entry.content, created_at: entry.created_at });
         await this.store.remove(entry.id);
         sent += 1;
       } catch (error) {

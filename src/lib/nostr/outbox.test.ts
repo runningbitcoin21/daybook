@@ -134,6 +134,20 @@ describe('Outbox', () => {
     expect(seen).toEqual(['first', 'second']);
   });
 
+  it('survives a signer that mutates the draft (id pollution)', async () => {
+    const store = memoryStore();
+    const queue = new Outbox(store, { now: () => 1000 });
+    await queue.add(draft());
+    const queueId = [...store.rows.keys()][0];
+    const send = vi.fn(async (entry: EventDraft) => {
+      Object.assign(entry, { id: 'signierte-id', pubkey: 'abc', sig: 'def' });
+    });
+    expect((await queue.flush(send)).sent).toBe(1);
+    // The entry is gone under its OWN id, not the signed event id.
+    expect(store.rows.has(queueId)).toBe(false);
+    expect(store.rows.size).toBe(0);
+  });
+
   it('retryNow makes a backed-off entry due again', async () => {
     const store = memoryStore();
     let now = 1000;

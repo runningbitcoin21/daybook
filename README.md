@@ -1,6 +1,8 @@
 # Daybook
 
-Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
+Private Kalender- und Aufgaben-App, lokal zuerst. Kalender und Termine werden
+optional **verschlüsselt** über Nostr gesichert (NIP-52 + NIP-44), Aufgaben
+bleiben lokal.
 
 - **Navigation:** vier Tabs — Kalender, Aufgaben, Kontakte, Einstellungen (Sidebar auf
   Desktop, Tab-Leiste auf dem Handy). Einstellungen sind ein Tab, kein Overlay mehr.
@@ -40,7 +42,24 @@ Private Kalender- und Aufgaben-App (lokal, kein Nostr-Publish).
   Transport folgt mit der Sync-Stufe (der Dialog sagt das ehrlich).
 - **Migration:** Bestandsdaten (Termine, Quellen, eigene Termine ohne Kalender) landen beim
   ersten Start im Standard-Kalender „Privat“ (dunkel, nicht geteilt); idempotent.
-- **Persistenz:** IndexedDB (DB v4, Stores tasks/sources/contacts/events/calendars; Fallback:
+- **Konto (Stufe 2):** Anmeldung über den Header (nsec-Paste, NIP-07-Browser-
+  Erweiterung, NIP-46). Ohne Anmeldung bleibt alles rein lokal. NIP-46 ist der
+  Browser-Weg für **Amber** als Remote-Signer: in Amber „Verbindung
+  anfordern“/`bunker://` bzw. den `nostrconnect://`-QR-Code im Anmeldedialog
+  bestätigen — Amber signiert dann jedes Event, ohne den Schlüssel an den
+  Browser zu geben (NIP-55-Intents brauchen dagegen eine native App).
+- **Verschlüsselte Sicherung:** jeder Kalender hat einen zufälligen 32-Byte-
+  Schlüssel; der Event-Inhalt geht NIP-44-verschlüsselt (Self-Encryption mit
+  diesem Schlüssel) an deine Write-Relays, signiert mit deinem Konto. Der
+  Schlüssel des Kalenders selbst reist im kind-31924-Event NIP-44-verschlüsselt
+  an die eigene Pubkey — ein zweites eigenes Gerät kann ihn entschlüsseln.
+  Auf Relays stehen nur Struktur-Tags (kind, `d`, `start`, `end`, `start_tzid`,
+  `title`, `t`) im Klartext, Beschreibung/Ort/Kategorie liegen im Ciphertext.
+- **Offline-Outbox:** fehlgeschlagene Publishes landen in einer Queue, werden
+  mit wachsendem Abstand wiederholt (auch nach Reload) und blockieren die UI
+  nie. Der Verbindungsstatus steht im Header; bei Wartendem gibt es „jetzt
+  senden“.
+- **Persistenz:** IndexedDB (DB v6, Stores tasks/sources/contacts/events/calendars/outbox; Fallback:
   In-Memory, falls IndexedDB fehlt). Reload-fest.
 
 ## Entwicklung

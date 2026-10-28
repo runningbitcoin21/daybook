@@ -1,0 +1,107 @@
+// Publishes encrypted drafts and drains the outbox. One instance per app (see
+// SyncStatus): it installs the relay sender while a user is logged in and clears
+// it at logout, so local-only use keeps working untouched.
+import { useCallback, useEffect, useState } from 'react';
+import { useNostr } from '@nostrify/react';
+import { useCurrentUser } from '@/hooks/useCurrentUser';
+import { flushOutbox, pendingEntries, retryOutboxNow, setSender, subscribe } from '@/lib/nostr/publish';
+import type { OutboxEntry } from '@/lib/nostr/outbox';
+
+/** How often a due outbox entry is retried while the tab stays open. */
+const RETRY_INTERVAL_MS = 20_000;
+
+export type SyncStatus = 'local' | 'ok' | 'offline' | 'pending' | 'error';
+
+export interface SyncEngine {
+  status: SyncStatus;
+  pending: number;
+  lastError: string | null;
+  retryNow: () => void;
+}
+
+export function useSyncEngine(): SyncEngine {
+  const { nostr } = useNostr();
+  const { user } = useCurrentUser();
+  const [entries, setEntries] = useState<OutboxEntry[]>([]);
+  const [online, setOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+  );
+  const [, setBusy] = useState(false);
+  const [lastError, setLastError] = useState<string | null>(null);
+
+  const refresh = useCallback(() => {
+    pendingEntries()
+      .then(setEntries)
+      .catch(() => setEntries([]));
+  }, []);
+
+  // Sender: sign with the user's signer, publish to the write relays.
+  useEffect(() => {
+    if (!user) {
+      setSender(null);
+      return;
+    }
+    setSender(async (draft) => {
+      const event = await user.signer.signEvent({ ...draft });
+      await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
+      return event.id;
+    });
+    return () => setSender(null);
+  }, [user, nostr]);
+
+  useEffect(() => {
+    refresh();
+    return subscribe(refresh);
+  }, [refresh]);
+
+  // Connectivity: the retry loop only runs while something is queued.
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user || !online || entries.length === 0) return;
+    const timer = window.setInterval(() => {
+      setBusy(true);
+      flushOutbox()
+        .then((result) => {
+          if (result && result.failed > 0) setLastError('Senden fehlgeschlagen');
+          else setLastError(null);
+        })
+        .catch(() => setLastError('Senden fehlgeschlagen'))
+        .finally(() => setBusy(false));
+    }, RETRY_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [user, online, entries.length]);
+
+  // A fresh login retries what piled up while logged out.
+  useEffect(() => {
+    if (!user || !online) return;
+    flushOutbox().catch(() => undefined);
+  }, [user, online]);
+
+  const retryNow = useCallback(() => {
+    retryOutboxNow()
+      .then(() => flushOutbox())
+      .then((result) => setLastError(result && result.failed > 0 ? 'Senden fehlgeschlagen' : null))
+      .catch(() => setLastError('Senden fehlgeschlagen'));
+  }, []);
+
+  // "pending" is a waiting state, not a failure: entries only ever leave the
+  // queue after a successful publish.
+  let status: SyncStatus;
+  if (!user) status = 'local';
+  else if (!online) status = 'offline';
+  else if (entries.length > 0) status = 'pending';
+  else if (lastError) status = 'error';
+  else status = 'ok';
+
+  return { status, pending: entries.length, lastError, retryNow };
+}

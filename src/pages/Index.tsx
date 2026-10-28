@@ -9,6 +9,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
+import { LoginArea } from '@/components/auth/LoginArea';
 import { CalendarDialog, type CalendarDraft } from '@/components/daybook/CalendarDialog';
 import { CalendarList } from '@/components/daybook/CalendarList';
 import { ContactsPanel } from '@/components/daybook/ContactsPanel';
@@ -18,6 +19,7 @@ import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
+import { SyncStatus } from '@/components/daybook/SyncStatus';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { SettingsPanel } from '@/components/SettingsPanel';
@@ -346,7 +348,7 @@ const Index = () => {
           <div className="mt-auto border-t border-border/60 pt-4">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
               <Lock className="size-3" aria-hidden="true" />
-              Nur auf diesem Gerät
+              Lokal, verschlüsselt auf Nostr
             </span>
           </div>
         </aside>
@@ -374,6 +376,7 @@ const Index = () => {
                     <div className="pb-6">{calendarList}</div>
                   </SheetContent>
                 </Sheet>
+                <SyncStatus />
                 <IcsControls
                   sources={daybook.sources}
                   taskCount={daybook.tasks.length}
@@ -381,6 +384,7 @@ const Index = () => {
                   onRemoveSource={daybook.removeSource}
                   onExport={handleExport}
                 />
+                <LoginArea className="max-w-48" />
               </div>
             </div>
           </header>

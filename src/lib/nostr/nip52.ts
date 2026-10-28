@@ -34,6 +34,9 @@ export interface EventDraft {
   created_at: number;
 }
 
+/** Self-wrapped calendar key tag: NIP-44 to the user's own pubkey. */
+export const WRAPPED_KEY_TAG = 'key_self';
+
 /** Shape of the encrypted event body. `v` lets a later stage migrate. */
 interface EventPayload {
   v: 1;
@@ -185,12 +188,23 @@ export function parseNip52(
   };
 }
 
-/** Calendar → unsigned kind 31924 event (participants prepared, still empty). */
-export function calendarToNip52(calendar: Calendar, key: string, pubkey: string): EventDraft {
+/**
+ * Calendar → unsigned kind 31924 event. Participants are still empty (stage 3
+ * fills them); the calendar key itself travels NIP-44-wrapped to the user's own
+ * pubkey in a `key_self` tag, so a second device of the same person can read the
+ * calendar without a gift wrap.
+ */
+export function calendarToNip52(
+  calendar: Calendar,
+  key: string,
+  pubkey: string,
+  selfWrappedKey?: string,
+): EventDraft {
   const tags: string[][] = [
     ['d', calendar.id],
     ['title', calendar.name],
   ];
+  if (selfWrappedKey) tags.push([WRAPPED_KEY_TAG, selfWrappedKey]);
   // Stage 3 fills this: one `p` tag per invited member.
   for (const share of calendar.sharedWith) tags.push(['p', share.pubkey]);
   tags.push(['alt', `Kalender: ${calendar.name}`]);
@@ -204,7 +218,10 @@ export function calendarToNip52(calendar: Calendar, key: string, pubkey: string)
 }
 
 /** kind 31924 → partial calendar. Null when the id is missing. */
-export function parseNip52Calendar(ev: NostrEvent | EventDraft, key?: string): Partial<Calendar> | null {
+export function parseNip52Calendar(
+  ev: NostrEvent | EventDraft,
+  key?: string,
+): (Partial<Calendar> & { wrappedKey?: string }) | null {
   if (ev.kind !== CALENDAR_KIND) return null;
   const id = tagValue(ev.tags, 'd');
   if (!id) return null;
@@ -223,14 +240,15 @@ export function parseNip52Calendar(ev: NostrEvent | EventDraft, key?: string): P
     id,
     name: name ?? tagValue(ev.tags, 'title') ?? id,
     sharedWith: participants.map((pubkey) => ({ pubkey, role: 'read' as const })),
+    wrappedKey: tagValue(ev.tags, WRAPPED_KEY_TAG),
   };
 }
 
-/** kind 5 pointing at the given event ids. */
-export function deletionTemplate(eventIds: string[]): EventDraft {
+/** kind 5 pointing at the given event ids (and/or `kind:pubkey:d` addresses). */
+export function deletionTemplate(eventIds: string[], addresses: string[] = []): EventDraft {
   return {
     kind: DELETION_KIND,
-    tags: eventIds.map((id) => ['e', id]),
+    tags: [...eventIds.map((id): string[] => ['e', id]), ...addresses.map((a): string[] => ['a', a])],
     content: '',
     created_at: Math.floor(Date.now() / 1000),
   };
