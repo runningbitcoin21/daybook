@@ -22,6 +22,11 @@ const TYPE_WORDS = new Set([
   'ganztagige',
   'ganztagiger',
   'ganztagiges',
+  'ganztagstermin',
+  'ganztagstermine',
+  'ganztagsterminen',
+  'mehrtagstermin',
+  'mehrtagstermine',
   'kalendereintrag',
   'kalendereintrage',
   'kalendereintrags',
@@ -33,6 +38,9 @@ const TYPE_WORDS = new Set([
   'ereignis',
   'eintrag',
 ]);
+
+/** Compound/derived forms too regular for the list (ganztags…, wiederhol…). */
+const TYPE_PATTERN = /^(?:ganztag\w*|mehrtag\w*|wiederhol\w*|termin\w*|serientermin\w*|kalendereintrag\w*)$/;
 
 /** Lowercase and fold German umlauts so "Ganztägig" matches its plain form. */
 function normalise(text: string): string {
@@ -55,7 +63,7 @@ export function isTypeWordText(text: string | null | undefined): boolean {
     .split(/[^a-z]+/)
     .filter(Boolean);
   if (words.length === 0) return false;
-  return words.every((word) => TYPE_WORDS.has(word));
+  return words.every((word) => TYPE_WORDS.has(word) || TYPE_PATTERN.test(word));
 }
 
 /** `text` when it says something beyond the entry type, otherwise undefined. */

@@ -13,6 +13,12 @@ describe('isTypeWordText', () => {
     'Serientermin · Ganztägig',
     '  Termin  ',
     'Termin (wiederkehrend)',
+    'Serientermin… Ganztagstermin…',
+    'Ganztagstermin',
+    'ganztagstermine',
+    'Mehrtagstermin',
+    'Serientermine, ganztags',
+    'Wiederholung',
   ])('recognises boilerplate: %s', (text) => {
     expect(isTypeWordText(text)).toBe(true);
   });
