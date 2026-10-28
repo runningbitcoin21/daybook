@@ -458,7 +458,16 @@ export function useDaybook(): Daybook {
         const wrapped = user.signer.nip44
           ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
           : undefined;
-        await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
+        const result = await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
+        if (result.outcome === 'sent' || result.outcome === 'queued') {
+          const stamped = Math.floor(Date.now() / 1000);
+          setCalendars((prev) => {
+            const next = prev.map((c) => (c.id === calendar.id ? { ...c, nostrCreatedAt: stamped } : c));
+            const stored = next.find((c) => c.id === calendar.id);
+            if (stored) void db.saveCalendar(stored);
+            return next;
+          });
+        }
       })();
     },
     [user],
@@ -472,6 +481,17 @@ export function useDaybook(): Daybook {
     },
     [user],
   );
+
+  // A fresh login backs up calendars that were never published (the key is
+  // generated here, i.e. before the first event needs it).
+  useEffect(() => {
+    if (!user || !ready) return;
+    for (const calendar of calendars) {
+      if (calendar.nostrCreatedAt === undefined) publishCalendarRow(calendar);
+    }
+    // Only on login: later edits publish through updateCalendar already.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.pubkey, ready]);
 
   // --- Subscribing to the user's own encrypted data --------------------------
   // Reads own calendars/events back, decrypts with the calendar keys and caches
