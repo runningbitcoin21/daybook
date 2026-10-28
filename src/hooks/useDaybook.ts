@@ -444,6 +444,17 @@ export function useDaybook(): Daybook {
     [calendars],
   );
 
+  /**
+   * Address owner of a calendar. In a received calendar events still point at
+   * the OWNER's address (`a` tag), otherwise the owner (and every other member)
+   * would never find entries the guest wrote — the reader queries that address.
+   */
+  const addressOwner = useCallback(
+    (calendarId: string | undefined) =>
+      calendars.find((c) => c.id === calendarId)?.sharedFrom ?? user?.pubkey,
+    [calendars, user],
+  );
+
   /** Publishes one manual entry; remembers the event id for later deletes. */
   const publishEventRow = useCallback(
     (row: ManualEvent) => {
@@ -451,7 +462,9 @@ export function useDaybook(): Daybook {
       void (async () => {
         const key = await ensureCalendarKey(row.calendarId ?? DEFAULT_CALENDAR_ID);
         if (!key) return;
-        const result = await publishDraft(eventToNip52(row, key, user.pubkey));
+        const owner = addressOwner(row.calendarId) ?? user.pubkey;
+        const result = await publishDraft(eventToNip52(row, key, owner));
+
         if (result.eventId) {
           setManualEvents((prev) => {
             const next = prev.map((e) => (e.id === row.id ? { ...e, nostrId: result.eventId } : e));
@@ -462,7 +475,7 @@ export function useDaybook(): Daybook {
         }
       })();
     },
-    [ensureCalendarKey, user],
+    [ensureCalendarKey, user, addressOwner],
   );
 
   /** Publishes the calendar itself (kind 31924, key self-wrapped). */
@@ -615,8 +628,12 @@ export function useDaybook(): Daybook {
         setInvites(storedInvites);
         setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
 
-        // --- Events and updates of calendars shared with us ----------------
-        const sharedCalendars = (await db.loadCalendars()).map(normalizeCalendar).filter(isReceivedCalendar);
+        // --- Events and updates of shared calendars ------------------------
+        // Own calendars that are shared too: the other side's entries have to
+        // arrive here just the same.
+        const sharedCalendars = (await db.loadCalendars())
+          .map(normalizeCalendar)
+          .filter((c) => isReceivedCalendar(c) || c.sharedWith.length > 0);
         if (sharedCalendars.length > 0) {
           const outgoing = await fetchSharedData(nostr, user.pubkey, {
             signal: controller.signal,
@@ -756,13 +773,13 @@ export function useDaybook(): Daybook {
         // Re-encrypt every entry of this calendar with the new key.
         if (user) {
           for (const row of manualEvents.filter((e) => e.calendarId === id)) {
-            await publishDraft(eventToNip52(row, key, user.pubkey));
+            await publishDraft(eventToNip52(row, key, addressOwner(id) ?? user.pubkey));
           }
         }
         for (const share of remaining) await sendInvite(next, share.pubkey, share.role);
       })();
     },
-    [calendars, manualEvents, persistCalendar, publishCalendarRow, sendInvite, user],
+    [calendars, manualEvents, persistCalendar, publishCalendarRow, sendInvite, user, addressOwner],
   );
 
   const canWrite = useCallback(

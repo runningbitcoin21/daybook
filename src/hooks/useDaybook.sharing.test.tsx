@@ -49,18 +49,16 @@ const pool = {
 vi.mock('@nostrify/react', () => ({ useNostr: () => ({ nostr: pool }) }));
 
 const guestSigner = signerFrom(GUEST_SK);
-vi.mock('@/hooks/useCurrentUser', () => ({
-  useCurrentUser: () => ({
-    user: {
-      pubkey: GUEST,
-      signer: {
-        getPublicKey: guestSigner.getPublicKey,
-        nip44: guestSigner.nip44,
-        signEvent: guestSigner.signEvent,
-      },
-    },
-  }),
-}));
+const USER = {
+  pubkey: GUEST,
+  signer: {
+    getPublicKey: guestSigner.getPublicKey,
+    nip44: guestSigner.nip44,
+    signEvent: guestSigner.signEvent,
+  },
+};
+// Stable object: a new one per render would re-run the sync effect endlessly.
+vi.mock('@/hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: USER }) }));
 
 const { useDaybook } = await import('./useDaybook');
 const { useSyncEngine } = await import('./useSyncEngine');
@@ -186,7 +184,9 @@ describe('rights of a received calendar', () => {
       const ev = published.find((e) => e.kind === EVENT_DATE_KIND);
       expect(ev).toBeDefined();
       expect(ev?.pubkey).toBe(GUEST);
-      expect(ev?.tags).toContainEqual(['a', `${CALENDAR_KIND}:${GUEST}:cal-freund`]);
+      // The `a` tag keeps pointing at the OWNER address, otherwise nobody else
+      // would find the guest's entry.
+      expect(ev?.tags).toContainEqual(['a', `${CALENDAR_KIND}:${OWNER}:cal-freund`]);
     });
   });
 
@@ -221,6 +221,58 @@ describe('rights of a received calendar', () => {
     );
   });
 });
+
+  it('takes up entries another member writes into my shared calendar', async () => {
+    // We own the calendar and shared it with FRIEND; FRIEND writes an entry.
+    await db.saveCalendar({
+      ...receivedCalendar({ sharedFrom: undefined, role: undefined }),
+      id: 'cal-eigen',
+      sharedWith: [{ pubkey: FRIEND, role: 'write', status: 'accepted' }],
+    });
+    relayEvents.push(
+      finalizeEvent(
+        {
+          kind: EVENT_DATE_KIND,
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [
+            ['d', 'gast-1'],
+            ['start', '2026-11-04'],
+            ['title', 'Von der Freundin'],
+            ['a', `${CALENDAR_KIND}:${GUEST}:cal-eigen`],
+          ],
+          content: '',
+        },
+        FRIEND_SK,
+      ),
+    );
+
+    const { result } = await ready();
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(result.current.d.calendar.events.filter((e) => e.title === 'Von der Freundin')).toHaveLength(1);
+    // A stranger cannot smuggle an entry into it.
+    relayEvents.push(
+      finalizeEvent(
+        {
+          kind: EVENT_DATE_KIND,
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [
+            ['d', 'fremd-1'],
+            ['start', '2026-11-05'],
+            ['title', 'Fremd'],
+            ['a', `${CALENDAR_KIND}:${GUEST}:cal-eigen`],
+          ],
+          content: '',
+        },
+        generateSecretKey(),
+      ),
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(result.current.d.calendar.events.some((e) => e.title === 'Fremd')).toBe(false);
+  });
+
+
 
 describe('removing a person', () => {
   it('rotates the key, re-wraps to the remaining person and drops the p tag', async () => {

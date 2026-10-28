@@ -12,6 +12,7 @@
 import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
 import type { Calendar, CalendarInvite, ManualEvent } from '../types';
 import * as db from '../db';
+import { isReceivedCalendar } from '../calendars';
 import { isValidCalendarKey } from './nip44';
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { unwrapWrap, type WrapSigner } from './wrap';
@@ -93,11 +94,14 @@ export async function fetchSharedData(
   ownPubkey: string,
   opts: SharedDataOptions,
 ): Promise<{ calendars: Calendar[]; events: ManualEvent[] }> {
-  const shared = opts.calendars.filter((c) => c.sharedFrom);
+  // Received calendars AND own calendars that are shared: both may carry
+  // entries by other people.
+  const shared = opts.calendars.filter((c) => c.sharedFrom || c.sharedWith.length > 0);
   if (shared.length === 0) return { calendars: [], events: [] };
 
-  const addresses = shared.map((c) => `${CALENDAR_KIND}:${c.sharedFrom}:${c.id}`);
-  const owners = [...new Set(shared.map((c) => c.sharedFrom as string))];
+  const ownerOf = (c: Calendar) => c.sharedFrom ?? ownPubkey;
+  const addresses = shared.map((c) => `${CALENDAR_KIND}:${ownerOf(c)}:${c.id}`);
+  const owners = [...new Set(shared.filter(isReceivedCalendar).map((c) => c.sharedFrom as string))];
 
   const batch = await nostr.query(
     [
@@ -144,6 +148,10 @@ export async function fetchSharedData(
     if (!d || !calendarId) continue;
     const calendar = shared.find((c) => c.id === calendarId);
     if (!calendar) continue;
+
+    // Only members may write into a calendar (the p tags / our share list).
+    const allowed = new Set([ownerOf(calendar), ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]);
+    if (!allowed.has(ev.pubkey)) continue;
 
     const previous = existing.get(d);
     if (previous) {
