@@ -29,10 +29,11 @@ export function AgendaEventRow({
   onEditEvent,
   onRemoveEvent,
 }: AgendaEventRowProps) {
-  // Boilerplate descriptions ("Serientermin", "Ganztägig", …) only repeat the
-  // entry type — the row shows them only when they say something real.
+  // Boilerplate locations ("Termin", "Ganztägig", …) only repeat the entry
+  // type — the row shows a location only when it says something real.
+  // Descriptions stay off the row entirely (they made the row taller and often
+  // carried boilerplate); they remain in the edit dialog.
   const location = contentText(event.location);
-  const description = contentText(event.description);
 
   return (
     <li
@@ -64,9 +65,6 @@ export function AgendaEventRow({
         ) : null}
         {location ? (
           <span className="block truncate text-xs text-muted-foreground">{location}</span>
-        ) : null}
-        {description ? (
-          <span className="block truncate text-xs text-muted-foreground">{description}</span>
         ) : null}
       </span>
       {event.manual ? (

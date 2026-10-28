@@ -177,7 +177,7 @@ describe('agenda of the selected day', () => {
     expect(within(row).queryByText('ganztägig')).toBeNull();
   });
 
-  it('hides type-word descriptions and locations, keeps real ones', () => {
+  it('hides descriptions on the row and filters type-word locations', () => {
     renderMonth({
       selectedDay: '2026-10-29',
       events: [
@@ -205,14 +205,14 @@ describe('agenda of the selected day', () => {
 
     const rows = within(screen.getByLabelText('Agenda')).getAllByTestId('agenda-event');
     expect(rows).toHaveLength(3);
-    // Pure type words: nothing under the title.
+    // Type-word locations never show; descriptions show nowhere on the row.
     for (const row of rows.slice(0, 2)) {
       expect(within(row).queryByText('Serientermin')).toBeNull();
       expect(within(row).queryByText('Termin')).toBeNull();
       expect(within(row).queryByText('Serientermin · Ganztägig')).toBeNull();
     }
-    // A real description and location survive.
-    expect(within(rows[2]).getByText('Unterlagen mitbringen')).toBeInTheDocument();
+    // Real description is also suppressed on the row; the real location stays.
+    expect(within(rows[2]).queryByText('Unterlagen mitbringen')).toBeNull();
     expect(within(rows[2]).getByText('Praxis Nord')).toBeInTheDocument();
   });
 
