@@ -35,9 +35,30 @@ Kalender (31924):
 
 - `d` (Pflicht) — Kalender-ID
 - `title` — Klartext-Fallback
-- `p` — Teilnehmer (Stufe 3, derzeit leer)
+- `p` — eine Zeile je eingeladener Pubkey (wer Zugang hat)
 - `key_self` — Kalenderschlüssel, NIP-44-verschlüsselt an die eigene Pubkey
 - `alt`
+
+## Gift Wraps (kind 1059, NIP-59)
+
+Die Schlüsselverteilung läuft ausschließlich über Gift Wraps:
+
+```
+rumor (kind 14, unsigniert)  = Einladungs-JSON an den Empfänger
+  → NIP-44 an den Empfänger, signiert vom Einladenden   (seal, kind 13)
+  → NIP-44 an den Empfänger, signiert von Wegwerf-Key   (wrap, kind 1059, p = Empfänger)
+```
+
+- Der Umschlag ist für Relays anonym: Absender und Inhalt stecken erst hinter
+  der zweiten Ebene; die Signatur des Seals beweist dem Empfänger die Herkunft.
+- Der Empfänger prüft beim Entpacken: `p`-Tag = eigene Pubkey, Wrap-Signatur,
+  Seal-Signatur, `rumor.pubkey === seal.pubkey`.
+- Payload: `{ v:1, type:"invite", calendarId, calendarName, key, role }` bzw.
+  `{ v:1, type:"ack", calendarId, role }` als Antwort auf eine Annahme.
+- Einladungen werden unter der Wrap-ID abgelegt (idempotent, abgelehnte bleiben
+  als `declined` liegen); erst „Annehmen“ legt den Kalender lokal an.
+- Rollenwechsel = neuer Wrap mit derselben Kalender-ID. Entfernen = neuer
+  Kalenderschlüssel, alle Termine neu verschlüsselt, 31924 ohne `p` der Person.
 
 ## Verschlüsselter Inhalt
 
@@ -52,11 +73,31 @@ Kalender-Payload: `{ "v": 1, "name" }`
 `v` erlaubt spätere Migrationen. Leser ohne Schlüssel fallen auf die
 Klartext-Tags zurück (Titel, Zeiten) statt das Event zu verlieren.
 
+## Mehrere Schreiber und Konfliktregel
+
+In „lesen + schreiben“-Kalendern publiziert jeder Teilnehmer mit **eigener**
+Signatur; das `a`-Tag trägt dabei die Pubkey des jeweiligen Autors, das `d`-Tag
+bleibt die Record-ID. Beim Einlesen gewinnt **das neuere `created_at`**:
+Ein eingehendes Event ersetzt eine lokale Zeile nur, wenn es neuer ist als der
+bekannte Netzstand (`nostrCreatedAt`) bzw. die letzte lokale Änderung. Das ist
+bewusst grob (letzter Schreiber gewinnt je Feld-Satz, keine Merge-Semantik) und
+in der UI nirgends erklärt.
+
+Nach einer Schlüsselrotation werden alle Termine des Kalenders vom Rotierenden
+neu verschlüsselt und publiziert (damit der Entfernte sie nicht mehr lesen
+kann). Termine anderer Autoren wechseln dabei auf die Signatur des Rotierenden.
+
 ## Grenzen (bewusst)
 
 - Der Klartext-Anteil verrät Metadaten: Titel, Kategorien, Zeitfenster,
   Event-Anzahl und Kalendername.
 - Der Kalenderschlüssel liegt lokal in IndexedDB (Klartext), wie der nsec im
   localStorage — XSS bleibt das Hauptrisiko.
-- Teilen (Stufe 3) verteilt den Kalenderschlüssel per NIP-59-Gift-Wrap an
-  eingeladene npubs; die `p`-Tags sind dafür vorbereitet.
+- Jeder mit dem Schlüssel (auch ein Entfernter, für die Zeit vor der Rotation)
+  kann alte Termine entschlüsseln; Rotation wirkt ab dem Moment, in dem die neu
+  verschlüsselten Events die Relays erreicht haben.
+- Der Einladende signiert das 31924 beim Einladen neu, der Empfänger beim Login
+  ebenfalls (fürs eigene Zweitgerät) — es existieren also zwei Adressen
+  (`a`-Tag) desselben Kalenders. Der Empfänger liest die Owner-Adresse.
+- Termine importierter ICS-Quellen werden **nicht** publiziert (nur eigene
+  Termine); ein geteilter Kalender enthält daher nur manuell angelegte Termine.

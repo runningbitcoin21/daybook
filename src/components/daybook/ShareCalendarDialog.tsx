@@ -86,7 +86,8 @@ export function ShareCalendarDialog({
           </DialogTitle>
           <DialogDescription>
             Termine dieses Kalenders für eine andere Person freigeben. Aufgaben bleiben bei dir
-            auf dem Gerät.
+            auf dem Gerät. Die Person braucht Daybook und muss angemeldet sein — der Schlüssel
+            geht als Gift-Wrap an ihre npub.
           </DialogDescription>
         </DialogHeader>
 

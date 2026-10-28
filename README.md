@@ -36,10 +36,20 @@ bleiben lokal.
   Termine wählen im Dialog einen Kalender.
   Löschen eines Kalenders verschiebt seine Termine nach „Privat“ (nichts geht verloren).
   Jeder ICS-Import legt einen eigenen Kalender an (Name aus `X-WR-CALNAME`, sonst Dateiname).
-- **Teilen:** Jeder Kalender hat einen Teilen-Einstieg (Zeile + Dialog), der einen
-  Freigabe-Dialog öffnet: npub der Person, Rolle „nur lesen“ / „lesen + schreiben“, Liste der
-  Geteilten mit Entfernen. `sharedWith` wird persistiert und `shared` daraus abgeleitet; der
-  Transport folgt mit der Sync-Stufe (der Dialog sagt das ehrlich).
+- **Teilen (Stufe 3, live):** Jeder Kalender hat einen Teilen-Einstieg (Zeile + Dialog):
+  npub der Person, Rolle „nur lesen“ / „lesen + schreiben“. Der Kalenderschlüssel geht als
+  NIP-59-Gift-Wrap (kind 1059) an die Person — der Umschlag verrät Relay-seitig weder Absender
+  noch Inhalt; im Wrap stecken nur Kalender-ID, Name, Schlüssel, Rolle. Ein Rollenwechsel
+  schickt den Schlüssel erneut. Entfernen **rotiert** den Schlüssel: 31924 ohne den `p`-Tag der
+  Person, alle Termine neu verschlüsselt und publiziert, neuer Wrap an alle Verbleibenden.
+  Der Dialog zeigt je Person „eingeladen“ / „akzeptiert“ (Ack-Wrap der Gegenseite).
+- **Empfangene Freigaben:** Ein Abo auf eigene Gift Wraps zeigt offene Einladungen in der
+  Kalenderliste („geteilt von npub…“, Rolle) mit Annehmen/Ablehnen. Annehmen übernimmt den
+  Kalender, entschlüsselt seine Termine in den Cache und schickt dem Besitzer ein Ack;
+  Ablehnen verwirft die Einladung dauerhaft. Bei „nur lesen“ sind Anlegen/Bearbeiten gesperrt
+  (Dialog-Chips deaktiviert, kein Publish), bei „lesen + schreiben“ publiziert der Empfänger
+  mit eigener Signatur. Konfliktregel für Mehr-Schreiber: **neuestes `created_at` gewinnt**
+  (lokal Neueres bleibt stehen) — siehe `NIP.md`.
 - **Migration:** Bestandsdaten (Termine, Quellen, eigene Termine ohne Kalender) landen beim
   ersten Start im Standard-Kalender „Privat“ (dunkel, nicht geteilt); idempotent.
 - **Konto (Stufe 2):** Anmeldung über den Header (nsec-Paste, NIP-07-Browser-
@@ -59,7 +69,7 @@ bleiben lokal.
   mit wachsendem Abstand wiederholt (auch nach Reload) und blockieren die UI
   nie. Der Verbindungsstatus steht im Header; bei Wartendem gibt es „jetzt
   senden“.
-- **Persistenz:** IndexedDB (DB v6, Stores tasks/sources/contacts/events/calendars/outbox; Fallback:
+- **Persistenz:** IndexedDB (DB v7, Stores tasks/sources/contacts/events/calendars/overrides/outbox/invites; Fallback:
   In-Memory, falls IndexedDB fehlt). Reload-fest.
 
 ## Entwicklung
