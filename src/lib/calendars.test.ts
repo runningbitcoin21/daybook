@@ -10,6 +10,7 @@ import {
   importCalendarName,
   migrateEventsToDefault,
   newCalendar,
+  sortCalendars,
   nextCalendarColor,
   visibleCalendarIds,
 } from './calendars';
@@ -63,6 +64,17 @@ describe('default calendar', () => {
     const withOther = ensureDefaultCalendar([cal('arbeit')]);
     expect(withOther.map((c) => c.id)[0]).toBe(DEFAULT_CALENDAR_ID);
     expect(ensureDefaultCalendar(withOther)).toHaveLength(2);
+  });
+});
+
+describe('display order', () => {
+  it('keeps the default calendar first, the rest by creation time', () => {
+    const list = sortCalendars([
+      cal('b', { createdAt: 20 }),
+      cal(DEFAULT_CALENDAR_ID, { createdAt: 99 }),
+      cal('a', { createdAt: 10 }),
+    ]);
+    expect(list.map((c) => c.id)).toEqual([DEFAULT_CALENDAR_ID, 'a', 'b']);
   });
 });
 

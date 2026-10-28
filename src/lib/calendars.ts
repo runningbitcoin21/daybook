@@ -68,6 +68,18 @@ export function migrateEventsToDefault(
   return { sources: sources.map(fixSource), events: events.map(fixEvent) };
 }
 
+/**
+ * Display order: the default calendar always first, the rest by creation time.
+ * The store returns rows in key order, which would otherwise shuffle the list.
+ */
+export function sortCalendars(calendars: Calendar[]): Calendar[] {
+  return [...calendars].sort((a, b) => {
+    if (a.id === DEFAULT_CALENDAR_ID) return -1;
+    if (b.id === DEFAULT_CALENDAR_ID) return 1;
+    return a.createdAt - b.createdAt || a.name.localeCompare(b.name, 'de');
+  });
+}
+
 /** Ids of the calendars currently switched on. */
 export function visibleCalendarIds(calendars: Calendar[]): Set<string> {
   return new Set(calendars.filter((c) => c.visible).map((c) => c.id));

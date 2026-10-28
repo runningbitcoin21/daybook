@@ -7,6 +7,7 @@ import {
   DEFAULT_CALENDAR_ID,
   defaultCalendarForEntry,
   ensureDefaultCalendar,
+  sortCalendars,
   filterVisibleEvents,
   importCalendarName,
   migrateEventsToDefault,
@@ -126,7 +127,7 @@ export function useDaybook(): Daybook {
         if (!alive) return;
         // Migration of pre-calendar data: the default calendar is created once
         // and every row without a calendarId is folded into it.
-        const withDefault = ensureDefaultCalendar(loadedCalendars);
+        const withDefault = sortCalendars(ensureDefaultCalendar(loadedCalendars));
         const migrated = migrateEventsToDefault(loadedSources, loadedEvents);
         setTasks(loadedTasks.map((t) => ({ ...t, recurrence: normalizeRecurrence(t.recurrence) })));
         setSources(migrated.sources);

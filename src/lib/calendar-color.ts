@@ -14,23 +14,19 @@ export interface CalendarColor {
   swatchClass: string;
 }
 
-const entry = (key: string, label: string, n: number): CalendarColor => ({
-  key,
-  label,
-  dotClass: `bg-[var(--cal-${n})]`,
-  swatchClass: `bg-[var(--cal-${n})]`,
-});
-
+// Every class is written out literally: Tailwind cannot see a class that is
+// only assembled from a template string, and a missing utility class renders
+// the dot fully transparent.
 export const CALENDAR_COLORS: CalendarColor[] = [
-  entry('anthrazit', 'Anthrazit', 1),
-  entry('blau', 'Blau', 2),
-  entry('tuerkis', 'Türkis', 3),
-  entry('gruen', 'Grün', 4),
-  entry('oliv', 'Oliv', 5),
-  entry('gelb', 'Gelb', 6),
-  entry('orange', 'Orange', 7),
-  entry('rot', 'Rot', 8),
-  entry('lila', 'Lila', 9),
+  { key: 'anthrazit', label: 'Anthrazit', dotClass: 'bg-[var(--cal-1)]', swatchClass: 'bg-[var(--cal-1)]' },
+  { key: 'blau', label: 'Blau', dotClass: 'bg-[var(--cal-2)]', swatchClass: 'bg-[var(--cal-2)]' },
+  { key: 'tuerkis', label: 'Türkis', dotClass: 'bg-[var(--cal-3)]', swatchClass: 'bg-[var(--cal-3)]' },
+  { key: 'gruen', label: 'Grün', dotClass: 'bg-[var(--cal-4)]', swatchClass: 'bg-[var(--cal-4)]' },
+  { key: 'oliv', label: 'Oliv', dotClass: 'bg-[var(--cal-5)]', swatchClass: 'bg-[var(--cal-5)]' },
+  { key: 'gelb', label: 'Gelb', dotClass: 'bg-[var(--cal-6)]', swatchClass: 'bg-[var(--cal-6)]' },
+  { key: 'orange', label: 'Orange', dotClass: 'bg-[var(--cal-7)]', swatchClass: 'bg-[var(--cal-7)]' },
+  { key: 'rot', label: 'Rot', dotClass: 'bg-[var(--cal-8)]', swatchClass: 'bg-[var(--cal-8)]' },
+  { key: 'lila', label: 'Lila', dotClass: 'bg-[var(--cal-9)]', swatchClass: 'bg-[var(--cal-9)]' },
 ];
 
 export const DEFAULT_CALENDAR_COLOR = 'anthrazit';
