@@ -5,14 +5,18 @@ import * as db from '@/lib/db';
 import { buildCalendar, type BuiltCalendar } from '@/lib/calendar';
 import {
   DEFAULT_CALENDAR_ID,
+  calendarNeedsNormalizing,
   defaultCalendarForEntry,
   ensureDefaultCalendar,
+  normalizeCalendar,
+  removeShare,
   sortCalendars,
   filterVisibleEvents,
   importCalendarName,
   migrateEventsToDefault,
   newCalendar,
   nextCalendarColor,
+  upsertShare,
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
 import { parseIcs, todoToTask } from '@/lib/ics';
@@ -22,9 +26,11 @@ import {
   newId,
   type Bucket,
   type Calendar,
+  type CalendarShare,
   type IcsSource,
   type ManualEvent,
   type Recurrence,
+  type ShareRole,
   type Subtask,
   type Task,
 } from '@/lib/types';
@@ -94,6 +100,9 @@ export interface Daybook {
   /** Deletes the calendar and moves its events to the default calendar. */
   removeCalendar: (id: string) => void;
   toggleCalendarVisible: (id: string) => void;
+  /** Shares the calendar with a hex pubkey (adds, or updates the role). */
+  addCalendarShare: (id: string, pubkey: string, role: ShareRole) => void;
+  removeCalendarShare: (id: string, pubkey: string) => void;
 }
 
 /**
@@ -132,13 +141,18 @@ export function useDaybook(): Daybook {
         setTasks(loadedTasks.map((t) => ({ ...t, recurrence: normalizeRecurrence(t.recurrence) })));
         setSources(migrated.sources);
         setManualEvents(migrated.events);
-        setCalendars(withDefault);
+        // Shares are normalized too: legacy rows get an empty list, a stored
+        // `shared` flag that disagrees is corrected.
+        setCalendars(withDefault.map(normalizeCalendar));
         setReady(true);
         // Persist what the migration changed (idempotent, one write per row).
         if (withDefault.length !== loadedCalendars.length) {
           for (const cal of withDefault) {
             if (!loadedCalendars.some((c) => c.id === cal.id)) void db.saveCalendar(cal);
           }
+        }
+        for (const cal of withDefault) {
+          if (calendarNeedsNormalizing(cal)) void db.saveCalendar(normalizeCalendar(cal));
         }
         for (const source of migrated.sources) {
           if (!loadedSources.some((s) => s.id === source.id && s.calendarId)) void db.saveSource(source);
@@ -328,13 +342,46 @@ export function useDaybook(): Daybook {
   const updateCalendar = useCallback(
     (id: string, patch: Partial<Omit<Calendar, 'id' | 'createdAt'>>) => {
       setCalendars((prev) => {
-        const next = prev.map((c) => (c.id === id ? { ...c, ...patch, updatedAt: Date.now() } : c));
+        const next = prev.map((c) =>
+          c.id === id ? normalizeCalendar({ ...c, ...patch, updatedAt: Date.now() }) : c,
+        );
         const updated = next.find((c) => c.id === id);
         if (updated) persistCalendar(updated);
         return next;
       });
     },
     [persistCalendar],
+  );
+
+  /** Replaces one calendar's share list and keeps the derived flag in sync. */
+  const writeShares = useCallback(
+    (id: string, change: (shares: CalendarShare[]) => CalendarShare[]) => {
+      setCalendars((prev) => {
+        const next = prev.map((c) =>
+          c.id === id
+            ? normalizeCalendar({ ...c, sharedWith: change(c.sharedWith), updatedAt: Date.now() })
+            : c,
+        );
+        const updated = next.find((c) => c.id === id);
+        if (updated) persistCalendar(updated);
+        return next;
+      });
+    },
+    [persistCalendar],
+  );
+
+  const addCalendarShare = useCallback(
+    (id: string, pubkey: string, role: ShareRole) => {
+      writeShares(id, (shares) => upsertShare(shares, pubkey, role));
+    },
+    [writeShares],
+  );
+
+  const removeCalendarShare = useCallback(
+    (id: string, pubkey: string) => {
+      writeShares(id, (shares) => removeShare(shares, pubkey));
+    },
+    [writeShares],
   );
 
   const toggleCalendarVisible = useCallback(
@@ -453,5 +500,7 @@ export function useDaybook(): Daybook {
     updateCalendar,
     removeCalendar,
     toggleCalendarVisible,
+    addCalendarShare,
+    removeCalendarShare,
   };
 }

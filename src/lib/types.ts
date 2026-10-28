@@ -104,18 +104,29 @@ export interface IcsSource {
   calendarId?: string;
 }
 
+/** Role a shared calendar grants: read-only, or read plus write. */
+export type ShareRole = 'read' | 'write';
+
+/** One person a calendar is shared with (hex pubkey, never an npub). */
+export interface CalendarShare {
+  pubkey: string;
+  role: ShareRole;
+}
+
 /**
- * A calendar: the container every event belongs to. Local-only for now; the
- * `shared` flag is reserved for the later sync stage (CalDAV / sharing) and
- * stays false until then.
+ * A calendar: the container every event belongs to. Still local-only — sharing
+ * is prepared here (`sharedWith`, persisted) but only goes live with the sync
+ * stage. `shared` is derived from `sharedWith.length > 0`.
  */
 export interface Calendar {
   id: string;
   name: string;
   /** Palette key, see lib/calendar-color.ts. */
   color: string;
-  /** Reserved: shared with other people once sync exists. */
+  /** Derived flag: at least one person has access. */
   shared: boolean;
+  /** People the calendar is shared with (empty while private). */
+  sharedWith: CalendarShare[];
   /** Unchecked = its events are hidden in every view. */
   visible: boolean;
   createdAt: number;

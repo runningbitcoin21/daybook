@@ -1,0 +1,190 @@
+// Share a calendar with another person — the entry point that exists before
+// sync does. The npub is validated and stored as hex; the list below shows who
+// already has access and in which role. Everything is honest about the state:
+// the rows are real data, but the transfer only starts with the sync stage.
+import { useState } from 'react';
+import { Share2, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { sharePubkeyFromInput, shortNpub } from '@/lib/calendars';
+import type { Calendar, ShareRole } from '@/lib/types';
+import { cn } from '@/lib/utils';
+
+export interface ShareCalendarDialogProps {
+  open: boolean;
+  calendar: Calendar;
+  onOpenChange: (open: boolean) => void;
+  onAdd: (id: string, pubkey: string, role: ShareRole) => void;
+  onRemove: (id: string, pubkey: string) => void;
+}
+
+const ROLES: { key: ShareRole; label: string; hint: string }[] = [
+  { key: 'read', label: 'nur lesen', hint: 'Sieht die Termine, ändert nichts.' },
+  { key: 'write', label: 'lesen + schreiben', hint: 'Kann Termine anlegen und ändern.' },
+];
+
+const roleLabel = (role: ShareRole) => ROLES.find((r) => r.key === role)?.label ?? role;
+
+export function ShareCalendarDialog({
+  open,
+  calendar,
+  onOpenChange,
+  onAdd,
+  onRemove,
+}: ShareCalendarDialogProps) {
+  const [value, setValue] = useState('');
+  const [role, setRole] = useState<ShareRole>('read');
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = () => {
+    const pubkey = sharePubkeyFromInput(value);
+    if (!pubkey) {
+      setError('Bitte eine gültige npub eingeben (npub1…).');
+      return;
+    }
+    onAdd(calendar.id, pubkey, role);
+    setValue('');
+    setError(null);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Share2 className="size-4 text-primary" aria-hidden="true" />
+            „{calendar.name}“ teilen
+          </DialogTitle>
+          <DialogDescription>
+            Termine dieses Kalenders für eine andere Person freigeben. Aufgaben bleiben bei dir
+            auf dem Gerät.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-4 py-2">
+          <div className="grid gap-2">
+            <Label htmlFor="share-npub">Person (npub)</Label>
+            <Input
+              id="share-npub"
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                setError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              placeholder="npub1…"
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'share-npub-error' : 'share-npub-hint'}
+            />
+            {error ? (
+              <p id="share-npub-error" role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            ) : (
+              <p id="share-npub-hint" className="text-xs text-muted-foreground">
+                Die npub ist die öffentliche Adresse der Person. E-Mail oder NIP-05 folgt später als
+                Alias.
+              </p>
+            )}
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Rolle</Label>
+            <div role="radiogroup" aria-label="Rolle" className="grid gap-1.5">
+              {ROLES.map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={role === option.key}
+                  onClick={() => setRole(option.key)}
+                  className={cn(
+                    'flex items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors',
+                    role === option.key
+                      ? 'border-primary/60 bg-primary/5'
+                      : 'border-border/70 hover:bg-muted/60',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'mt-1 size-3 shrink-0 rounded-full border-2',
+                      role === option.key ? 'border-primary bg-primary' : 'border-muted-foreground/50',
+                    )}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{option.label}</span>
+                    <span className="block text-xs text-muted-foreground">{option.hint}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <Button onClick={submit} disabled={!value.trim()}>
+            Hinzufügen
+          </Button>
+
+          <div className="grid gap-2 border-t border-border/60 pt-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Geteilt mit · <span className="tabular-nums">{calendar.sharedWith.length}</span>
+              </h3>
+              <span className="text-[11px] text-muted-foreground">Wird mit der Sync-Stufe aktiv</span>
+            </div>
+            {calendar.sharedWith.length === 0 ? (
+              <p
+                data-testid="share-empty"
+                className="rounded-lg border border-dashed px-3 py-3 text-center text-xs text-muted-foreground"
+              >
+                Noch niemand — dieser Kalender ist privat.
+              </p>
+            ) : (
+              <ul aria-label="Geteilte Personen" className="space-y-1">
+                {calendar.sharedWith.map((share) => (
+                  <li
+                    key={share.pubkey}
+                    data-testid="share-row"
+                    data-pubkey={share.pubkey}
+                    className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-mono text-xs">{shortNpub(share.pubkey)}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {roleLabel(share.role)}
+                      </span>
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => onRemove(calendar.id, share.pubkey)}
+                      aria-label={`${shortNpub(share.pubkey)} entfernen`}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,8 +1,8 @@
 // Calendar list (Tuta-style): one row per calendar with its colour dot, a
-// visibility toggle (eye), an edit action and a "new calendar" button.
-// Rendered in the desktop sidebar and inside the mobile header sheet — same
-// component, same behaviour.
-import { Eye, EyeOff, Lock, Pencil, Plus, Share2 } from 'lucide-react';
+// visibility toggle (eye), a share action, an edit action and a "new calendar"
+// button. Rendered in the desktop sidebar and inside the mobile header sheet —
+// same component, same behaviour.
+import { Eye, EyeOff, Pencil, Plus, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { calendarDotClass } from '@/lib/calendar-color';
 import type { Calendar } from '@/lib/types';
@@ -14,10 +14,19 @@ export interface CalendarListProps {
   counts: Record<string, number>;
   onToggleVisible: (id: string) => void;
   onEdit: (calendar: Calendar) => void;
+  /** Opens the share dialog for that calendar. */
+  onShare: (calendar: Calendar) => void;
   onNew: () => void;
 }
 
-export function CalendarList({ calendars, counts, onToggleVisible, onEdit, onNew }: CalendarListProps) {
+export function CalendarList({
+  calendars,
+  counts,
+  onToggleVisible,
+  onEdit,
+  onShare,
+  onNew,
+}: CalendarListProps) {
   return (
     <section aria-label="Kalenderliste" className="space-y-2">
       <div className="flex items-center justify-between px-1">
@@ -69,10 +78,12 @@ export function CalendarList({ calendars, counts, onToggleVisible, onEdit, onNew
                 {calendar.name}
               </span>
               {calendar.shared ? (
-                <Share2 className="size-3 shrink-0 text-muted-foreground" aria-label="geteilt" />
-              ) : (
-                <Lock className="size-3 shrink-0 text-muted-foreground/40" aria-label="nicht geteilt" />
-              )}
+                <Share2
+                  data-testid="shared-indicator"
+                  className="size-3 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
+              ) : null}
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {counts[calendar.id] ?? 0}
               </span>
@@ -82,6 +93,16 @@ export function CalendarList({ calendars, counts, onToggleVisible, onEdit, onNew
                 <EyeOff className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
               )}
             </button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+              onClick={() => onShare(calendar)}
+              aria-label={`Kalender ${calendar.name} teilen`}
+              data-shared={calendar.shared ? 'true' : 'false'}
+            >
+              <Share2 className="size-3.5" aria-hidden="true" />
+            </Button>
             <Button
               variant="ghost"
               size="icon"

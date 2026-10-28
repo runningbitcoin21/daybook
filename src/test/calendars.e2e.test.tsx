@@ -4,6 +4,7 @@
 // Deleting a calendar keeps its events (they move to "Privat").
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { nip19 } from 'nostr-tools';
 import Index from '@/pages/Index';
 import { TestApp } from './TestApp';
 import * as db from '@/lib/db';
@@ -195,4 +196,114 @@ it('moves the events of a deleted calendar into the default calendar', async () 
   // Entry survives, now in "Privat", and stays visible.
   expect(within(screen.getByLabelText('Kalender')).getByText('Meeting')).toBeInTheDocument();
   expect((await db.loadManualEvents())[0].calendarId).toBe(DEFAULT_CALENDAR_ID);
+});
+
+// --- Shares ---------------------------------------------------------------
+
+/** Two fixed accounts, encoded as npubs the way a partner would paste them. */
+const FRIEND_HEX = 'a'.repeat(63) + '1';
+const OTHER_HEX = 'b'.repeat(63) + '2';
+const FRIEND_NPUB = nip19.npubEncode(FRIEND_HEX);
+const OTHER_NPUB = nip19.npubEncode(OTHER_HEX);
+
+function shareDialog() {
+  return screen.getByRole('dialog');
+}
+
+async function openShare(calendarName: string) {
+  fireEvent.click(within(list()).getByRole('button', { name: `Kalender ${calendarName} teilen` }));
+  await waitFor(() => expect(shareDialog()).toBeInTheDocument());
+}
+
+async function shareWith(npub: string, role: 'nur lesen' | 'lesen + schreiben' = 'nur lesen') {
+  fireEvent.change(within(shareDialog()).getByLabelText('Person (npub)'), { target: { value: npub } });
+  fireEvent.click(
+    within(shareDialog()).getByRole('radio', {
+      name: new RegExp('^' + role.replace(/\+/g, '\\+')),
+    }),
+  );
+  fireEvent.click(within(shareDialog()).getByRole('button', { name: 'Hinzufügen' }));
+  await waitFor(() => expect(within(shareDialog()).getAllByTestId('share-row').length).toBeGreaterThan(0));
+}
+
+it('leads each agenda row with exactly one dot and no calendar name text', async () => {
+  await renderApp();
+  await createCalendar('Arbeit');
+  await createEventIn('Meeting', 'Arbeit');
+
+  const row = rows()[0];
+  expect(within(row).getAllByTestId(/dot/)).toHaveLength(1);
+  expect(within(row).queryByTestId('category-dot')).toBeNull();
+  // The calendar colour dot still says where the entry lives …
+  expect(within(row).getByTestId('calendar-dot')).toHaveAttribute('title', 'Arbeit');
+  // … and the redundant name line is gone.
+  expect(within(row).queryByText('Eigener Termin')).toBeNull();
+});
+
+it('offers the share entry on the calendar row and in the edit dialog', async () => {
+  await renderApp();
+  expect(within(list()).getByRole('button', { name: 'Kalender Privat teilen' })).toBeInTheDocument();
+
+  fireEvent.click(within(list()).getByRole('button', { name: 'Kalender Privat bearbeiten' }));
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Teilen' }));
+  await waitFor(() => expect(shareDialog()).toBeInTheDocument());
+  // The edit dialog stepped aside, the share dialog explains the state.
+  expect(within(shareDialog()).getByText(/Wird mit der Sync-Stufe aktiv/)).toBeInTheDocument();
+  expect(within(shareDialog()).getByTestId('share-empty')).toBeInTheDocument();
+});
+
+it('adds a person with a role, switches the role and removes them again', async () => {
+  await renderApp();
+  await openShare('Privat');
+  await shareWith(FRIEND_NPUB, 'nur lesen');
+
+  const stored = async () => (await db.loadCalendars()).find((c) => c.id === DEFAULT_CALENDAR_ID)!;
+  expect((await stored()).sharedWith).toEqual([{ pubkey: FRIEND_HEX, role: 'read' }]);
+  expect((await stored()).shared).toBe(true);
+  expect(within(shareDialog()).getByTestId('share-row')).toHaveAttribute('data-pubkey', FRIEND_HEX);
+
+  // Sharing the same person again updates the role instead of duplicating.
+  await shareWith(FRIEND_NPUB, 'lesen + schreiben');
+  await waitFor(async () => expect((await stored()).sharedWith).toEqual([{ pubkey: FRIEND_HEX, role: 'write' }]));
+  expect(within(shareDialog()).getAllByTestId('share-row')).toHaveLength(1);
+  expect(within(within(shareDialog()).getByTestId('share-row')).getByText('lesen + schreiben')).toBeInTheDocument();
+
+  // Remove: the list empties and the derived flag falls back.
+  fireEvent.click(within(shareDialog()).getAllByRole('button', { name: /entfernen$/ })[0]);
+  await waitFor(() => expect(within(shareDialog()).getByTestId('share-empty')).toBeInTheDocument());
+  expect((await stored()).sharedWith).toEqual([]);
+  expect((await stored()).shared).toBe(false);
+});
+
+it('rejects an invalid npub with a message instead of storing garbage', async () => {
+  await renderApp();
+  await openShare('Privat');
+
+  fireEvent.change(within(shareDialog()).getByLabelText('Person (npub)'), { target: { value: 'npub1quatsch' } });
+  fireEvent.click(within(shareDialog()).getByRole('button', { name: 'Hinzufügen' }));
+
+  expect(within(shareDialog()).getByRole('alert')).toHaveTextContent(/gültige npub/);
+  expect(within(shareDialog()).getByTestId('share-empty')).toBeInTheDocument();
+  expect((await db.loadCalendars()).find((c) => c.id === DEFAULT_CALENDAR_ID)?.sharedWith).toEqual([]);
+});
+
+it('keeps the shares over a reload and marks the calendar as shared', async () => {
+  await renderApp();
+  await openShare('Privat');
+  await shareWith(FRIEND_NPUB, 'nur lesen');
+  await shareWith(OTHER_NPUB, 'lesen + schreiben');
+  fireEvent.click(within(shareDialog()).getAllByRole('button', { name: /Close|Schließen/ })[0]);
+
+  // "Reload": tear the tree down, render it again from the store.
+  cleanup();
+  await renderApp();
+
+  expect(within(list()).getByRole('button', { name: 'Kalender Privat teilen' })).toHaveAttribute(
+    'data-shared',
+    'true',
+  );
+  expect(within(list()).getByTestId('shared-indicator')).toBeInTheDocument();
+  const stored = (await db.loadCalendars()).find((c) => c.id === DEFAULT_CALENDAR_ID)!;
+  expect(stored.sharedWith).toHaveLength(2);
+  expect(stored.shared).toBe(true);
 });

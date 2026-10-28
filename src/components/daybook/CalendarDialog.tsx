@@ -1,6 +1,7 @@
-// Create / edit a calendar: name, colour, and the reserved "shared" switch.
-// The calendar list itself lives in CalendarList (sidebar + mobile sheet).
+// Create / edit a calendar: name, colour, and the (read-only) share state with
+// its "Teilen" entry. The calendar list itself lives in CalendarList.
 import { useState } from 'react';
+import { Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,7 +22,6 @@ import { cn } from '@/lib/utils';
 export interface CalendarDraft {
   name: string;
   color: string;
-  shared: boolean;
 }
 
 export interface CalendarDialogProps {
@@ -33,6 +33,8 @@ export interface CalendarDialogProps {
   onOpenChange: (open: boolean) => void;
   onSave: (draft: CalendarDraft) => void;
   onRemove: (id: string) => void;
+  /** Opens the share dialog for this (already saved) calendar. */
+  onShare: (calendar: Calendar) => void;
 }
 
 export function CalendarDialog({
@@ -42,11 +44,11 @@ export function CalendarDialog({
   onOpenChange,
   onSave,
   onRemove,
+  onShare,
 }: CalendarDialogProps) {
   const [draft, setDraft] = useState<CalendarDraft>(() => ({
     name: calendar?.name ?? '',
     color: calendar?.color ?? defaultColor,
-    shared: calendar?.shared ?? false,
   }));
 
   const patch = (partial: Partial<CalendarDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
@@ -119,15 +121,33 @@ export function CalendarDialog({
               <Label htmlFor="calendar-shared" className="cursor-pointer">
                 Geteilt
               </Label>
-              <p className="text-xs text-muted-foreground">Folgt mit der Sync-Stufe.</p>
+              <p className="text-xs text-muted-foreground">
+                {calendar?.shared
+                  ? `Mit ${calendar.sharedWith.length} Person(en) geteilt.`
+                  : 'Nur du — über „Teilen“ freigeben.'}
+              </p>
             </div>
             <Switch
               id="calendar-shared"
-              checked={draft.shared}
+              checked={calendar?.shared ?? false}
               disabled
               aria-label="Geteilt"
             />
           </div>
+
+          {calendar ? (
+            <Button
+              variant="outline"
+              className="justify-start"
+              onClick={() => {
+                onShare(calendar);
+                onOpenChange(false);
+              }}
+            >
+              <Share2 className="size-4" aria-hidden="true" />
+              Teilen
+            </Button>
+          ) : null}
         </div>
 
         <DialogFooter className="gap-2 sm:justify-between">

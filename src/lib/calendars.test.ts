@@ -13,7 +13,14 @@ import {
   sortCalendars,
   nextCalendarColor,
   visibleCalendarIds,
+  normalizeCalendar,
+  calendarNeedsNormalizing,
+  sharePubkeyFromInput,
+  upsertShare,
+  removeShare,
+  shortNpub,
 } from './calendars';
+import { nip19 } from 'nostr-tools';
 import { CALENDAR_COLORS, DEFAULT_CALENDAR_COLOR, calendarColor } from './calendar-color';
 import type { Calendar, IcsSource, ManualEvent } from './types';
 
@@ -23,6 +30,7 @@ function cal(id: string, over: Partial<Calendar> = {}): Calendar {
     name: id,
     color: 'blau',
     shared: false,
+    sharedWith: [],
     visible: true,
     createdAt: 0,
     updatedAt: 0,
@@ -168,5 +176,58 @@ describe('import calendar names', () => {
     expect(importCalendarName(null, 'tunia-export.ics')).toBe('tunia-export');
     expect(importCalendarName('   ', 'urlaub.ICS')).toBe('urlaub');
     expect(importCalendarName(null, '')).toBe('Importierter Kalender');
+  });
+});
+
+describe('shares', () => {
+  const FRIEND = 'a'.repeat(63) + '1';
+  const OTHER = 'b'.repeat(63) + '2';
+
+  it('normalizes legacy rows without sharedWith and derives the flag', () => {
+    const legacy = { ...cal('alt'), sharedWith: undefined } as unknown as Calendar;
+    expect(normalizeCalendar(legacy).sharedWith).toEqual([]);
+    expect(normalizeCalendar(legacy).shared).toBe(false);
+
+    const wrongFlag = cal('falsch', { shared: false, sharedWith: [{ pubkey: FRIEND, role: 'read' }] });
+    expect(normalizeCalendar(wrongFlag).shared).toBe(true);
+    expect(calendarNeedsNormalizing(legacy)).toBe(true);
+    expect(calendarNeedsNormalizing(wrongFlag)).toBe(true);
+    expect(calendarNeedsNormalizing(cal('gut', { shared: true, sharedWith: [{ pubkey: FRIEND, role: 'read' }] }))).toBe(false);
+  });
+
+  it('drops corrupt share rows instead of keeping them', () => {
+    const broken = cal('kaputt', {
+      shared: true,
+      sharedWith: [
+        { pubkey: FRIEND, role: 'read' },
+        { pubkey: 'zu-kurz', role: 'read' },
+        { pubkey: OTHER, role: 'owner' },
+      ] as unknown as Calendar['sharedWith'],
+    });
+    expect(normalizeCalendar(broken).sharedWith).toEqual([{ pubkey: FRIEND, role: 'read' }]);
+  });
+
+  it('accepts an npub or hex and rejects everything else', () => {
+    expect(sharePubkeyFromInput(nip19.npubEncode(FRIEND))).toBe(FRIEND);
+    expect(sharePubkeyFromInput(` ${FRIEND.toUpperCase()} `)).toBe(FRIEND);
+    expect(sharePubkeyFromInput('npub1quatsch')).toBeNull();
+    expect(sharePubkeyFromInput('note1abc')).toBeNull();
+    expect(sharePubkeyFromInput('')).toBeNull();
+  });
+
+  it('adds once, updates the role instead of duplicating, and removes', () => {
+    let shares = upsertShare([], FRIEND, 'read');
+    expect(shares).toEqual([{ pubkey: FRIEND, role: 'read' }]);
+    shares = upsertShare(shares, FRIEND, 'write');
+    expect(shares).toEqual([{ pubkey: FRIEND, role: 'write' }]);
+    shares = upsertShare(shares, OTHER, 'read');
+    expect(shares).toHaveLength(2);
+    expect(removeShare(shares, FRIEND)).toEqual([{ pubkey: OTHER, role: 'read' }]);
+  });
+
+  it('shortens an npub for display', () => {
+    const short = shortNpub(FRIEND);
+    expect(short).toMatch(/^npub142424…|^npub1.{5}…/);
+    expect(short.length).toBeLessThan(nip19.npubEncode(FRIEND).length);
   });
 });

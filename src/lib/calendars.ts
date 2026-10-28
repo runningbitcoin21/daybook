@@ -4,12 +4,77 @@
 // Every event belongs to exactly one calendar. Before calendars existed,
 // events were a single mixed pile (each ICS source plus manual entries); the
 // migration folds all of it into one non-shared default calendar "Privat".
-import type { Calendar, IcsSource, ManualEvent } from './types';
+import { z } from 'zod';
+import { nip19 } from 'nostr-tools';
+import type { Calendar, CalendarShare, IcsSource, ManualEvent, ShareRole } from './types';
 import { newId } from './types';
 import { CALENDAR_COLORS, DEFAULT_CALENDAR_COLOR } from './calendar-color';
 
 /** Fixed id of the default calendar, so migration is idempotent. */
 export const DEFAULT_CALENDAR_ID = 'cal-privat';
+
+/** One share row as stored: 64 lowercase hex chars plus the role. */
+const CalendarShareSchema = z.object({
+  pubkey: z.string().regex(/^[0-9a-f]{64}$/),
+  role: z.enum(['read', 'write']),
+}) satisfies z.ZodType<CalendarShare>;
+
+/**
+ * Legacy rows (and anything hand-edited) may lack `sharedWith`. Normalize on
+ * load: a missing or corrupt list becomes empty, `shared` is always derived
+ * from the surviving entries, so the flag and the list can never disagree.
+ */
+export function normalizeCalendar(calendar: Calendar): Calendar {
+  const raw: unknown[] = Array.isArray(calendar.sharedWith) ? calendar.sharedWith : [];
+  const sharedWith = raw.flatMap((entry) => {
+    const parsed = CalendarShareSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return { ...calendar, sharedWith, shared: sharedWith.length > 0 };
+}
+
+/** Whether the stored share list already matches the derived state. */
+export function calendarNeedsNormalizing(calendar: Calendar): boolean {
+  const raw = calendar.sharedWith;
+  if (!Array.isArray(raw)) return true;
+  const { sharedWith, shared } = normalizeCalendar(calendar);
+  return sharedWith.length !== raw.length || shared !== calendar.shared;
+}
+
+/**
+ * Accepts `npub1…` (or bare hex) and returns the hex pubkey, or null when the
+ * input is not a valid account identifier. Filters only ever take hex.
+ */
+export function sharePubkeyFromInput(input: string): string | null {
+  const value = input.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(value)) return value.toLowerCase();
+  try {
+    const decoded = nip19.decode(value);
+    if (decoded.type === 'npub') return decoded.data;
+    if (decoded.type === 'nprofile') return decoded.data.pubkey;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** Shortened `npub1abcde…wxyz` form for the share list. */
+export function shortNpub(pubkey: string): string {
+  const npub = nip19.npubEncode(pubkey);
+  return `${npub.slice(0, 10)}…${npub.slice(-6)}`;
+}
+
+/** Adds a person to a share list, or updates the role of an existing one. */
+export function upsertShare(shares: CalendarShare[], pubkey: string, role: ShareRole): CalendarShare[] {
+  if (shares.some((s) => s.pubkey === pubkey)) {
+    return shares.map((s) => (s.pubkey === pubkey ? { ...s, role } : s));
+  }
+  return [...shares, { pubkey, role }];
+}
+
+export function removeShare(shares: CalendarShare[], pubkey: string): CalendarShare[] {
+  return shares.filter((s) => s.pubkey !== pubkey);
+}
 
 export function defaultCalendar(now = Date.now()): Calendar {
   return {
@@ -17,6 +82,7 @@ export function defaultCalendar(now = Date.now()): Calendar {
     name: 'Privat',
     color: DEFAULT_CALENDAR_COLOR,
     shared: false,
+    sharedWith: [],
     visible: true,
     createdAt: now,
     updatedAt: now,
@@ -30,6 +96,7 @@ export function newCalendar(name: string, color: string, now = Date.now()): Cale
     name: name.trim(),
     color,
     shared: false,
+    sharedWith: [],
     visible: true,
     createdAt: now,
     updatedAt: now,

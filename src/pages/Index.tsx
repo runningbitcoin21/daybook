@@ -17,6 +17,7 @@ import { EventDialog, type EventDraft } from '@/components/daybook/EventDialog';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
+import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { SettingsPanel } from '@/components/SettingsPanel';
@@ -120,12 +121,21 @@ const Index = () => {
     }
   };
 
+  // Sharing: entry point in the list row and in the edit dialog, one dialog.
+  const [shareCalendarId, setShareCalendarId] = useState<string | null>(null);
+  const sharedCalendar = daybook.calendars.find((c) => c.id === shareCalendarId) ?? null;
+
+  const openShareCalendar = (calendar: Calendar) => {
+    setShareCalendarId(calendar.id);
+  };
+
   const calendarList = (
     <CalendarList
       calendars={daybook.calendars}
       counts={eventCounts}
       onToggleVisible={daybook.toggleCalendarVisible}
       onEdit={openEditCalendar}
+      onShare={openShareCalendar}
       onNew={openNewCalendar}
     />
   );
@@ -369,7 +379,6 @@ const Index = () => {
                     selectedDay={selectedDay}
                     today={today}
                     events={daybook.calendar.events}
-                    sources={daybook.sources}
                     calendars={daybook.calendars}
                     tasks={visibleTasks}
                     onSelectDay={selectDay}
@@ -521,6 +530,19 @@ const Index = () => {
           onOpenChange={setCalendarDialogOpen}
           onSave={handleSaveCalendar}
           onRemove={daybook.removeCalendar}
+          onShare={openShareCalendar}
+        />
+      ) : null}
+
+      {sharedCalendar ? (
+        <ShareCalendarDialog
+          open
+          calendar={sharedCalendar}
+          onOpenChange={(open) => {
+            if (!open) setShareCalendarId(null);
+          }}
+          onAdd={daybook.addCalendarShare}
+          onRemove={daybook.removeCalendarShare}
         />
       ) : null}
 
