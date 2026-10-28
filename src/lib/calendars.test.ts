@@ -142,6 +142,16 @@ describe('new calendars', () => {
 });
 
 describe('palette', () => {
+  it('uses literal utility classes per slot (Tailwind cannot see templates)', () => {
+    for (const color of CALENDAR_COLORS) {
+      expect(color.dotClass).toMatch(/^bg-\[var\(--cal-\d\)\]$/);
+      expect(color.dotClass).not.toContain('${');
+      expect(color.swatchClass).toBe(color.dotClass);
+    }
+    // Every key carries a distinct slot.
+    expect(new Set(CALENDAR_COLORS.map((c) => c.dotClass)).size).toBe(CALENDAR_COLORS.length);
+  });
+
   it('falls back to the default colour for unknown keys', () => {
     expect(calendarColor('gibtsnicht').key).toBe(DEFAULT_CALENDAR_COLOR);
     expect(calendarColor(undefined).key).toBe(DEFAULT_CALENDAR_COLOR);
