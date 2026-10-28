@@ -12,7 +12,6 @@ import {
   isoFromParts,
   isoWeekNumber,
   monthGrid,
-  todayISO,
 } from '@/lib/date';
 import type { Bucket, CalEvent, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -112,8 +111,7 @@ export function MonthView({
       : [];
 
   const goToday = () => {
-    const iso = todayISO();
-    onSelectDay(iso);
+    onSelectDay(today);
   };
 
   return (

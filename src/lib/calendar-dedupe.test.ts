@@ -7,10 +7,12 @@
 // is now shown on every calendar day") and overlapping days render it twice.
 import { describe, expect, it } from 'vitest';
 import { buildCalendar, eventsOnDay } from './calendar';
-import { addDays, todayISO } from './date';
+import { addDays } from './date';
 
-const today = todayISO();
-const D = (n: number) => addDays(today, n);
+// The series starts on DTSTART; expectations must hang on that anchor, not on
+// the wall clock, or they shift as days pass.
+const START = '2026-10-20';
+const D0 = (n: number) => addDays(START, n);
 
 function icsOf(uid: string, rrule: string, stamp: string): string {
   return [
@@ -27,11 +29,11 @@ function icsOf(uid: string, rrule: string, stamp: string): string {
   ].join('\r\n');
 }
 
-function seriesDays(cal: ReturnType<typeof buildCalendar>): { days: string[]; doubled: number } {
+function seriesDays(cal: ReturnType<typeof buildCalendar>, span = 20): { days: string[]; doubled: number } {
   const days: string[] = [];
   let doubled = 0;
-  for (let i = 0; i <= 20; i++) {
-    const iso = D(i);
+  for (let i = 0; i <= span; i++) {
+    const iso = D0(i);
     const hits = eventsOnDay(cal.events, iso).filter((e) => e.uid === 'serie@tunia');
     if (hits.length > 0) days.push(i === 0 ? '0' : `+${i}`);
     if (hits.length > 1) doubled++;
@@ -60,8 +62,8 @@ describe('buildCalendar dedupes repeated UIDs across sources (newest upload wins
       { id: 'old', name: 'Alt', raw: icsOf('serie@tunia', 'FREQ=DAILY', '20261020T090000Z'), uploadedAt: 1000 },
       { id: 'new', name: 'Neu', raw: icsOf('serie@tunia', 'FREQ=DAILY;INTERVAL=5', '20261026T090000Z'), uploadedAt: 2000 },
     ]);
-    const { days, doubled } = seriesDays(cal);
-    expect(days).toEqual(['+3', '+8', '+13', '+18']);
+    const { days, doubled } = seriesDays(cal, 21);
+    expect(days).toEqual(['0', '+5', '+10', '+15', '+20']);
     expect(doubled).toBe(0);
     expect(cal.warnings.some((w) => w.includes('doppelter UID'))).toBe(true);
   });
@@ -73,8 +75,10 @@ describe('buildCalendar dedupes repeated UIDs across sources (newest upload wins
     ]);
     const daily = cal.events.filter((e) => e.uid === 'daily@x');
     const every5 = cal.events.filter((e) => e.uid === 'every5@x');
-    expect(eventsOnDay(daily, D(3)).map((e) => e.uid)).toEqual(['daily@x']);
-    expect(eventsOnDay(every5, D(3)).map((e) => e.uid)).toEqual(['every5@x']);
+    expect(eventsOnDay(daily, D0(3)).map((e) => e.uid)).toEqual(['daily@x']);
+    // 2026-10-25 is the first every-5 hit after the start day.
+    expect(eventsOnDay(every5, D0(5)).map((e) => e.uid)).toEqual(['every5@x']);
+    expect(eventsOnDay(every5, D0(3))).toEqual([]);
   });
 
   it('a master plus its RECURRENCE-ID override inside one source survives', () => {
