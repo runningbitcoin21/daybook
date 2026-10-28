@@ -1,23 +1,26 @@
 // Local persistence via IndexedDB. When IndexedDB is unavailable (jsdom test
 // environment), an in-memory fallback keeps the app functional.
-import type { Calendar, Contact, IcsSource, ManualEvent, Task } from './types';
+import type { Calendar, Contact, EventOverride, IcsSource, ManualEvent, Task } from './types';
 
 const DB_NAME = 'daybook';
-// v4 adds the calendars store (multi-calendar model); the upgrade path only
+// v4 adds the calendars store (multi-calendar model), v5 the eventOverrides
+// store (local edits/tombstones on imported occurrences); the upgrade path only
 // ever creates what is missing, so existing task/source/contact/event data
 // survives untouched.
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const TASK_STORE = 'tasks';
 const SOURCE_STORE = 'sources';
 const CONTACT_STORE = 'contacts';
 const EVENT_STORE = 'events';
 const CALENDAR_STORE = 'calendars';
+const OVERRIDE_STORE = 'eventOverrides';
 
 const memTasks = new Map<string, Task>();
 const memSources = new Map<string, IcsSource>();
 const memContacts = new Map<string, Contact>();
 const memEvents = new Map<string, ManualEvent>();
 const memCalendars = new Map<string, Calendar>();
+const memOverrides = new Map<string, EventOverride>();
 
 function hasIdb(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -46,6 +49,9 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(CALENDAR_STORE)) {
           db.createObjectStore(CALENDAR_STORE, { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains(OVERRIDE_STORE)) {
+          db.createObjectStore(OVERRIDE_STORE, { keyPath: 'key' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('IndexedDB konnte nicht geöffnet werden'));
@@ -61,7 +67,10 @@ function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function put(store: string, value: Task | IcsSource | Contact | ManualEvent | Calendar): Promise<void> {
+async function put(
+  store: string,
+  value: Task | IcsSource | Contact | ManualEvent | Calendar | EventOverride,
+): Promise<void> {
   const db = await openDb();
   await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).put(value));
 }
@@ -195,4 +204,27 @@ export async function deleteCalendar(id: string): Promise<void> {
     return;
   }
   await del(CALENDAR_STORE, id);
+}
+
+// --- Event overrides (local edits/tombstones on imported occurrences) --------
+
+export async function loadEventOverrides(): Promise<EventOverride[]> {
+  if (!hasIdb()) return [...memOverrides.values()];
+  return getAll<EventOverride>(OVERRIDE_STORE);
+}
+
+export async function saveEventOverride(override: EventOverride): Promise<void> {
+  if (!hasIdb()) {
+    memOverrides.set(override.key, override);
+    return;
+  }
+  await put(OVERRIDE_STORE, override);
+}
+
+export async function deleteEventOverride(key: string): Promise<void> {
+  if (!hasIdb()) {
+    memOverrides.delete(key);
+    return;
+  }
+  await del(OVERRIDE_STORE, key);
 }

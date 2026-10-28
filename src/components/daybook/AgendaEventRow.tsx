@@ -3,8 +3,8 @@
 // read exactly alike. Exactly ONE dot per row — the colour of the calendar the
 // entry lives in; the category travels as the coloured label under the title
 // (a second dot plus the calendar name only duplicated what the dot says).
-// Manual entries carry their own edit/delete actions — imported ICS rows stay
-// read-only.
+// Every row is editable: manual entries directly, imported occurrences through
+// a local override (the imported source stays untouched).
 import { Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { calendarDotClass } from '@/lib/calendar-color';
@@ -18,7 +18,6 @@ export interface AgendaEventRowProps {
   event: CalEvent;
   /** Calendar the entry belongs to — its colour dot leads the row. */
   calendar?: Calendar;
-  /** Present for manual entries only. */
   onEditEvent?: (event: CalEvent) => void;
   onRemoveEvent?: (event: CalEvent) => void;
 }
@@ -39,6 +38,8 @@ export function AgendaEventRow({
     <li
       data-testid="agenda-event"
       data-manual={event.manual ? 'true' : undefined}
+      data-imported={event.manual ? undefined : 'true'}
+      data-edited={event.edited ? 'true' : undefined}
       className="flex items-center gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
     >
       <span className="w-16 shrink-0 text-xs tabular-nums text-muted-foreground sm:w-20 sm:text-sm">
@@ -67,32 +68,30 @@ export function AgendaEventRow({
           <span className="block truncate text-xs text-muted-foreground">{location}</span>
         ) : null}
       </span>
-      {event.manual ? (
-        <span className="flex shrink-0 items-center">
-          {onEditEvent ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-9"
-              onClick={() => onEditEvent(event)}
-              aria-label={`Termin ${event.title} bearbeiten`}
-            >
-              <Pencil className="size-3.5" />
-            </Button>
-          ) : null}
-          {onRemoveEvent ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-9 text-muted-foreground hover:text-destructive"
-              onClick={() => onRemoveEvent(event)}
-              aria-label={`Termin ${event.title} löschen`}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
-          ) : null}
-        </span>
-      ) : null}
+      <span className="flex shrink-0 items-center">
+        {onEditEvent ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            onClick={() => onEditEvent(event)}
+            aria-label={`Termin ${event.title} bearbeiten`}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+        ) : null}
+        {onRemoveEvent ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9 text-muted-foreground hover:text-destructive"
+            onClick={() => onRemoveEvent(event)}
+            aria-label={`Termin ${event.title} löschen`}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        ) : null}
+      </span>
     </li>
   );
 }

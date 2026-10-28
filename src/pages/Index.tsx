@@ -13,7 +13,7 @@ import { CalendarDialog, type CalendarDraft } from '@/components/daybook/Calenda
 import { CalendarList } from '@/components/daybook/CalendarList';
 import { ContactsPanel } from '@/components/daybook/ContactsPanel';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
-import { EventDialog, type EventDraft } from '@/components/daybook/EventDialog';
+import { EventDialog } from '@/components/daybook/EventDialog';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
@@ -26,6 +26,7 @@ import { useAppContext } from '@/hooks/useAppContext';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
 import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
+import { draftFromManualEvent, draftFromOccurrence, type EventDraft } from '@/lib/event-draft';
 import { monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
 import { filterCompleted } from '@/lib/tasks';
@@ -143,16 +144,27 @@ const Index = () => {
   // Manual calendar entries (own local events, separate from the ICS import).
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventDialogId, setEventDialogId] = useState<string | null>(null);
+  const [eventDialogOccurrence, setEventDialogOccurrence] = useState<CalEvent | null>(null);
   const [eventDefaultDate, setEventDefaultDate] = useState(today);
 
   const openNewEvent = (day: string) => {
     setEventDialogId(null);
+    setEventDialogOccurrence(null);
     setEventDefaultDate(day);
     setEventDialogOpen(true);
   };
 
+  // A manual entry is edited in place; an imported occurrence gets the same
+  // dialog but its save writes a local override for exactly that occurrence.
   const openEditEvent = (event: CalEvent) => {
-    setEventDialogId(event.uid);
+    setEventDefaultDate(event.start.slice(0, 10));
+    if (event.manual) {
+      setEventDialogId(event.uid);
+      setEventDialogOccurrence(null);
+    } else {
+      setEventDialogId(null);
+      setEventDialogOccurrence(event);
+    }
     setEventDialogOpen(true);
   };
 
@@ -165,9 +177,29 @@ const Index = () => {
       startTime: draft.allDay ? null : draft.startTime || null,
       endTime: draft.allDay ? null : draft.endTime || null,
       category: draft.category,
+      location: draft.location,
       notes: draft.notes,
     };
-    if (eventDialogId) {
+    if (eventDialogOccurrence) {
+      daybook.overrideEvent(eventDialogOccurrence, {
+        title: payload.title,
+        start: payload.allDay ? draft.date : `${draft.date}T${payload.startTime ?? '09:00'}`,
+        end: payload.allDay
+          ? null
+          : payload.endTime
+            ? `${draft.date}T${payload.endTime}`
+            : null,
+        allDay: payload.allDay,
+        location: payload.location,
+        description: payload.notes,
+        // A calendar change on the dialog is a second field of the entry itself
+        // (the occurrence's place in the list does not move with it).
+        calendarId: payload.calendarId || eventDialogOccurrence.calendarId,
+        categories: payload.category.trim() ? [payload.category.trim()] : [],
+      });
+      // The occurrence keeps its identity but follows its new day for display.
+      setEventDialogOccurrence(null);
+    } else if (eventDialogId) {
       daybook.updateEvent(eventDialogId, payload);
     } else {
       daybook.addEvent(payload);
@@ -176,12 +208,24 @@ const Index = () => {
     selectDay(draft.date);
   };
 
+  // Manual entries are deleted outright; an imported occurrence gets a
+  // tombstone so no re-import brings it back.
   const handleRemoveEvent = (event: CalEvent) => {
-    daybook.removeEvent(event.uid);
+    if (event.manual) {
+      daybook.removeEvent(event.uid);
+    } else {
+      daybook.removeImportedEvent(event);
+    }
   };
 
   const editedEvent: ManualEvent | null =
     daybook.manualEvents.find((entry) => entry.id === eventDialogId) ?? null;
+
+  const eventDialogInitial: EventDraft | null = editedEvent
+    ? draftFromManualEvent(editedEvent, defaultCalendarForEntry(daybook.calendars))
+    : eventDialogOccurrence
+      ? draftFromOccurrence(eventDialogOccurrence)
+      : null;
 
   const selectPane = (pane: Pane) => {
     setActivePane(pane);
@@ -549,13 +593,20 @@ const Index = () => {
       {eventDialogOpen ? (
         <EventDialog
           open
-          event={editedEvent}
+          initial={eventDialogInitial}
+          imported={eventDialogOccurrence !== null}
           defaultDate={eventDefaultDate}
           calendars={daybook.calendars}
           defaultCalendarId={defaultCalendarForEntry(daybook.calendars)}
           onOpenChange={setEventDialogOpen}
           onSave={handleSaveEvent}
-          onRemove={daybook.removeEvent}
+          onRemove={() => {
+            if (eventDialogOccurrence) {
+              daybook.removeImportedEvent(eventDialogOccurrence);
+            } else if (eventDialogId) {
+              daybook.removeEvent(eventDialogId);
+            }
+          }}
         />
       ) : null}
     </div>

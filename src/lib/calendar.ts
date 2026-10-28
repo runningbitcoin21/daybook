@@ -1,6 +1,6 @@
 // Derives the day-view calendar from uploaded ICS sources and expands task
 // recurrence over the visible period.
-import type { Bucket, CalEvent, IcsSource, ManualEvent, Task } from './types';
+import type { Bucket, CalEvent, EventOverride, IcsSource, ManualEvent, Task } from './types';
 import { MANUAL_SOURCE_ID } from './types';
 import { addDays, todayISO } from './date';
 import { expandEvents, parseIcs, type ParsedEvent } from './ics';
@@ -24,7 +24,7 @@ export function manualEventToCalEvent(event: ManualEvent): CalEvent {
     start,
     end,
     allDay: !timed,
-    location: '',
+    location: event.location ?? '',
     description: event.notes,
     sourceId: MANUAL_SOURCE_ID,
     calendarId: event.calendarId || DEFAULT_CALENDAR_ID,
@@ -33,12 +33,65 @@ export function manualEventToCalEvent(event: ManualEvent): CalEvent {
   };
 }
 
-/** Parse every source and expand occurrences over a rolling horizon. */
-export function buildCalendar(sources: IcsSource[], manualEvents: ManualEvent[] = []): BuiltCalendar {
+/** Occurrence identity: the master's uid plus the occurrence's own start. */
+export function occurrenceKey(uid: string, occurrenceStart: string): string {
+  return `${uid}#${occurrenceStart}`;
+}
+
+/** Rolling window every derived view expands into (also used by the import). */
+export function expansionRange(today: string = todayISO()): { from: string; to: string } {
+  return { from: addDays(today, -60), to: addDays(today, 400) };
+}
+
+/**
+ * Applies local overrides to expanded occurrences. A tombstone drops the
+ * occurrence; an edit replaces its fields but keeps `key` (uid#original
+ * start), so identity — and with it the override — survives moves and every
+ * re-import. Without overrides the list comes back untouched.
+ */
+export function applyOverrides(
+  events: CalEvent[],
+  overrides: Map<string, EventOverride>,
+): CalEvent[] {
+  if (overrides.size === 0) return events;
+  const out: CalEvent[] = [];
+  for (const ev of events) {
+    const override = overrides.get(ev.key);
+    if (!override) {
+      out.push(ev);
+      continue;
+    }
+    if (override.deletedAt) continue;
+    out.push({
+      ...ev,
+      title: override.title,
+      start: override.start,
+      end: override.end,
+      allDay: override.allDay,
+      location: override.location,
+      description: override.description,
+      categories: override.categories,
+      calendarId: override.calendarId || ev.calendarId,
+      edited: true,
+    });
+  }
+  return out;
+}
+
+/**
+ * Parse every source and expand occurrences over a rolling horizon.
+ * `eventOverrides` (keyed by occurrence key) carries the local edits and
+ * tombstones that win over whatever the imported sources say.
+ */
+export function buildCalendar(
+  sources: IcsSource[],
+  manualEvents: ManualEvent[] = [],
+  eventOverrides: EventOverride[] = [],
+): BuiltCalendar {
   const events: CalEvent[] = [];
   const warnings: string[] = [];
-  const from = addDays(todayISO(), -60);
-  const to = addDays(todayISO(), 400);
+  const { from, to } = expansionRange();
+  const overrides = new Map(eventOverrides.map((o) => [o.key, o]));
 
   // Parse every source up front. RFC 5545 UIDs are globally unique: when the
   // same series appears in several uploads (e.g. a re-imported export whose
@@ -74,8 +127,8 @@ export function buildCalendar(sources: IcsSource[], manualEvents: ManualEvent[] 
     // Masters and their RECURRENCE-ID overrides share a UID and are kept
     // together, so overrides keep applying within the winning version.
     // Every occurrence inherits its source's calendar.
-    const occurrences = expandEvents(kept, { from, to });
-    for (const ev of occurrences) ev.calendarId = source.calendarId || DEFAULT_CALENDAR_ID;
+    const occurrences = applyOverrides(expandEvents(kept, { from, to }), overrides);
+    for (const ev of occurrences) ev.calendarId = ev.edited ? ev.calendarId : source.calendarId || DEFAULT_CALENDAR_ID;
     events.push(...occurrences);
   }
   if (superseded > 0) {
@@ -90,7 +143,7 @@ export function buildCalendar(sources: IcsSource[], manualEvents: ManualEvent[] 
     if (manual.date < from || manual.date > to) continue;
     events.push(manualEventToCalEvent(manual));
   }
-  return { events, warnings };
+  return { events: events.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)), warnings };
 }
 
 export function eventsOnDay(events: CalEvent[], iso: string): CalEvent[] {

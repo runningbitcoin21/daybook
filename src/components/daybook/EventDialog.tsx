@@ -1,6 +1,7 @@
-// Create and edit a locally kept calendar entry ("Neuer Termin"). Manual
-// entries sit next to the read-only ICS agenda and are stored in IndexedDB —
-// nothing is published, nothing touches the imported sources.
+// Create and edit a calendar entry ("Neuer Termin"). Manual entries sit next
+// to the ICS agenda and are stored in IndexedDB. An imported occurrence is
+// edited through the same dialog: saving writes a local override for exactly
+// that occurrence, the imported source stays untouched.
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,63 +18,31 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { categoryDotClass } from '@/lib/category';
 import { calendarDotClass } from '@/lib/calendar-color';
-import type { Calendar, ManualEvent } from '@/lib/types';
+import { blankDraft, type EventDraft } from '@/lib/event-draft';
+import type { Calendar } from '@/lib/types';
 import { cn } from '@/lib/utils';
-
-export interface EventDraft {
-  calendarId: string;
-  title: string;
-  date: string;
-  allDay: boolean;
-  startTime: string;
-  endTime: string;
-  category: string;
-  notes: string;
-}
 
 const KNOWN_CATEGORIES = ['Arbeit', 'Privat', 'Familie', 'Sport', 'Arzt', 'Termin'];
 
-function toDraft(event: ManualEvent | null, defaultDate: string, defaultCalendarId: string): EventDraft {
-  if (!event) {
-    return {
-      calendarId: defaultCalendarId,
-      title: '',
-      date: defaultDate,
-      allDay: false,
-      startTime: '09:00',
-      endTime: '10:00',
-      category: '',
-      notes: '',
-    };
-  }
-  return {
-    calendarId: event.calendarId ?? defaultCalendarId,
-    title: event.title,
-    date: event.date,
-    allDay: event.allDay,
-    startTime: event.startTime ?? '09:00',
-    endTime: event.endTime ?? '',
-    category: event.category,
-    notes: event.notes,
-  };
-}
-
 export interface EventDialogProps {
   open: boolean;
-  /** Entry being edited, null when creating a new one. */
-  event: ManualEvent | null;
+  /** Prefilled draft when editing, null when creating a new entry. */
+  initial: EventDraft | null;
+  /** Editing an imported occurrence: own wording, save hits a local override. */
+  imported?: boolean;
   defaultDate: string;
   /** Selectable calendars (hidden ones included — the entry keeps its own). */
   calendars: Calendar[];
   defaultCalendarId: string;
   onOpenChange: (open: boolean) => void;
   onSave: (draft: EventDraft) => void;
-  onRemove: (id: string) => void;
+  onRemove?: () => void;
 }
 
 export function EventDialog({
   open,
-  event,
+  initial,
+  imported = false,
   defaultDate,
   calendars,
   defaultCalendarId,
@@ -81,7 +50,9 @@ export function EventDialog({
   onSave,
   onRemove,
 }: EventDialogProps) {
-  const [draft, setDraft] = useState<EventDraft>(() => toDraft(event, defaultDate, defaultCalendarId));
+  const [draft, setDraft] = useState<EventDraft>(
+    () => initial ?? blankDraft(defaultDate, defaultCalendarId),
+  );
 
   const patch = (partial: Partial<EventDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
 
@@ -96,9 +67,11 @@ export function EventDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{event ? 'Termin bearbeiten' : 'Neuer Termin'}</DialogTitle>
+          <DialogTitle>{initial ? 'Termin bearbeiten' : 'Neuer Termin'}</DialogTitle>
           <DialogDescription>
-            Eigener Kalendereintrag, nur auf diesem Gerät (IndexedDB). Importierte Kalender bleiben unberührt.
+            {imported
+              ? 'Nur dieses eine Vorkommen ändert sich — lokal auf diesem Gerät. Die importierte Datei bleibt unberührt.'
+              : 'Eigener Kalendereintrag, nur auf diesem Gerät (IndexedDB). Importierte Kalender bleiben unberührt.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -195,6 +168,15 @@ export function EventDialog({
           )}
 
           <div className="grid gap-2">
+            <Label htmlFor="event-location">Ort (optional)</Label>
+            <Input
+              id="event-location"
+              value={draft.location}
+              onChange={(e) => patch({ location: e.target.value })}
+            />
+          </div>
+
+          <div className="grid gap-2">
             <Label htmlFor="event-category">Kategorie (optional)</Label>
             <Input
               id="event-category"
@@ -231,11 +213,11 @@ export function EventDialog({
         </div>
 
         <DialogFooter className="gap-2 sm:justify-between">
-          {event ? (
+          {initial && onRemove ? (
             <Button
               variant="destructive"
               onClick={() => {
-                onRemove(event.id);
+                onRemove();
                 onOpenChange(false);
               }}
             >

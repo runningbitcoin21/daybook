@@ -55,10 +55,46 @@ export interface ManualEvent {
   allDay: boolean;
   /** Optional single category (same palette as ICS CATEGORIES). */
   category: string;
+  /** Optional place; imported occurrences carry one too. */
+  location?: string;
   notes: string;
   createdAt: number;
   updatedAt: number;
 }
+
+/**
+ * Local override of ONE occurrence of an imported ICS event.
+ *
+ * Imported sources stay untouched: an edit (or a deletion) is written as a
+ * local record keyed by `<uid>#<original start>` and applied while the
+ * calendar is derived. Re-imports therefore never silently revert a local
+ * change — the same rule tasks follow.
+ *
+ * `deletedAt` marks a tombstone (occurrence stays gone on every re-import);
+ * `editedAt` marks an edited occurrence whose fields replace the imported
+ * ones. Keeping `occurrence` (the master's original start) separate from
+ * `start` is what RECURRENCE-ID overrides do: identity survives a move.
+ */
+export interface EventOverride {
+  /** Identity: '<uid>#<original occurrence start>'. */
+  key: string;
+  uid: string;
+  /** Master's original occurrence start this record replaces. */
+  occurrence: string;
+  /** Edited fields — only meaningful when the record is not a tombstone. */
+  title: string;
+  start: string;
+  end: string | null;
+  allDay: boolean;
+  location: string;
+  description: string;
+  calendarId: string;
+  categories: string[];
+  createdAt: number;
+  editedAt: number | null;
+  deletedAt: number | null;
+}
+
 
 /** Source id under which manual events reach the views (never an ICS source). */
 export const MANUAL_SOURCE_ID = 'manual';
@@ -83,6 +119,10 @@ export interface CalEvent {
   categories: string[];
   /** Locally created entry (editable) rather than a read-only ICS event. */
   manual?: boolean;
+  /** Imported occurrence carrying a local override (`editedAt`). */
+  edited?: boolean;
+  /** Imported occurrence a local tombstone removed (only for override rows). */
+  deleted?: boolean;
 }
 
 /** A locally kept contact — name plus an optional note, nothing else. */
