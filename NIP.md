@@ -16,28 +16,75 @@ denen Daybook die Standard-Kinds belegt.
 
 ## Tags
 
-Alle Events sind addressable: `d` = Daybook-Record-ID (UUID). Ein Update
-überschreibt unter derselben Adresse.
+Alle Events sind addressable: `d` = Daybook-Record-ID. Ein Update überschreibt
+unter derselben Adresse.
+
+Seit Privacy-Shape 2 tragen die Tags **keine Feldinhalte** mehr, sondern nur
+noch Identität und Adressierung — was genau sichtbar ist, steht unten in
+„Privacy shape“.
 
 Termin (31922/31923):
 
-- `d` (Pflicht) — Record-ID, identisch mit der lokalen ID
-- `start`, `end` (Pflicht) — 31922: `YYYY-MM-DD` (exklusives Ende),
-  31923: Unix-Sekunden
-- `start_tzid` — IANA-Zone, nur bei 31923; ohne Angabe gilt UTC
-- `title` — Klartext für NIP-52-Kompatibilität
-- `t` — Kategorien
+- `d` (Pflicht) — Record-ID, identisch mit der lokalen ID (bei importierten
+  Vorkommen `<uid>#<start>`)
 - `a` — `31924:<pubkey>:<calendarId>` (Kalenderzugehörigkeit; NIP-52 kennt
   diesen Rückverweis nicht, NIP-52 selbst verlinkt vom Kalender aus)
-- `alt` — NIP-31-Beschreibung
+- `client` = `daybook` — Marker, dass ein Daybook-Build das Event geschrieben
+  hat (der Kind allein sagt es nicht)
+- `alt` — NIP-31-Beschreibung, bewusst ohne Titel
 
 Kalender (31924):
 
 - `d` (Pflicht) — Kalender-ID
-- `title` — Klartext-Fallback
+- `client` = `daybook`
 - `p` — eine Zeile je eingeladener Pubkey (wer Zugang hat)
 - `key_self` — Kalenderschlüssel, NIP-44-verschlüsselt an die eigene Pubkey
-- `alt`
+- `alt` — ohne Kalendernamen
+
+## Privacy shape
+
+Was ein Relay (und jeder ohne Kalenderschlüssel) sieht, ist auf das Nötigste
+reduziert:
+
+| Feld | Sichtbar | Warum |
+| --- | --- | --- |
+| `kind` (31922/31923/31924) | ja | Adressierung; unterscheidet Termin/Kalender |
+| `pubkey`, `created_at` | ja | Signatur und Last-Writer-Wins brauchen sie |
+| `d` | ja | Record-Identität, adressierbar; lokale Zufalls-ID (bei Importen der ICS-UID-Teil) |
+| `a` | ja | Kalenderzugehörigkeit — ohne den Rückverweis findet kein Leser die Einträge |
+| `client` | ja | erkennt Daybook-Events ohne Titel-Raten |
+| `p` (nur Kalender) | ja | wer Zugang hat; Pubkeys sind kein Inhalt |
+| `key_self` (nur Kalender) | ja | ist selbst Ciphertext (NIP-44 an die eigene Pubkey) |
+| Titel | **nein** | Kerninhalt |
+| `start`, `end`, `start_tzid` | **nein** | Zeitfenster verrät Alltag (Arzt, Arbeit, Reisen) |
+| `all_day` | **nein** | gehört zum Zeitfenster |
+| Kategorien (`t`) | **nein** | verraten Lebensbereiche |
+| Ort, Beschreibung | **nein** | wie bisher |
+| Kalendername | **nein** | „Familie“, „Bewerbungen“ verraten Kontext |
+
+Nebeneffekt: ohne `t`/`start`-Tags ist relayseitiges Filtern nach Kategorie
+oder Zeitraum nicht mehr möglich. Der Client filtert nach dem Entschlüsseln
+lokal; die Abfragen bleiben auf `authors` + `kind` + `a` beschränkt und sind
+damit unverändert. Aus dem Kind (31922/31923) bleibt ganztägig vs. zeitbasiert
+ableitbar, weil der Kind die Form trägt und gewinnt.
+
+### Migration von Shape 1
+
+Vor Shape 2 lagen Titel, Kategorie, Zeiten und Kalendername im Klartext. Der
+Start-Repair (siehe „Importierte Termine veröffentlichen“) schreibt solche
+Events einmalig neu:
+
+- Ein Event ohne `privacy` 2 aber mit Relay-ID wird im neuen Shape neu
+  publiziert (gleiche `d`-Adresse, also Ersetzen statt Verdoppeln).
+- Danach geht **ein** NIP-09-Löschantrag (kind 5, `e`-Tags) für die alten,
+  lesbaren Event-IDs raus. Best-Effort: Relays dürfen Löschungen ignorieren.
+- Der Erfolg wird an der Zeile vermerkt (`privacy` 2, neue `nostrId`); erst
+  damit wiederholt sich der Lauf nicht. Fehlgeschlagene Zeilen bleiben
+  unmarkiert und werden beim nächsten Start erneut versucht.
+- Eigene Kalender (31924) werden genauso einmal neu publiziert. Empfangene
+  Kalender erledigt der Owner.
+- Kein Feldverlust: der Leser versteht beide Shapes. Shape-1-Events werden
+  weiter über ihre Klartext-Tags gelesen, bis sie migriert sind.
 
 ## Gift Wraps (kind 1059, NIP-59)
 
@@ -126,12 +173,16 @@ eines Imports:
 Kalenderschlüssel (Self-Encryption: Konversationsschlüssel aus dem
 Kalenderschlüssel und dessen eigener Pubkey).
 
-Termin-Payload: `{ "v": 1, "title", "summary", "location", "categories", "allDay" }`
+Termin-Payload (`v: 2`, Privacy-Shape 2):
+`{ "v": 2, "title", "summary", "location", "categories", "allDay", "start",
+"end", "tzid" }` — `start`/`end` sind `YYYY-MM-DD` am Ganztagstermin und
+Unix-Sekunden beim zeitbasierten Termin, `tzid` ist die Zone der Wandzeit.
 
-Kalender-Payload: `{ "v": 1, "name" }`
+Kalender-Payload: `{ "v": 2, "name" }`
 
-`v` erlaubt spätere Migrationen. Leser ohne Schlüssel fallen auf die
-Klartext-Tags zurück (Titel, Zeiten) statt das Event zu verlieren.
+`v` erlaubt Migrationen. Shape 1 (`v: 1`, Zeiten noch in den Tags) wird
+weiterhin gelesen. Ein Event ohne Schlüssel ist nicht lesbar (Shape 2) bzw.
+fällt auf die Klartext-Tags zurück (Shape 1).
 
 ## Mehrere Schreiber und Konfliktregel
 
@@ -149,8 +200,11 @@ kann). Termine anderer Autoren wechseln dabei auf die Signatur des Rotierenden.
 
 ## Grenzen (bewusst)
 
-- Der Klartext-Anteil verrät Metadaten: Titel, Kategorien, Zeitfenster,
-  Event-Anzahl und Kalendername.
+- Sichtbar bleiben trotz Verschlüsselung: Event-Anzahl und -Art, Pubkeys
+  (auch der Teilnehmer), Kalender-IDs, Zeitpunkt der Veröffentlichung — und bei
+  importierten Vorkommen der ICS-UID-Teil der `d`-Adresse (meist eine UUID).
+  Nicht mehr sichtbar: Titel, Zeiten, Kategorie, Ort, Beschreibung,
+  Kalendername.
 - Der Kalenderschlüssel liegt lokal in IndexedDB (Klartext), wie der nsec im
   localStorage — XSS bleibt das Hauptrisiko.
 - Jeder mit dem Schlüssel (auch ein Entfernter, für die Zeit vor der Rotation)
