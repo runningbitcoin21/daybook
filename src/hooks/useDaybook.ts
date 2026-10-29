@@ -153,6 +153,11 @@ export interface Daybook {
   setCalendarShareRole: (id: string, pubkey: string, role: ShareRole) => void;
   /** Removes a person and rotates the calendar key. */
   removeCalendarShare: (id: string, pubkey: string) => void;
+  /**
+   * Sends the current key to every participant again (fresh gift wraps). The
+   * manual lever when somebody's device still holds an old key.
+   */
+  resendCalendarKeys: (id: string) => Promise<number>;
   /** Adopts an invited calendar and tells the owner we did. */
   acceptInvite: (invite: CalendarInvite) => void;
   /** Drops an invite without adopting the calendar. */
@@ -449,6 +454,107 @@ export function useDaybook(): Daybook {
     [nostr, user?.pubkey],
   );
 
+  /**
+   * Reads the whole gift-wrap mailbox: missed invitations, role changes and
+   * rotated keys.
+   *
+   * This is a mail read, not a one-shot: a wrap only reaches a device that is
+   * online when it is published, so every login/start and every sync round
+   * queries the history again. Deduplication is the wrap id — an accepted or
+   * declined invitation keeps its state. For a calendar we already follow a
+   * wrap means "the owner changed something": the new key replaces the stored
+   * one (rotation) and the history is read again with it. `inviteAt` makes the
+   * newest wrap win even if relays deliver the mailbox out of order.
+   */
+  const syncWraps = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!user?.signer.nip44) return;
+      let round: Awaited<ReturnType<typeof receiveWraps>>;
+      try {
+        round = await receiveWraps(nostr as never, user.signer, user.pubkey, signal);
+      } catch (error) {
+        postDebug({
+          step: 'wrap-backfill',
+          phase: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+      postDebug({ step: 'wrap-backfill', phase: 'found', count: round.found, opened: round.opened });
+      if (round.found === 0) return;
+
+      // One wrap per calendar — the newest (the list is sorted newest first).
+      const newest = new Map<string, CalendarInvite>();
+      for (const invite of round.invites) {
+        if (!newest.has(invite.calendarId)) newest.set(invite.calendarId, invite);
+      }
+
+      const local = (await db.loadCalendars()).map(normalizeCalendar);
+      const knownInvites = new Map((await db.loadInvites()).map((i) => [i.id, i]));
+      let added = 0;
+      let rotated = 0;
+
+      for (const invite of newest.values()) {
+        const own = local.find((c) => c.id === invite.calendarId);
+        if (own) {
+          // Only the owner we already follow may speak for this calendar.
+          if (!isReceivedCalendar(own) || own.sharedFrom !== invite.sender) continue;
+          if ((own.inviteAt ?? 0) >= invite.createdAt) continue;
+          const keyChanged = own.key !== invite.key;
+          const merged = normalizeCalendar({
+            ...own,
+            name: invite.calendarName || own.name,
+            key: invite.key,
+            role: invite.role,
+            inviteAt: invite.createdAt,
+            updatedAt: Date.now(),
+          });
+          await db.saveCalendar(merged);
+          postDebug({
+            step: 'wrap-backfill',
+            phase: keyChanged ? 'rotation' : 'role',
+            calendar: own.id.slice(0, 8),
+          });
+          if (keyChanged) {
+            rotated += 1;
+            // The new key is useless until the entries written with it are read.
+            try {
+              await runBackfill(merged, signal);
+            } catch {
+              // Offline: the next round retries with the same key.
+            }
+          }
+          continue;
+        }
+        if (knownInvites.has(invite.id)) continue;
+        await db.saveInvite(invite);
+        knownInvites.set(invite.id, invite);
+        added += 1;
+      }
+
+      for (const ack of round.acks) {
+        const own = local.find(
+          (c) => c.id === ack.calendarId && c.sharedWith.some((s) => s.pubkey === ack.sender && s.status !== 'accepted'),
+        );
+        if (!own) continue;
+        const merged = normalizeCalendar({
+          ...own,
+          sharedWith: markShareAccepted(own.sharedWith, ack.sender),
+          updatedAt: Date.now(),
+        });
+        await db.saveCalendar(merged);
+      }
+
+      if (added > 0 || rotated > 0) {
+        postDebug({ step: 'wrap-backfill', phase: 'applied', invites: added, rotations: rotated });
+      }
+      setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+      setInvites((await db.loadInvites()).filter((i) => !i.declined));
+      if (rotated > 0) setManualEvents(await db.loadManualEvents());
+    },
+    [user, nostr, runBackfill],
+  );
+
   /** Publishes one manual entry; remembers the event id for later deletes. */
   const publishEventRow = useCallback(
     (row: ManualEvent) => {
@@ -608,6 +714,11 @@ export function useDaybook(): Daybook {
     if (!user || !ready || !nostr) return;
     const controller = new AbortController();
     void (async () => {
+      // First the mailbox: invitations and rotated keys that arrived while this
+      // device was away (new phone, first login) have to be applied before the
+      // history below is read — otherwise a missed invite leaves the calendar
+      // empty and a missed rotation leaves it undecryptable.
+      await syncWraps(controller.signal).catch(() => undefined);
       const local = (await db.loadCalendars()).map(normalizeCalendar);
       // Calendars others share with us: their history only exists on the relays.
       let filled = 0;
@@ -639,6 +750,15 @@ export function useDaybook(): Daybook {
     let cancelled = false;
 
     const round = async () => {
+      // Gift wraps first: they are the only route a missed invitation or a
+      // rotated key takes, and they must arrive even when the own-data read or
+      // a backfill below fails.
+      try {
+        await syncWraps(controller.signal);
+      } catch {
+        // Offline or no relay answered — the next round tries again.
+      }
+      if (cancelled) return;
       try {
         const localCalendars = (await db.loadCalendars()).map(normalizeCalendar);
         const keys = new Map(
@@ -684,52 +804,6 @@ export function useDaybook(): Daybook {
           setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
         }
         if (snapshot.events.length > 0) setManualEvents(await db.loadManualEvents());
-
-        // --- Gift wraps: invitations and acks ------------------------------
-        if (!user.signer.nip44) return;
-        const wraps = await receiveWraps(nostr, user.signer, user.pubkey, controller.signal);
-        if (cancelled) return;
-        const knownInvites = new Map((await db.loadInvites()).map((i) => [i.id, i]));
-
-        for (const invite of wraps.invites) {
-          const own = localCalendars.find((c) => c.id === invite.calendarId);
-          if (own && isReceivedCalendar(own)) {
-            // A known shared calendar: this wrap is a role change or a rotated
-            // key. Apply it in place (the sender is the owner).
-            if (own.sharedFrom !== invite.sender) continue;
-            const merged = normalizeCalendar({
-              ...own,
-              name: invite.calendarName || own.name,
-              key: invite.key,
-              role: invite.role,
-              updatedAt: Date.now(),
-            });
-            await db.saveCalendar(merged);
-            continue;
-          }
-          if (own || knownInvites.has(invite.id)) continue;
-          await db.saveInvite(invite);
-          knownInvites.set(invite.id, invite);
-        }
-
-        for (const ack of wraps.acks) {
-          const own = (await db.loadCalendars()).map(normalizeCalendar).find(
-            (c) =>
-              c.id === ack.calendarId &&
-              c.sharedWith.some((s) => s.pubkey === ack.sender && s.status !== 'accepted'),
-          );
-          if (!own) continue;
-          const merged = normalizeCalendar({
-            ...own,
-            sharedWith: markShareAccepted(own.sharedWith, ack.sender),
-            updatedAt: Date.now(),
-          });
-          await db.saveCalendar(merged);
-        }
-
-        const storedInvites = (await db.loadInvites()).filter((i) => !i.declined);
-        setInvites(storedInvites);
-        setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
 
         // --- Events and updates of shared calendars ------------------------
         // Own calendars that are shared too: the other side's entries have to
@@ -876,16 +950,44 @@ export function useDaybook(): Daybook {
       void (async () => {
         await db.saveCalendar(next);
         publishCalendarRow(next);
-        // Re-encrypt every entry of this calendar with the new key.
+        // Re-encrypt every entry of this calendar with the new key. Read them
+        // from the database, not from state: the state copy can lag (an entry
+        // created in another tab), and a row left with the old key would stay
+        // unreadable for everybody who stayed.
         if (user) {
-          for (const row of manualEvents.filter((e) => e.calendarId === id)) {
+          for (const row of (await db.loadManualEvents()).filter((e) => e.calendarId === id)) {
             await publishDraft(eventToNip52(row, key, addressOwner(id) ?? user.pubkey));
           }
         }
         for (const share of remaining) await sendInvite(next, share.pubkey, share.role);
+        postDebug({ step: 'rotation', calendar: id.slice(0, 8), participants: remaining.length });
       })();
     },
     [calendars, manualEvents, persistCalendar, publishCalendarRow, sendInvite, user, addressOwner],
+  );
+
+  /**
+   * Sends the current calendar key to everybody who has access, again. Fresh
+   * wraps are newer than anything a device holds, so a receiver that missed the
+   * last rotation picks the key up on its next read and re-fills its history.
+   * Returns how many people the key went to.
+   */
+  const resendCalendarKeys = useCallback(
+    async (id: string): Promise<number> => {
+      const calendar = calendars.find((c) => c.id === id);
+      if (!calendar || calendar.sharedWith.length === 0) return 0;
+      await ensureCalendarKey(id);
+      const current = (await db.loadCalendars()).map(normalizeCalendar).find((c) => c.id === id);
+      if (!current) return 0;
+      let sent = 0;
+      for (const share of current.sharedWith) {
+        await sendInvite(current, share.pubkey, share.role);
+        sent += 1;
+      }
+      postDebug({ step: 'key-resend', calendar: id.slice(0, 8), participants: sent });
+      return sent;
+    },
+    [calendars, ensureCalendarKey, sendInvite],
   );
 
   const canWrite = useCallback(
@@ -908,6 +1010,7 @@ export function useDaybook(): Daybook {
           role: invite.role,
           sharedFrom: invite.sender,
           visible: existing?.visible ?? true,
+          inviteAt: invite.createdAt,
           updatedAt: now,
         });
         await db.saveCalendar(calendar);
@@ -1184,6 +1287,7 @@ export function useDaybook(): Daybook {
     addCalendarShare,
     setCalendarShareRole,
     removeCalendarShare,
+    resendCalendarKeys,
     acceptInvite,
     declineInvite,
     canWrite,

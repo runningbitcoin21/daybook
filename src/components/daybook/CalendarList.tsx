@@ -34,16 +34,20 @@ function BackfillLine({ report }: { report?: BackfillReport }) {
   const text =
     report.phase === 'error'
       ? `Backfill fehlgeschlagen: ${report.error ?? 'unbekannter Fehler'} (${time})`
-      : report.phase === 'done'
-        ? `Backfill: ${report.count} Termine auf den Relays gefunden, ${report.merged} neu übernommen (${time})`
-        : `Backfill läuft … (${time})`;
+      : report.phase === 'decrypt-error'
+        ? `${report.count} gefunden, 0 entschlüsselbar — Schlüssel unpassend (${time})`
+        : report.phase === 'done'
+          ? `Backfill: ${report.count} Termine auf den Relays gefunden, ${report.merged} neu übernommen (${time})`
+          : `Backfill läuft … (${time})`;
   return (
     <span
       data-testid="backfill-report"
       data-phase={report.phase}
       className={cn(
         'block truncate text-[11px]',
-        report.phase === 'error' ? 'text-destructive' : 'text-muted-foreground',
+        report.phase === 'error' || report.phase === 'decrypt-error'
+          ? 'text-destructive'
+          : 'text-muted-foreground',
       )}
     >
       {text}

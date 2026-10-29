@@ -231,6 +231,12 @@ export interface Calendar {
   sharedFrom?: string;
   /** Own role in a received calendar (absent on own calendars). */
   role?: ShareRole;
+  /**
+   * `created_at` of the newest invitation wrap applied to this calendar. Guards
+   * against an old wrap (a relay may deliver them in any order) putting a stale
+   * key back after a rotation.
+   */
+  inviteAt?: number;
 }
 
 export function newId(): string {

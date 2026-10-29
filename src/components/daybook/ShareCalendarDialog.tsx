@@ -3,7 +3,7 @@
 // already has access and in which role. Everything is honest about the state:
 // the rows are real data, but the transfer only starts with the sync stage.
 import { useState } from 'react';
-import { Share2, Trash2 } from 'lucide-react';
+import { KeyRound, Share2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -25,6 +25,8 @@ export interface ShareCalendarDialogProps {
   onAdd: (id: string, pubkey: string, role: ShareRole) => void;
   onRole: (id: string, pubkey: string, role: ShareRole) => void;
   onRemove: (id: string, pubkey: string) => void;
+  /** Wraps the current key to everybody again; resolves with the count. */
+  onResendKeys?: (id: string) => Promise<number>;
 }
 
 const ROLES: { key: ShareRole; label: string; hint: string }[] = [
@@ -60,10 +62,13 @@ export function ShareCalendarDialog({
   onAdd,
   onRole,
   onRemove,
+  onResendKeys,
 }: ShareCalendarDialogProps) {
   const [value, setValue] = useState('');
   const [role, setRole] = useState<ShareRole>('read');
   const [error, setError] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState<number | null>(null);
 
   const submit = () => {
     const pubkey = sharePubkeyFromInput(value);
@@ -74,6 +79,17 @@ export function ShareCalendarDialog({
     onAdd(calendar.id, pubkey, role);
     setValue('');
     setError(null);
+  };
+
+  /** Re-wraps the current key to everybody — the lever after a rotation. */
+  const resendKeys = () => {
+    if (!onResendKeys) return;
+    setResending(true);
+    setResent(null);
+    void onResendKeys(calendar.id)
+      .then((count) => setResent(count))
+      .catch(() => setResent(0))
+      .finally(() => setResending(false));
   };
 
   return (
@@ -222,6 +238,27 @@ export function ShareCalendarDialog({
                 ))}
               </ul>
             )}
+            {onResendKeys && calendar.sharedWith.length > 0 ? (
+              <div className="grid gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={resendKeys}
+                  disabled={resending}
+                  data-testid="resend-keys"
+                >
+                  <KeyRound className="size-3.5" aria-hidden="true" />
+                  {resending ? 'Schlüssel wird gesendet …' : 'Schlüssel erneut senden'}
+                </Button>
+                <p className="text-[11px] text-muted-foreground" role="status">
+                  {resent === null
+                    ? 'Hilft, wenn jemand nichts mehr sieht: der aktuelle Schlüssel geht noch einmal an alle.'
+                    : resent > 0
+                      ? `Schlüssel an ${resent} Person(en) gesendet — das andere Gerät holt ihn beim nächsten Sync.`
+                      : 'Niemand, an den gesendet werden konnte.'}
+                </p>
+              </div>
+            ) : null}
           </div>
         </div>
       </DialogContent>

@@ -15,7 +15,7 @@ import * as db from '../db';
 import { isReceivedCalendar } from '../calendars';
 import { isValidCalendarKey, tryDecryptWithKey } from './nip44';
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
-import { unwrapWrap, type WrapSigner } from './wrap';
+import { unwrapWrap, GIFT_WRAP_KIND, type WrapSigner } from './wrap';
 
 export interface Ack {
   calendarId: string;
@@ -27,7 +27,14 @@ export interface Ack {
 export interface WrapRound {
   invites: CalendarInvite[];
   acks: Ack[];
+  /** Wraps found on the relays (readable or not). */
+  found: number;
+  /** Wraps that really unwrapped into a known payload. */
+  opened: number;
 }
+
+/** Upper bound for one wrap query; a mailbox under this keeps its history. */
+const WRAP_LIMIT = 300;
 
 function asWrapSigner(signer: NostrSigner): WrapSigner {
   const nip44 = signer.nip44;
@@ -47,7 +54,9 @@ export async function receiveWraps(
   signal?: AbortSignal,
 ): Promise<WrapRound> {
   const wraps = await nostr.query(
-    [{ kinds: [1059], '#p': [ownPubkey], limit: 100 }],
+    // Wraps are the only way an invitation reaches a new device, so read the
+    // whole mailbox — a busy ack stream must not push an old invite out.
+    [{ kinds: [GIFT_WRAP_KIND], '#p': [ownPubkey], limit: WRAP_LIMIT }],
     { signal },
   );
   const wrapSigner = asWrapSigner(signer);
@@ -75,7 +84,10 @@ export async function receiveWraps(
     };
     invites.push(invite);
   }
-  return { invites, acks };
+  // Newest first: an applier that keeps one wrap per calendar then always sees
+  // the freshest key first and never reverts to a stale one.
+  invites.sort((a, b) => b.createdAt - a.createdAt);
+  return { invites, acks, found: wraps.length, opened: invites.length + acks.length };
 }
 
 export interface SharedDataOptions {
@@ -132,11 +144,13 @@ export async function storeSharedEvents(
     if (!allowed.has(ev.pubkey)) continue;
 
     const previous = existing.get(d);
+    const key = keys.get(calendarId);
+    // Counted before the staleness skip: a second run over the same batch has
+    // every row already stored, and still has to be able to say "readable".
+    if (stats && tryDecryptWithKey(key, ev.content) !== null) stats.decrypted += 1;
     if (previous && isStale(previous, ev)) continue;
 
-    const key = keys.get(calendarId);
     const row = parseNip52(ev, key, calendarId);
-    if (stats && tryDecryptWithKey(key, ev.content) !== null) stats.decrypted += 1;
     if (!row) continue;
     const stored: ManualEvent = {
       ...row,
@@ -155,7 +169,14 @@ export async function storeSharedEvents(
 }
 
 /** Progress of one backfill run, reported for the UI and the debug log. */
-export type BackfillPhase = 'start' | 'query' | 'decrypted' | 'merged' | 'done' | 'error';
+export type BackfillPhase =
+  | 'start'
+  | 'query'
+  | 'decrypted'
+  | 'decrypt-error'
+  | 'merged'
+  | 'done'
+  | 'error';
 
 export interface BackfillStep {
   phase: BackfillPhase;
@@ -211,6 +232,17 @@ export async function backfillCalendar(
   const stored = await storeSharedEvents(batch, [calendar], ownPubkey, existing, stats);
   report({ phase: 'decrypted', count: stats.decrypted });
   report({ phase: 'merged', count: batch.length, merged: stored.length });
+  // Events exist but not one of them opens: the stored key is not the key they
+  // were written with (typically a rotation the device never received). Say so
+  // instead of ending on a silent "done"; the other calendars keep running.
+  if (batch.length > 0 && stats.decrypted === 0) {
+    report({
+      phase: 'decrypt-error',
+      count: batch.length,
+      error: `${batch.length} gefunden, 0 entschlüsselbar — Schlüssel unpassend`,
+    });
+    return stored;
+  }
   report({ phase: 'done', count: batch.length, merged: stored.length });
   return stored;
 }

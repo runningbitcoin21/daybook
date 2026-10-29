@@ -59,6 +59,20 @@ rumor (kind 14, unsigniert)  = Einladungs-JSON an den Empfänger
   als `declined` liegen); erst „Annehmen“ legt den Kalender lokal an.
 - Rollenwechsel = neuer Wrap mit derselben Kalender-ID. Entfernen = neuer
   Kalenderschlüssel, alle Termine neu verschlüsselt, 31924 ohne `p` der Person.
+- **Das Postfach wird gelesen, nicht nur abonniert.** Ein Wrap erreicht nur ein
+  Gerät, das beim Senden online ist; deshalb fragt der Client bei jedem
+  Login/App-Start und in jeder Sync-Runde `kinds:[1059], #p:[eigene pubkey]`
+  (`limit: 300`) und entpackt, was er findet. Verpasste Einladungen kommen so
+  auf einem neuen Gerät nach; Dedupe ist die Wrap-ID, angenommene und
+  abgelehnte Einladungen bleiben, wie sie sind.
+- **Ein Wrap für einen bereits gefolgten Kalender heißt Rotation.** Der neue
+  Schlüssel ersetzt den gespeicherten, der Backfill läuft sofort mit ihm neu.
+  Angewandte Wraps werden mit `inviteAt` (ihr `created_at`) am Kalender
+  vermerkt; ein älterer Wrap kann einen neueren Schlüssel damit nicht
+  zurücksetzen, auch wenn ein Relay das Postfach verkehrt herum ausliefert.
+- **Manueller Hebel:** „Schlüssel erneut senden“ im Freigabe-Dialog schickt den
+  aktuellen Schlüssel erneut an alle Teilnehmer — für Geräte, die die Rotation
+  verpasst haben (z. B. eine Person, die zwischenzeitlich entfernt wurde).
 
 ## Nachlesen der Historie (Backfill)
 
@@ -79,6 +93,10 @@ und sind erst mit dem Kalenderschlüssel lesbar. Deshalb:
   Ergebnis auf einem zweiten Gerät ist damit von einem gar nicht gelaufenen
   Backfill unterscheidbar: `query` = 0 heißt „nichts auf den Relays", ein
   fehlender Eintrag heißt „nicht gelaufen".
+- Findet der Backfill Termine, öffnet aber keinen einzigen, meldet er
+  `decrypt-error` („n gefunden, 0 entschlüsselbar — Schlüssel unpassend") statt
+  eines stillen `done`. Der Fehler bleibt auf diesen einen Kalender begrenzt und
+  bricht die Runde nicht ab; die übrigen Kalender werden weiter gefüllt.
 
 ## Importierte Termine veröffentlichen
 

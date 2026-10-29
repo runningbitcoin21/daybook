@@ -604,6 +604,7 @@ const Index = () => {
           onAdd={daybook.addCalendarShare}
           onRole={daybook.setCalendarShareRole}
           onRemove={daybook.removeCalendarShare}
+          onResendKeys={daybook.resendCalendarKeys}
         />
       ) : null}
 
