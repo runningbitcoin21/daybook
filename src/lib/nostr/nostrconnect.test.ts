@@ -76,6 +76,40 @@ describe('completeNostrConnect', () => {
     expect(clientSk).toBeInstanceOf(Uint8Array);
   });
 
+  it('continues to get_public_key when the signer never acks connect', async () => {
+    const { params } = makeParams();
+    const userPubkey = getPublicKey(generateSecretKey());
+
+    const group: NostrConnectGroup = {
+      async *req(): AsyncGenerator<NostrConnectMessage> {
+        const bunkerSk = generateSecretKey();
+        yield [
+          'EVENT',
+          'sub',
+          handshakeEvent(bunkerSk, params.clientPubkey, { id: '0', result: params.secret }),
+        ];
+      },
+    };
+
+    const calls: string[] = [];
+    const login = await completeNostrConnect(params, group, {
+      connectAckTimeoutMs: 20,
+      createSigner: () => ({
+        connect: () => {
+          calls.push('connect');
+          return new Promise(() => {}); // never resolves — silent signer
+        },
+        getPublicKey: async () => {
+          calls.push('get_public_key');
+          return userPubkey;
+        },
+      }),
+    });
+
+    expect(calls).toEqual(['connect', 'get_public_key']);
+    expect(login.pubkey).toBe(userPubkey);
+  });
+
   it('ignores handshake responses with a wrong secret and times out', async () => {
     const { params } = makeParams();
     const bunkerSk = generateSecretKey();

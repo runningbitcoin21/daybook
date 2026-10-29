@@ -69,6 +69,8 @@ export async function completeNostrConnect(
     signal?: AbortSignal;
     onStatus?: (status: NostrConnectStatus) => void;
     createSigner?: NostrConnectSignerFactory;
+    /** How long to wait for the `connect` ack before continuing anyway. */
+    connectAckTimeoutMs?: number;
   } = {},
 ): Promise<NLoginType> {
   const clientSigner = new NSecSigner(params.clientSecretKey);
@@ -103,9 +105,18 @@ export async function completeNostrConnect(
       clientSigner,
     });
 
-    // THE FIX: open the RPC session first. Amber acks `connect` and only
-    // then answers get_public_key / sign_event / …
-    await signer.connect(params.secret);
+    // Open the RPC session first — but don't depend on its ack. Amber's
+    // behavior varies: some versions ack `connect`, others treat the
+    // nostrconnect handshake (result === secret) as session establishment
+    // and stay silent on `connect` while still answering later RPCs
+    // (verified against real relays). Race the ack with a short timer and
+    // continue either way.
+    const connectAck = signer.connect(params.secret).catch(() => undefined);
+    const connectAckTimeout = opts.connectAckTimeoutMs ?? 5_000;
+    await Promise.race([
+      connectAck,
+      new Promise<void>((resolve) => setTimeout(resolve, connectAckTimeout)),
+    ]);
     const userPubkey = await signer.getPublicKey();
 
     return new NLogin('bunker', userPubkey, {
