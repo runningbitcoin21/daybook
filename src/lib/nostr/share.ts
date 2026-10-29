@@ -84,6 +84,95 @@ export interface SharedDataOptions {
   calendars: Calendar[];
 }
 
+/** Upper bound for one history query; a calendar rarely has more entries. */
+const HISTORY_LIMIT = 500;
+
+/** Address of a calendar as its owner published it. */
+export function calendarAddress(calendar: Calendar, ownPubkey: string): string {
+  return `${CALENDAR_KIND}:${calendar.sharedFrom ?? ownPubkey}:${calendar.id}`;
+}
+
+/**
+ * Newest wins: an incoming event only replaces the local row when it is newer
+ * than what we know (see the rule at the top of this file).
+ */
+function isStale(previous: ManualEvent, ev: NostrEvent): boolean {
+  if (previous.nostrId === ev.id) return true;
+  if (previous.nostrCreatedAt !== undefined) return previous.nostrCreatedAt >= ev.created_at;
+  return previous.updatedAt > ev.created_at * 1000;
+}
+
+/**
+ * Stores the events of shared calendars from one relay batch. Shared by the
+ * live read and the history backfill so both apply the same rules: only
+ * members may write, nothing known is overwritten, nothing is stored twice.
+ */
+export async function storeSharedEvents(
+  batch: NostrEvent[],
+  calendars: Calendar[],
+  ownPubkey: string,
+  existing: Map<string, ManualEvent>,
+): Promise<ManualEvent[]> {
+  const keys = new Map(calendars.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
+  const events: ManualEvent[] = [];
+
+  for (const ev of batch) {
+    if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
+    const d = ev.tags.find(([n]) => n === 'd')?.[1];
+    const address = ev.tags.find(([n]) => n === 'a')?.[1];
+    const calendarId = address?.split(':')[2];
+    if (!d || !calendarId) continue;
+    const calendar = calendars.find((c) => c.id === calendarId);
+    if (!calendar) continue;
+
+    // Only members may write into a calendar (the p tags / our share list).
+    const allowed = new Set([calendar.sharedFrom ?? ownPubkey, ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]);
+    if (!allowed.has(ev.pubkey)) continue;
+
+    const previous = existing.get(d);
+    if (previous && isStale(previous, ev)) continue;
+
+    const row = parseNip52(ev, keys.get(calendarId), calendarId);
+    if (!row) continue;
+    const stored: ManualEvent = {
+      ...row,
+      id: d,
+      calendarId,
+      createdAt: ev.created_at * 1000,
+      updatedAt: ev.created_at * 1000,
+      nostrId: ev.id,
+      nostrCreatedAt: ev.created_at,
+    };
+    await db.saveManualEvent(stored);
+    existing.set(d, stored);
+    events.push(stored);
+  }
+  return events;
+}
+
+/**
+ * Reads the whole history of one shared calendar and merges what is missing.
+ *
+ * Needed whenever a calendar becomes known to this device AFTER it was filled —
+ * on accepting an invite and on every login/start with already accepted
+ * calendars. Repeated runs are harmless: the cache is the dedupe (by row id and
+ * relay event id) and only newer versions replace a row.
+ */
+export async function backfillCalendar(
+  nostr: NPool,
+  ownPubkey: string,
+  calendar: Calendar,
+  signal?: AbortSignal,
+): Promise<ManualEvent[]> {
+  if (!isValidCalendarKey(calendar.key)) return [];
+  const batch = await nostr.query(
+    [{ kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': [calendarAddress(calendar, ownPubkey)], limit: HISTORY_LIMIT }],
+    { signal },
+  );
+  const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
+  return storeSharedEvents(batch, [calendar], ownPubkey, existing);
+}
+
 /**
  * Reads calendars and events of calendars shared with us. The owner's kind
  * 31924 keeps the name current; the events come from the calendar address
@@ -99,14 +188,13 @@ export async function fetchSharedData(
   const shared = opts.calendars.filter((c) => c.sharedFrom || c.sharedWith.length > 0);
   if (shared.length === 0) return { calendars: [], events: [] };
 
-  const ownerOf = (c: Calendar) => c.sharedFrom ?? ownPubkey;
-  const addresses = shared.map((c) => `${CALENDAR_KIND}:${ownerOf(c)}:${c.id}`);
+  const addresses = shared.map((c) => calendarAddress(c, ownPubkey));
   const owners = [...new Set(shared.filter(isReceivedCalendar).map((c) => c.sharedFrom as string))];
 
   const batch = await nostr.query(
     [
       { kinds: [CALENDAR_KIND], authors: owners, '#d': shared.map((c) => c.id) },
-      { kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': addresses },
+      { kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': addresses, limit: HISTORY_LIMIT },
     ],
     { signal: opts.signal },
   );
@@ -114,7 +202,7 @@ export async function fetchSharedData(
   const keys = new Map(shared.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
   const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
   const calendars: Calendar[] = [];
-  const events: ManualEvent[] = [];
+  const calendarEvents: NostrEvent[] = [];
 
   for (const ev of batch) {
     if (ev.kind === CALENDAR_KIND) {
@@ -141,39 +229,10 @@ export async function fetchSharedData(
       calendars.push(merged);
       continue;
     }
-
-    const d = ev.tags.find(([n]) => n === 'd')?.[1];
-    const address = ev.tags.find(([n]) => n === 'a')?.[1];
-    const calendarId = address?.split(':')[2];
-    if (!d || !calendarId) continue;
-    const calendar = shared.find((c) => c.id === calendarId);
-    if (!calendar) continue;
-
-    // Only members may write into a calendar (the p tags / our share list).
-    const allowed = new Set([ownerOf(calendar), ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]);
-    if (!allowed.has(ev.pubkey)) continue;
-
-    const previous = existing.get(d);
-    if (previous) {
-      const known = previous.nostrCreatedAt ? previous.nostrCreatedAt >= ev.created_at : previous.updatedAt > ev.created_at * 1000;
-      if (known) continue;
-    }
-
-    const row = parseNip52(ev, keys.get(calendarId), calendarId);
-    if (!row) continue;
-    const stored: ManualEvent = {
-      ...row,
-      id: d,
-      calendarId,
-      createdAt: ev.created_at * 1000,
-      updatedAt: ev.created_at * 1000,
-      nostrId: ev.id,
-      nostrCreatedAt: ev.created_at,
-    };
-    await db.saveManualEvent(stored);
-    existing.set(d, stored);
-    events.push(stored);
+    calendarEvents.push(ev);
   }
+
+  const events = await storeSharedEvents(calendarEvents, shared, ownPubkey, existing);
 
   return { calendars, events };
 }

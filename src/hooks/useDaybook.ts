@@ -30,7 +30,7 @@ import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
 import { CALENDAR_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '@/lib/nostr/nip52';
 import { publishDraft, publishSigned } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
-import { fetchSharedData, receiveWraps } from '@/lib/nostr/share';
+import { backfillCalendar, fetchSharedData, receiveWraps } from '@/lib/nostr/share';
 import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
 import { nextPosition, ranksFor } from '@/lib/tasks';
 import {
@@ -527,6 +527,30 @@ export function useDaybook(): Daybook {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.pubkey, ready]);
 
+  // A login/start also fills in the history of calendars shared with us: entries
+  // published before we ever held the key exist only on the relays. Runs once
+  // per login next to the live subscription, and is repeatable — the cache
+  // dedupes by event id.
+  useEffect(() => {
+    if (!user || !ready || !nostr) return;
+    const controller = new AbortController();
+    void (async () => {
+      const received = (await db.loadCalendars()).map(normalizeCalendar).filter(isReceivedCalendar);
+      let filled = 0;
+      for (const calendar of received) {
+        try {
+          filled += (await backfillCalendar(nostr, user.pubkey, calendar, controller.signal)).length;
+        } catch {
+          // Offline or no relay answered — the sync round tries again.
+        }
+      }
+      if (filled > 0) setManualEvents(await db.loadManualEvents());
+    })();
+    return () => controller.abort();
+    // Only a new login matters here, not every state change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.pubkey, ready, nostr]);
+
   // --- Subscribing to the user's own encrypted data --------------------------
   // Reads own calendars/events back, decrypts with the calendar keys and caches
   // them. Only runs while logged in, so local-only use stays network-free.
@@ -790,6 +814,7 @@ export function useDaybook(): Daybook {
   /** Adopts an invited calendar locally and acks it back to the owner. */
   const acceptInvite = useCallback(
     (invite: CalendarInvite) => {
+      if (!user || !nostr) return;
       void (async () => {
         const now = Date.now();
         const existing = calendars.find((c) => c.id === invite.calendarId);
@@ -810,6 +835,15 @@ export function useDaybook(): Daybook {
         await db.deleteInvite(invite.id);
         setInvites((prev) => prev.filter((i) => i.id !== invite.id));
 
+        // Everything that was published before the invitation is only reachable
+        // now that we hold the calendar key: read the history in right away.
+        try {
+          const filled = await backfillCalendar(nostr, user.pubkey, calendar);
+          if (filled.length > 0) setManualEvents(await db.loadManualEvents());
+        } catch {
+          // Offline: the next round retries the same query.
+        }
+
         const signer = wrapSigner();
         if (signer) {
           const ack = await buildInviteWrap(signer, invite.sender, {
@@ -822,8 +856,9 @@ export function useDaybook(): Daybook {
         }
       })();
     },
+    // `wrapSigner` only reads the current signer through `user`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [calendars],
+    [calendars, nostr, user],
   );
 
   const declineInvite = useCallback((invite: CalendarInvite) => {
