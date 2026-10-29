@@ -644,6 +644,25 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onClose }) => {
                   <p className="text-sm text-muted-foreground text-center min-h-[1.25rem]">
                     {connectStatusLabel(connectStatus) || 'Waiting for your signer…'}
                   </p>
+                  {nostrConnectUri && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(nostrConnectUri).catch(() => {});
+                        }}
+                      >
+                        Copy connect link
+                      </Button>
+                      <p className="text-xs text-muted-foreground text-center max-w-[16rem]">
+                        Amber didn&apos;t open? Copy the link and use &quot;Paste from
+                        clipboard&quot; in Amber.
+                      </p>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={handleConnectRetry}
@@ -759,6 +778,19 @@ const NsecLoginForm: React.FC<NsecLoginFormProps> = ({
       </DropdownMenu>
     </div>
     {loginError && <p className="text-sm text-destructive">{loginError}</p>}
+
+    <Button
+      type="button"
+      variant="outline"
+      onClick={onOpenSignerApp}
+      className="w-full rounded-full"
+    >
+      <ExternalLink className="w-4 h-4 mr-2" />
+      Log in with Amber
+    </Button>
+    <p className="text-xs text-muted-foreground text-center">
+      Opens the Amber signer app — the key never touches this site.
+    </p>
 
     <Button
       type="submit"
