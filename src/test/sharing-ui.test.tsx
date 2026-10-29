@@ -88,6 +88,17 @@ describe('calendar list with received calendars', () => {
     expect(screen.getByTestId('backfill-report')).toHaveTextContent('Backfill fehlgeschlagen: relay timeout');
   });
 
+  it('names a key mismatch instead of a silent empty backfill', () => {
+    setup({
+      backfillReports: {
+        'cal-team': { phase: 'decrypt-error', count: 3, merged: 0, at: Date.now(), error: 'Schlüssel unpassend' },
+      },
+    });
+    const line = screen.getByTestId('backfill-report');
+    expect(line).toHaveTextContent('3 gefunden, 0 entschlüsselbar — Schlüssel unpassend');
+    expect(line).toHaveAttribute('data-phase', 'decrypt-error');
+  });
+
   it('offers accept and decline for an open invitation', () => {
     const { onAcceptInvite, onDeclineInvite } = setup();
     expect(screen.getByTestId('invite-row')).toHaveTextContent('Urlaubsplan');

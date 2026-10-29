@@ -72,4 +72,17 @@ describe('ShareCalendarDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }));
     expect(screen.getByRole('alert')).toHaveTextContent(/gültige npub/);
   });
+
+  it('sends the key to everybody again on request', async () => {
+    const onResendKeys = vi.fn(async () => 1);
+    setup({ onResendKeys });
+    fireEvent.click(screen.getByTestId('resend-keys'));
+    expect(onResendKeys).toHaveBeenCalledWith('cal-1');
+    expect(await screen.findByText(/Schlüssel an 1 Person/)).toBeInTheDocument();
+  });
+
+  it('hides the resend lever while nobody has access', () => {
+    setup({ calendar: { ...calendar, sharedWith: [], shared: false } });
+    expect(screen.queryByTestId('resend-keys')).toBeNull();
+  });
 });
