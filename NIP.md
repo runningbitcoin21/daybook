@@ -60,6 +60,23 @@ rumor (kind 14, unsigniert)  = Einladungs-JSON an den Empfänger
 - Rollenwechsel = neuer Wrap mit derselben Kalender-ID. Entfernen = neuer
   Kalenderschlüssel, alle Termine neu verschlüsselt, 31924 ohne `p` der Person.
 
+## Nachlesen der Historie (Backfill)
+
+Ein geteilter Kalender kann schon gefüllt sein, bevor die Einladung ankommt —
+die Termine hängen dann als 31922/31923 am `a`-Tag des Kalenders auf den Relays
+und sind erst mit dem Kalenderschlüssel lesbar. Deshalb:
+
+- Nach dem Annehmen einer Einladung **und** bei jedem Login/App-Start für
+  bereits angenommene Kalender fragt der Client die App-Relays nach der
+  Historie (`kinds: [31922, 31923]`, `#a: [31924:<owner>:<calendarId>]`,
+  `limit: 500`), entschlüsselt mit dem Kalenderschlüssel und merkt sie lokal.
+- Dedupe läuft über die lokale Ablage: gleiche Event-ID wird übersprungen, eine
+  bekannte Zeile nur bei neuerem `created_at` ersetzt (Regel unten). Mehrfaches
+  Nachlesen (Login, Start, Annehmen) erzeugt keine Duplikate.
+- Das Abo daneben bleibt: neue Termine kommen über die Rundenabfrage
+  (`#a`-Filter auf denselben Adressen) laufend dazu.
+- Autor-Filter wie beim Live-Lesen: nur Owner und eingetragene Teilnehmer.
+
 ## Verschlüsselter Inhalt
 
 `content` ist **kein Klartext**, sondern NIP-44-v2-Ciphertext an den
