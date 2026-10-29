@@ -23,7 +23,6 @@ import { toast } from '@/hooks/useToast';
 import {
   useLoginActions,
   generateNostrConnectParams,
-  generateNostrConnectURI,
   type NostrConnectParams,
   type NostrConnectStatus,
 } from '@/hooks/useLoginActions';
@@ -158,7 +157,29 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onClose }) => {
   const generateConnectSession = useCallback((): string => {
     const relayUrls = login.getRelayUrls();
     const params = generateNostrConnectParams(relayUrls);
-    const uri = generateNostrConnectURI(params);
+    // Built by hand (not generateNostrConnectURI) because Amber stores the
+    // connection with the permissions listed in the URI — without `perms`
+    // the connection is stored permissionless and Amber silently drops
+    // every follow-up request (get_public_key included).
+    const search = new URLSearchParams();
+    for (const relay of params.relays) search.append('relay', relay);
+    search.set('secret', params.secret);
+    search.set('name', 'Daybook');
+    search.set(
+      'perms',
+      [
+        'get_public_key',
+        'sign_event:0',
+        'sign_event:5',
+        'sign_event:31922',
+        'sign_event:31923',
+        'sign_event:31924',
+        'sign_event:10002',
+        'nip44_encrypt',
+        'nip44_decrypt',
+      ].join(','),
+    );
+    const uri = `nostrconnect://${params.clientPubkey}?${search.toString()}`;
     setNostrConnectParams(params);
     setNostrConnectUri(uri);
     setConnectError(null);
