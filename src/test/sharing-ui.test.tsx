@@ -73,8 +73,8 @@ describe('calendar list with received calendars', () => {
     const at = new Date('2026-10-29T21:14:00Z').getTime();
     setup({ backfillReports: { 'cal-team': { phase: 'done', count: 35, merged: 35, at } } });
     const line = screen.getByTestId('backfill-report');
-    expect(line).toHaveTextContent('Backfill: 35 Termine nachgeladen');
-    expect(line).toHaveTextContent('35 auf den Relays gefunden');
+    expect(line).toHaveTextContent('Backfill: 35 Termine auf den Relays gefunden');
+    expect(line).toHaveTextContent('35 neu übernommen');
     expect(line.textContent).toMatch(/\d{2}:\d{2}/);
     expect(line).toHaveAttribute('data-phase', 'done');
   });

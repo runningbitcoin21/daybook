@@ -35,7 +35,7 @@ function BackfillLine({ report }: { report?: BackfillReport }) {
     report.phase === 'error'
       ? `Backfill fehlgeschlagen: ${report.error ?? 'unbekannter Fehler'} (${time})`
       : report.phase === 'done'
-        ? `Backfill: ${report.merged} Termine nachgeladen, ${report.count} auf den Relays gefunden (${time})`
+        ? `Backfill: ${report.count} Termine auf den Relays gefunden, ${report.merged} neu übernommen (${time})`
         : `Backfill läuft … (${time})`;
   return (
     <span

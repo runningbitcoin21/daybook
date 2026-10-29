@@ -7,8 +7,11 @@
 export const DEBUG_KEY = 'utUfzxUJ4hHdYf79iCzlDxv7';
 
 export function postDebug(info: Record<string, unknown>): void {
-  if (typeof fetch !== 'function') return;
-  void fetch(`/debug-log?key=${DEBUG_KEY}`, {
+  if (typeof fetch !== 'function' || typeof location === 'undefined') return;
+  // Absolute URL from the origin: a page opened as `user:pass@host` cannot
+  // construct a request from a relative URL ("includes credentials").
+  const url = new URL(`/debug-log?key=${DEBUG_KEY}`, location.origin).toString();
+  void fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(info),

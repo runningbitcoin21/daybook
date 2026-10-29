@@ -1,0 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { getPublicKey, nip19 } from 'nostr-tools';
+const G=getPublicKey(nip19.decode(readFileSync('/opt/data/secrets/daybook-test-b.nsec','utf8').trim()).data);
+const ws=new WebSocket('wss://relay.ditto.pub/'); const got=[];
+await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
+ws.onmessage=(m)=>{const x=JSON.parse(m.data); if(x[0]==='EVENT') got.push(x[2]); if(x[0]==='EOSE') ws.close();};
+ws.send(JSON.stringify(['REQ','q',{kinds:[31922,31923],authors:[G],limit:200}]));
+await new Promise(r=>setTimeout(r,3000));
+console.log('relay events by guest:', got.length);
+for (const e of got) console.log(' ', e.kind, e.tags.find(([n])=>n==='d')?.[1], '|', e.tags.find(([n])=>n==='title')?.[1]);
