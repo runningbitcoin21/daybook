@@ -3,6 +3,7 @@ import type { NostrEvent } from '@nostrify/nostrify';
 import { generateCalendarKey } from './nip44';
 import {
   CALENDAR_KIND,
+  CLIENT_TAG,
   EVENT_DATE_KIND,
   EVENT_TIME_KIND,
   calendarToNip52,
@@ -44,14 +45,63 @@ function tag(tags: string[][], name: string): string | undefined {
   return tags.find(([n]) => n === name)?.[1];
 }
 
-describe('NIP-52 event serialization', () => {
-  it('encrypts the body and keeps only structural tags in the clear', () => {
+/** An event as the previous build published it: field contents in clear text. */
+function legacyEvent(overrides: Partial<ManualEvent> = {}): NostrEvent {
+  const row = manualEvent(overrides);
+  const allDay = row.allDay;
+  return asEvent({
+    kind: allDay ? EVENT_DATE_KIND : EVENT_TIME_KIND,
+    created_at: 1,
+    tags: [
+      ['d', row.id],
+      ['title', row.title],
+      ['a', `${CALENDAR_KIND}:${PUBKEY}:${row.calendarId}`],
+      ...(allDay ? [['start', row.date], ['end', '2026-03-30']] : [['start', '1774744200'], ['start_tzid', BERLIN], ['end', '1774747800']]),
+      ...(row.category ? [['t', row.category]] : []),
+      ['alt', `Kalendereintrag: ${row.title}`],
+    ],
+    // Old body: no times, only the descriptive fields.
+    content: '',
+  });
+}
+
+describe('private event shape', () => {
+  it('leaks no field content into the tags or the raw event dump', () => {
     const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
-    expect(draft.kind).toBe(EVENT_TIME_KIND);
-    expect(draft.content).not.toContain('Zahnarzt');
-    expect(draft.content).not.toContain('Röntgen');
-    expect(tag(draft.tags, 'title')).toBe('Zahnarzt');
-    expect(tag(draft.tags, 'start_tzid')).toBe(BERLIN);
+    const raw = JSON.stringify(draft);
+    for (const value of ['Zahnarzt', 'Gesundheit', '2026-03-29', '01:30', '02:30', 'Praxis Müller', 'Mit Röntgen', BERLIN]) {
+      expect(raw).not.toContain(value);
+    }
+    // … and neither by the tag names the old shape used.
+    for (const name of ['title', 'start', 'end', 'start_tzid', 't']) {
+      expect(tag(draft.tags, name)).toBeUndefined();
+    }
+  });
+
+  it('keeps only the structural tags: id, calendar reference, marker, alt', () => {
+    const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
+    expect(draft.tags.map(([name]) => name)).toEqual(['d', 'a', CLIENT_TAG, 'alt']);
+    expect(tag(draft.tags, 'd')).toBe('evt-1');
+    expect(tag(draft.tags, 'a')).toBe(`${CALENDAR_KIND}:${PUBKEY}:cal-privat`);
+    expect(tag(draft.tags, CLIENT_TAG)).toBe('daybook');
+  });
+
+  it('round-trips every field through the encrypted box', () => {
+    const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
+    const back = parseNip52(asEvent(draft), KEY);
+    expect(back).toMatchObject({
+      id: 'evt-1',
+      title: 'Zahnarzt',
+      date: '2026-03-29',
+      startTime: '01:30',
+      endTime: '02:30',
+      allDay: false,
+      category: 'Gesundheit',
+      location: 'Praxis Müller',
+      notes: 'Mit Röntgen',
+      calendarId: 'cal-privat',
+      privacy: 2,
+    });
   });
 
   it('round-trips a timed event across the spring-forward gap', () => {
@@ -59,29 +109,16 @@ describe('NIP-52 event serialization', () => {
     const before = manualEvent({ startTime: '01:30', endTime: '04:30' });
     const back = parseNip52(asEvent(eventToNip52(before, KEY, PUBKEY, BERLIN)), KEY);
     expect(back).not.toBeNull();
-    expect(back).toMatchObject({
-      id: 'evt-1',
-      title: 'Zahnarzt',
-      date: '2026-03-29',
-      startTime: '01:30',
-      endTime: '04:30',
-      allDay: false,
-      category: 'Gesundheit',
-      location: 'Praxis Müller',
-      notes: 'Mit Röntgen',
-      calendarId: 'cal-privat',
-    });
+    expect(back).toMatchObject({ startTime: '01:30', endTime: '04:30' });
   });
 
   it('maps the non-existent 02:30 onto 03:30 and keeps 01:30 apart', () => {
-    const gap = eventToNip52(manualEvent({ startTime: '02:30' }), KEY, PUBKEY, BERLIN);
-    const before = eventToNip52(manualEvent({ startTime: '01:30' }), KEY, PUBKEY, BERLIN);
-    const after = eventToNip52(manualEvent({ startTime: '03:30' }), KEY, PUBKEY, BERLIN);
+    const gap = parseNip52(asEvent(eventToNip52(manualEvent({ startTime: '02:30' }), KEY, PUBKEY, BERLIN)), KEY);
+    const before = parseNip52(asEvent(eventToNip52(manualEvent({ startTime: '01:30' }), KEY, PUBKEY, BERLIN)), KEY);
+    const after = parseNip52(asEvent(eventToNip52(manualEvent({ startTime: '03:30' }), KEY, PUBKEY, BERLIN)), KEY);
     // 02:30 does not exist that night: the wall time normalizes forward.
-    expect(tag(gap.tags, 'start')).toBe(tag(after.tags, 'start'));
-    expect(tag(before.tags, 'start')).not.toBe(tag(after.tags, 'start'));
-    expect(parseNip52(asEvent(before), KEY)?.startTime).toBe('01:30');
-    expect(parseNip52(asEvent(after), KEY)?.startTime).toBe('03:30');
+    expect(gap?.startTime).toBe(after?.startTime);
+    expect(before?.startTime).not.toBe(after?.startTime);
   });
 
   it('round-trips a timed event across the fall-back repeat', () => {
@@ -92,33 +129,12 @@ describe('NIP-52 event serialization', () => {
     expect(back?.endTime).toBe('03:30');
   });
 
-  it('round-trips an all-day entry as a date-based kind without a timezone', () => {
+  it('round-trips an all-day entry as a date-based kind', () => {
     const before = manualEvent({ allDay: true, startTime: null, endTime: null, title: 'Urlaub' });
     const draft = eventToNip52(before, KEY, PUBKEY, BERLIN);
     expect(draft.kind).toBe(EVENT_DATE_KIND);
-    expect(tag(draft.tags, 'start')).toBe('2026-03-29');
-    expect(tag(draft.tags, 'end')).toBe('2026-03-30');
-    expect(tag(draft.tags, 'start_tzid')).toBeUndefined();
     const back = parseNip52(asEvent(draft), KEY);
     expect(back).toMatchObject({ title: 'Urlaub', date: '2026-03-29', allDay: true, startTime: null, endTime: null });
-  });
-
-  it('carries categories as t tags', () => {
-    const draft = eventToNip52(manualEvent({ category: 'Arbeit' }), KEY, PUBKEY, BERLIN);
-    expect(draft.tags.filter(([n]) => n === 't').map(([, v]) => v)).toEqual(['Arbeit']);
-  });
-
-  it('falls back to the clear-text tags without a key', () => {
-    const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
-    const back = parseNip52(asEvent(draft), undefined);
-    expect(back?.title).toBe('Zahnarzt');
-    expect(back?.date).toBe('2026-03-29');
-    expect(back?.notes).toBe('');
-  });
-
-  it('still parses when a foreign key is used', () => {
-    const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
-    expect(parseNip52(asEvent(draft), generateCalendarKey())?.title).toBe('Zahnarzt');
   });
 
   it('lets the kind win over a contradicting payload', () => {
@@ -131,18 +147,45 @@ describe('NIP-52 event serialization', () => {
     expect(back?.startTime).toBeNull();
   });
 
-  it('rejects foreign kinds, missing ids and missing starts', () => {
+  it('rejects foreign kinds and events without an id', () => {
     const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
     expect(parseNip52(asEvent({ ...draft, kind: 1 }), KEY)).toBeNull();
     expect(parseNip52(asEvent({ ...draft, tags: draft.tags.filter(([n]) => n !== 'd') }), KEY)).toBeNull();
-    expect(parseNip52(asEvent({ ...draft, tags: draft.tags.filter(([n]) => n !== 'start') }), KEY)).toBeNull();
   });
 
-  it('uses a stable id as d tag and an alt tag', () => {
-    const draft = eventToNip52(manualEvent({ id: 'fest' }), KEY, PUBKEY, BERLIN);
-    expect(tag(draft.tags, 'd')).toBe('fest');
-    expect(tag(draft.tags, 'alt')).toContain('Kalender');
-    expect(parseNip52(asEvent(draft), KEY)?.id).toBe('fest');
+  it('returns null without a key: a private body does not open by itself', () => {
+    const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
+    expect(parseNip52(asEvent(draft), undefined)).toBeNull();
+    expect(parseNip52(asEvent(draft), generateCalendarKey())).toBeNull();
+  });
+});
+
+describe('reading the previous (clear-text) shape', () => {
+  it('parses title, time and categories from the old tags', () => {
+    const back = parseNip52(legacyEvent(), KEY);
+    expect(back).toMatchObject({
+      id: 'evt-1',
+      title: 'Zahnarzt',
+      date: '2026-03-29',
+      category: 'Gesundheit',
+      allDay: false,
+      calendarId: 'cal-privat',
+    });
+    expect(back?.startTime).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it('parses an old all-day entry from its date tag', () => {
+    const back = parseNip52(legacyEvent({ allDay: true, startTime: null, endTime: null }), undefined);
+    expect(back).toMatchObject({ date: '2026-03-29', allDay: true });
+  });
+
+  it('does not mark an old row as migrated', () => {
+    expect(parseNip52(legacyEvent(), KEY)?.privacy).toBeUndefined();
+  });
+
+  it('still rejects an old event without a start tag', () => {
+    const event = legacyEvent();
+    expect(parseNip52(asEvent({ ...event, tags: event.tags.filter(([n]) => n !== 'start') }), KEY)).toBeNull();
   });
 });
 
@@ -158,27 +201,37 @@ describe('NIP-52 calendar serialization', () => {
     updatedAt: 2,
   };
 
-  it('round-trips name and id with an encrypted body', () => {
+  it('round-trips name and id with an encrypted body and no name tag', () => {
     const draft = calendarToNip52(calendar, KEY, PUBKEY);
     expect(draft.kind).toBe(CALENDAR_KIND);
     expect(draft.content).not.toContain('Familie');
+    expect(tag(draft.tags, 'title')).toBeUndefined();
+    expect(JSON.stringify(draft)).not.toContain('Familie');
     const back = parseNip52Calendar(asEvent(draft), KEY);
     expect(back).toMatchObject({ id: 'cal-1', name: 'Familie' });
   });
 
-  it('prepares participant tags from the share list', () => {
+  it('keeps the participant pubkeys and the self-wrapped key in the clear', () => {
     const draft = calendarToNip52(
       { ...calendar, sharedWith: [{ pubkey: 'a'.repeat(64), role: 'read' }], shared: true },
       KEY,
       PUBKEY,
+      'wrapped',
     );
     expect(draft.tags.filter(([n]) => n === 'p').map(([, v]) => v)).toEqual(['a'.repeat(64)]);
+    expect(tag(draft.tags, 'key_self')).toBe('wrapped');
     expect(parseNip52Calendar(asEvent(draft), KEY)?.sharedWith).toHaveLength(1);
   });
 
-  it('falls back to the title tag without a key and rejects other kinds', () => {
+  it('falls back to the old title tag and rejects other kinds', () => {
+    const legacy = asEvent({
+      kind: CALENDAR_KIND,
+      created_at: 1,
+      tags: [['d', 'cal-9'], ['title', 'Alt']],
+      content: '',
+    });
+    expect(parseNip52Calendar(legacy, KEY)?.name).toBe('Alt');
     const draft = calendarToNip52(calendar, KEY, PUBKEY);
-    expect(parseNip52Calendar(asEvent(draft), undefined)?.name).toBe('Familie');
     expect(parseNip52Calendar(asEvent({ ...draft, kind: 1 }), KEY)).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type EventTemplate } from 'nostr-tools';
 import type { NostrEvent } from '@nostrify/nostrify';
 import * as db from '@/lib/db';
+import { generateCalendarKey } from '@/lib/nostr/nip44';
 import { normalizeCalendar } from '@/lib/calendars';
 import type { Calendar } from '@/lib/types';
 
@@ -222,5 +223,83 @@ describe('history of a shared calendar across two devices', () => {
       () => expect(relays.filter((e) => e.kind === 31922 || e.kind === 31923).length).toBeGreaterThanOrEqual(COUNT),
       { timeout: 8000 },
     );
+  });
+});
+
+describe('shape migration on start', () => {
+  const LEGACY_ID = 'legacy-relay-id';
+
+  /** An entry as the old build left it on the relay: everything readable. */
+  function plantLegacyEvent(calendarId: string): void {
+    relays.push(
+      finalizeEvent(
+        {
+          kind: 31922,
+          created_at: 1000,
+          tags: [
+            ['d', 'legacy-1'],
+            ['title', 'Alter Eintrag'],
+            ['a', `31924:${OWNER}:${calendarId}`],
+            ['start', '2026-11-05'],
+            ['end', '2026-11-06'],
+            ['t', 'Gesundheit'],
+          ],
+          content: '',
+        },
+        OWNER_SK,
+      ),
+    );
+  }
+
+  it('republishes old clear-text entries privately and deletes them', { timeout: 20000 }, async () => {
+    const now = Date.now();
+    const cal: Calendar = normalizeCalendar({
+      id: 'cal-legacy',
+      name: 'Altbestand',
+      color: 'sky',
+      shared: false,
+      sharedWith: [],
+      visible: true,
+      key: generateCalendarKey(),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.saveCalendar(cal);
+    await db.saveManualEvent({
+      id: 'legacy-1',
+      calendarId: cal.id,
+      title: 'Alter Eintrag',
+      date: '2026-11-05',
+      startTime: null,
+      endTime: null,
+      allDay: true,
+      category: 'Gesundheit',
+      location: '',
+      notes: '',
+      createdAt: now,
+      updatedAt: now,
+      nostrId: LEGACY_ID,
+    });
+    plantLegacyEvent(cal.id);
+
+    const hook = await startApp();
+    await waitFor(() => expect(hook.result.current.d.ready).toBe(true));
+    await waitFor(
+      () => {
+        const fresh = relays.filter((e) => (e.kind === 31922 || e.kind === 31923) && e.id !== LEGACY_ID);
+        expect(fresh.length).toBeGreaterThan(0);
+        expect(fresh[0].tags.some(([n]) => n === 'title')).toBe(false);
+        expect(fresh[0].tags.some(([n]) => n === 'start')).toBe(false);
+      },
+      { timeout: 8000 },
+    );
+    await waitFor(
+      () => expect(relays.some((e) => e.kind === 5 && e.tags.some(([n, v]) => n === 'e' && v === LEGACY_ID))).toBe(true),
+      { timeout: 8000 },
+    );
+    // Once only: the row now counts as migrated.
+    const stored = (await db.loadManualEvents()).find((e) => e.id === 'legacy-1');
+    expect(stored?.privacy).toBe(2);
+    expect(stored?.nostrId).not.toBe(LEGACY_ID);
   });
 });
