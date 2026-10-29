@@ -30,7 +30,9 @@ import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
 import { CALENDAR_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '@/lib/nostr/nip52';
 import { publishDraft, publishSigned } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
-import { backfillCalendar, fetchSharedData, receiveWraps } from '@/lib/nostr/share';
+import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
+import { mirrorRows } from '@/lib/source-events';
+import { postDebug } from '@/lib/debugLog';
 import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
 import { nextPosition, ranksFor } from '@/lib/tasks';
 import {
@@ -95,8 +97,18 @@ export interface NewCalendarInput {
   color: string;
 }
 
+/** Last backfill result per shared calendar, shown in the calendar list. */
+export interface BackfillReport {
+  phase: BackfillStep['phase'];
+  count: number;
+  at: number;
+  error?: string;
+}
+
 export interface Daybook {
   ready: boolean;
+  /** Per calendar: what the last history backfill did (visible to the user). */
+  backfillReports: Record<string, BackfillReport>;
   tasks: Task[];
   sources: IcsSource[];
   manualEvents: ManualEvent[];
@@ -193,6 +205,7 @@ export function useDaybook(): Daybook {
   const [overrides, setOverrides] = useState<EventOverride[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [invites, setInvites] = useState<CalendarInvite[]>([]);
+  const [backfillReports, setBackfillReports] = useState<Record<string, BackfillReport>>({});
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -345,6 +358,145 @@ export function useDaybook(): Daybook {
     [persistTask],
   );
 
+  // --- Calendars -------------------------------------------------------------
+
+  const persistCalendar = useCallback((cal: Calendar) => {
+    db.saveCalendar(cal).catch((err) => console.error('daybook: Kalender speichern fehlgeschlagen', err));
+  }, []);
+
+  // --- Encrypted publish (NIP-52 / NIP-44) -----------------------------------
+  // Publishing never blocks a mutation: the draft goes out in the background and
+  // falls into the outbox when the relays or the signer are unavailable.
+
+  /** Calendar key, generated and persisted on first use. */
+  const ensureCalendarKey = useCallback(
+    async (calendarId: string): Promise<string | null> => {
+      const calendar = calendars.find((c) => c.id === calendarId);
+      if (!calendar) return null;
+      if (isValidCalendarKey(calendar.key)) return calendar.key;
+      const key = generateCalendarKey();
+      const updated: Calendar = { ...calendar, key, updatedAt: Date.now() };
+      setCalendars((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      await db.saveCalendar(updated);
+      return key;
+    },
+    [calendars],
+  );
+
+  /**
+   * Address owner of a calendar. In a received calendar events still point at
+   * the OWNER's address (`a` tag), otherwise the owner (and every other member)
+   * would never find entries the guest wrote — the reader queries that address.
+   */
+  const addressOwner = useCallback(
+    (calendarId: string | undefined) =>
+      calendars.find((c) => c.id === calendarId)?.sharedFrom ?? user?.pubkey,
+    [calendars, user],
+  );
+
+  /** Publishes the imported occurrences of a calendar that are not on the
+   *  relays yet ("mirror rows", see lib/source-events). Runs on import, on
+   *  sharing and on start for already shared calendars, so a calendar filled
+   *  from an import is complete everywhere — not just on the device that
+   *  imported it. */
+  const publishCalendarHistory = useCallback(
+    async (calendar: Calendar, allSources: IcsSource[] = sources) => {
+      if (!user || !canWriteCalendar(calendar)) return;
+      const known = new Set((await db.loadManualEvents()).map((e) => e.id));
+      const rows = mirrorRows(allSources, calendar.id, known);
+      if (rows.length === 0) return;
+      const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
+      if (key !== calendar.key) {
+        const withKey: Calendar = { ...calendar, key, updatedAt: Date.now() };
+        setCalendars((prev) => prev.map((c) => (c.id === withKey.id ? withKey : c)));
+        await db.saveCalendar(withKey);
+      }
+      const owner = calendar.sharedFrom ?? user.pubkey;
+      for (const row of rows) {
+        await db.saveManualEvent(row);
+        const result = await publishDraft(eventToNip52(row, key, owner));
+        if (result.eventId) {
+          await db.saveManualEvent({ ...row, nostrId: result.eventId });
+        }
+      }
+      setManualEvents(await db.loadManualEvents());
+    },
+    [user, sources],
+  );
+
+  /** Runs one history backfill and reports every step (UI + debug log). */
+  const runBackfill = useCallback(
+    async (calendar: Calendar, signal?: AbortSignal) => {
+      const onStep = (step: BackfillStep) => {
+        setBackfillReports((prev) => ({
+          ...prev,
+          [calendar.id]: { ...step, at: Date.now() },
+        }));
+        postDebug({
+          step: 'backfill',
+          calendar: calendar.id.slice(0, 8),
+          phase: step.phase,
+          count: step.count,
+          error: step.error,
+        });
+      };
+      return backfillCalendar(nostr as never, user?.pubkey ?? '', calendar, { signal, onStep });
+    },
+    [nostr, user?.pubkey],
+  );
+
+  /** Publishes one manual entry; remembers the event id for later deletes. */
+  const publishEventRow = useCallback(
+    (row: ManualEvent) => {
+      if (!user) return;
+      void (async () => {
+        const key = await ensureCalendarKey(row.calendarId ?? DEFAULT_CALENDAR_ID);
+        if (!key) return;
+        const owner = addressOwner(row.calendarId) ?? user.pubkey;
+        const result = await publishDraft(eventToNip52(row, key, owner));
+
+        if (result.eventId) {
+          setManualEvents((prev) => {
+            const next = prev.map((e) => (e.id === row.id ? { ...e, nostrId: result.eventId } : e));
+            const stored = next.find((e) => e.id === row.id);
+            if (stored) void db.saveManualEvent(stored);
+            return next;
+          });
+        }
+      })();
+    },
+    [ensureCalendarKey, user, addressOwner],
+  );
+
+  /** Publishes the calendar itself (kind 31924, key self-wrapped). */
+  const publishCalendarRow = useCallback(
+    (calendar: Calendar) => {
+      if (!user) return;
+      void (async () => {
+        const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
+        if (key !== calendar.key) {
+          const withKey: Calendar = { ...calendar, key };
+          setCalendars((prev) => prev.map((c) => (c.id === withKey.id ? withKey : c)));
+          await db.saveCalendar(withKey);
+        }
+        const wrapped = user.signer.nip44
+          ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
+          : undefined;
+        const result = await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
+        if (result.outcome === 'sent' || result.outcome === 'queued') {
+          const stamped = Math.floor(Date.now() / 1000);
+          setCalendars((prev) => {
+            const next = prev.map((c) => (c.id === calendar.id ? { ...c, nostrCreatedAt: stamped } : c));
+            const stored = next.find((c) => c.id === calendar.id);
+            if (stored) void db.saveCalendar(stored);
+            return next;
+          });
+        }
+      })();
+    },
+    [user],
+  );
+
   const importIcs = useCallback(
     async (name: string, raw: string): Promise<string[]> => {
       // One calendar per import: X-WR-CALNAME, else the file name. The import
@@ -409,9 +561,13 @@ export function useDaybook(): Daybook {
           );
         }
       }
+      // An import is local-only by nature; publishing its occurrences is what
+      // makes the calendar readable on other devices (and the calendar itself
+      // goes out with them, so the address exists).
+      await publishCalendarHistory(calendar, [...sources, source]);
       return warnings;
     },
-    [calendars, overrides],
+    [calendars, overrides, sources, publishCalendarHistory],
   );
 
   const removeSource = useCallback((id: string) => {
@@ -419,93 +575,6 @@ export function useDaybook(): Daybook {
     db.deleteSource(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
   }, []);
 
-  // --- Calendars -------------------------------------------------------------
-
-  const persistCalendar = useCallback((cal: Calendar) => {
-    db.saveCalendar(cal).catch((err) => console.error('daybook: Kalender speichern fehlgeschlagen', err));
-  }, []);
-
-  // --- Encrypted publish (NIP-52 / NIP-44) -----------------------------------
-  // Publishing never blocks a mutation: the draft goes out in the background and
-  // falls into the outbox when the relays or the signer are unavailable.
-
-  /** Calendar key, generated and persisted on first use. */
-  const ensureCalendarKey = useCallback(
-    async (calendarId: string): Promise<string | null> => {
-      const calendar = calendars.find((c) => c.id === calendarId);
-      if (!calendar) return null;
-      if (isValidCalendarKey(calendar.key)) return calendar.key;
-      const key = generateCalendarKey();
-      const updated: Calendar = { ...calendar, key, updatedAt: Date.now() };
-      setCalendars((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      await db.saveCalendar(updated);
-      return key;
-    },
-    [calendars],
-  );
-
-  /**
-   * Address owner of a calendar. In a received calendar events still point at
-   * the OWNER's address (`a` tag), otherwise the owner (and every other member)
-   * would never find entries the guest wrote — the reader queries that address.
-   */
-  const addressOwner = useCallback(
-    (calendarId: string | undefined) =>
-      calendars.find((c) => c.id === calendarId)?.sharedFrom ?? user?.pubkey,
-    [calendars, user],
-  );
-
-  /** Publishes one manual entry; remembers the event id for later deletes. */
-  const publishEventRow = useCallback(
-    (row: ManualEvent) => {
-      if (!user) return;
-      void (async () => {
-        const key = await ensureCalendarKey(row.calendarId ?? DEFAULT_CALENDAR_ID);
-        if (!key) return;
-        const owner = addressOwner(row.calendarId) ?? user.pubkey;
-        const result = await publishDraft(eventToNip52(row, key, owner));
-
-        if (result.eventId) {
-          setManualEvents((prev) => {
-            const next = prev.map((e) => (e.id === row.id ? { ...e, nostrId: result.eventId } : e));
-            const stored = next.find((e) => e.id === row.id);
-            if (stored) void db.saveManualEvent(stored);
-            return next;
-          });
-        }
-      })();
-    },
-    [ensureCalendarKey, user, addressOwner],
-  );
-
-  /** Publishes the calendar itself (kind 31924, key self-wrapped). */
-  const publishCalendarRow = useCallback(
-    (calendar: Calendar) => {
-      if (!user) return;
-      void (async () => {
-        const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
-        if (key !== calendar.key) {
-          const withKey: Calendar = { ...calendar, key };
-          setCalendars((prev) => prev.map((c) => (c.id === withKey.id ? withKey : c)));
-          await db.saveCalendar(withKey);
-        }
-        const wrapped = user.signer.nip44
-          ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
-          : undefined;
-        const result = await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
-        if (result.outcome === 'sent' || result.outcome === 'queued') {
-          const stamped = Math.floor(Date.now() / 1000);
-          setCalendars((prev) => {
-            const next = prev.map((c) => (c.id === calendar.id ? { ...c, nostrCreatedAt: stamped } : c));
-            const stored = next.find((c) => c.id === calendar.id);
-            if (stored) void db.saveCalendar(stored);
-            return next;
-          });
-        }
-      })();
-    },
-    [user],
-  );
 
   /** Publishes a NIP-09 deletion for the given event ids. */
   const publishDeletion = useCallback(
@@ -535,16 +604,22 @@ export function useDaybook(): Daybook {
     if (!user || !ready || !nostr) return;
     const controller = new AbortController();
     void (async () => {
-      const received = (await db.loadCalendars()).map(normalizeCalendar).filter(isReceivedCalendar);
+      const local = (await db.loadCalendars()).map(normalizeCalendar);
+      // Calendars others share with us: their history only exists on the relays.
       let filled = 0;
-      for (const calendar of received) {
+      for (const calendar of local.filter(isReceivedCalendar)) {
         try {
-          filled += (await backfillCalendar(nostr, user.pubkey, calendar, controller.signal)).length;
+          filled += (await runBackfill(calendar, controller.signal)).length;
         } catch {
           // Offline or no relay answered — the sync round tries again.
         }
       }
       if (filled > 0) setManualEvents(await db.loadManualEvents());
+      // Calendars we share and filled from an import: make sure the entries
+      // really reached the relays (older versions published the calendar only).
+      for (const calendar of local.filter((c) => c.sharedWith.length > 0)) {
+        await publishCalendarHistory(calendar).catch(() => undefined);
+      }
     })();
     return () => controller.abort();
     // Only a new login matters here, not every state change.
@@ -769,10 +844,13 @@ export function useDaybook(): Daybook {
       void (async () => {
         await db.saveCalendar(next);
         publishCalendarRow(next);
+        // Everything this calendar holds has to exist on the relays before the
+        // other side can read it.
+        await publishCalendarHistory(next);
         await sendInvite(next, pubkey, role);
       })();
     },
-    [calendars, persistCalendar, publishCalendarRow, sendInvite],
+    [calendars, persistCalendar, publishCalendarRow, publishCalendarHistory, sendInvite],
   );
 
   const setCalendarShareRole = addCalendarShare;
@@ -838,7 +916,7 @@ export function useDaybook(): Daybook {
         // Everything that was published before the invitation is only reachable
         // now that we hold the calendar key: read the history in right away.
         try {
-          const filled = await backfillCalendar(nostr, user.pubkey, calendar);
+          const filled = await runBackfill(calendar);
           if (filled.length > 0) setManualEvents(await db.loadManualEvents());
         } catch {
           // Offline: the next round retries the same query.
@@ -1072,6 +1150,7 @@ export function useDaybook(): Daybook {
 
   return {
     ready,
+    backfillReports,
     tasks,
     sources,
     manualEvents,
