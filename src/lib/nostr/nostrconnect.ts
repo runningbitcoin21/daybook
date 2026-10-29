@@ -64,7 +64,9 @@ export async function completeNostrConnect(
 ): Promise<NLoginType> {
   const {
     connectTimeoutMs = 3_000,
-    getPublicKeyTimeoutMs = 75_000,
+    // Amber does NOT auto-answer get_public_key — the user must approve the
+    // request inside Amber, which takes a few taps. Give them 5 minutes.
+    getPublicKeyTimeoutMs = 300_000,
     rpcRetryMs = 4_000,
   } = opts;
   const debug = (info: Record<string, unknown>) => {

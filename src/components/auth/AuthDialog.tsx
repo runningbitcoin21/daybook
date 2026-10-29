@@ -47,17 +47,11 @@ const connectStatusLabel = (status: NostrConnectStatus | null): string => {
     case 'awaiting-connect':
       return 'Waiting for signer connection…';
     case 'getting-public-key':
-      return 'Getting public key…';
+      return 'Waiting for approval in Amber — open Amber and allow the request…';
     default:
       return '';
   }
 };
-
-/** Check if running on an actual mobile device (not just a small screen). */
-function isMobileDevice(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-}
 
 /** Download an nsec to a text file — same behavior as the previous SignupDialog. */
 function downloadNsecFile(nsec: string) {
@@ -156,12 +150,15 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, onClose }) => {
 
   // Generate a nostrconnect session and return its URI. The listening effect
   // (keyed on the params) handles the handshake once params are set.
+  //
+  // NOTE: no `callback` URL on purpose. With a callback, Amber bounces the
+  // user straight back to the browser after the connect approval — but the
+  // follow-up get_public_key request needs an approval IN Amber. Without the
+  // callback Amber stays open and the user can approve it right there.
   const generateConnectSession = useCallback((): string => {
     const relayUrls = login.getRelayUrls();
     const params = generateNostrConnectParams(relayUrls);
-    const uri = generateNostrConnectURI(params, {
-      callback: isMobileDevice() ? `${window.location.origin}/remoteloginsuccess` : undefined,
-    });
+    const uri = generateNostrConnectURI(params);
     setNostrConnectParams(params);
     setNostrConnectUri(uri);
     setConnectError(null);
