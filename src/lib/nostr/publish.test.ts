@@ -124,10 +124,12 @@ describe('kind 31924 calendar publish', () => {
       // The body must be NIP-44 ciphertext for the calendar key.
       const { nip44 } = await import('nostr-tools');
       const conversation = nip44.getConversationKey(back, getPublicKey(back));
+      // The name lives in the box; the tags carry no title any more.
       expect(JSON.parse(nip44.decrypt(event.content, conversation))).toEqual({
-        v: 1,
+        v: 2,
         name: 'Familie',
       });
+      expect(event.tags.some(([n]) => n === 'title')).toBe(false);
       return event.id;
     });
 

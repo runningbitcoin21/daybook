@@ -64,6 +64,12 @@ export interface ManualEvent {
   nostrId?: string;
   /** `created_at` of the newest known remote version (last-writer-wins). */
   nostrCreatedAt?: number;
+  /**
+   * Privacy shape the published event was built in. `2` = field contents live
+   * only in the encrypted box; absent = the old clear-text shape, i.e. the row
+   * is still waiting for the one-time migration.
+   */
+  privacy?: 2;
 }
 
 /**
@@ -224,6 +230,11 @@ export interface Calendar {
   key?: string;
   /** `created_at` of the newest known remote version (last-writer-wins). */
   nostrCreatedAt?: number;
+  /**
+   * Privacy shape of the published kind 31924. `2` = the name only exists in
+   * the encrypted box; absent = old clear-text `title` tag (migration pending).
+   */
+  privacy?: 2;
   /**
    * Pubkey of the owner when the calendar was received through an invite.
    * Absent on the user's own calendars.

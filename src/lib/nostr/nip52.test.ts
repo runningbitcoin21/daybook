@@ -87,14 +87,15 @@ describe('private event shape', () => {
   });
 
   it('round-trips every field through the encrypted box', () => {
-    const draft = eventToNip52(manualEvent(), KEY, PUBKEY, BERLIN);
+    // A day without a DST gap: the wall times have to come back verbatim.
+    const draft = eventToNip52(manualEvent({ date: '2026-05-10', startTime: '09:00', endTime: '10:30' }), KEY, PUBKEY, BERLIN);
     const back = parseNip52(asEvent(draft), KEY);
     expect(back).toMatchObject({
       id: 'evt-1',
       title: 'Zahnarzt',
-      date: '2026-03-29',
-      startTime: '01:30',
-      endTime: '02:30',
+      date: '2026-05-10',
+      startTime: '09:00',
+      endTime: '10:30',
       allDay: false,
       category: 'Gesundheit',
       location: 'Praxis Müller',

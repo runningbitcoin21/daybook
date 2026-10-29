@@ -96,14 +96,36 @@ describe('fetchOwnData', () => {
     expect(snapshot.events[0].notes).toBe('Röntgen');
   });
 
-  it('falls back to the clear-text tags without a key', async () => {
+  it('falls back to the clear-text tags of an old event without a key', async () => {
+    const legacy = signed({
+      kind: EVENT_TIME_KIND,
+      created_at: 2,
+      tags: [
+        ['d', 'evt-1'],
+        ['title', 'Zahnarzt'],
+        ['a', `${CALENDAR_KIND}:${PUBKEY}:cal-1`],
+        ['start', '1793000000'],
+        ['end', '1793003600'],
+        ['t', 'Gesundheit'],
+      ],
+      content: '',
+    });
+    const snapshot = await fetchOwnData(poolOf([legacy]), PUBKEY, {
+      keyFor: () => undefined,
+      adoptCalendar: async () => null,
+    });
+    expect(snapshot.events[0].title).toBe('Zahnarzt');
+    expect(snapshot.events[0].category).toBe('Gesundheit');
+    expect(snapshot.events[0].notes).toBe('');
+  });
+
+  it('skips a private event while the key is missing', async () => {
     const evEvent = signed({ ...eventToNip52(event, KEY, PUBKEY), created_at: 2 });
     const snapshot = await fetchOwnData(poolOf([evEvent]), PUBKEY, {
       keyFor: () => undefined,
       adoptCalendar: async () => null,
     });
-    expect(snapshot.events[0].title).toBe('Zahnarzt');
-    expect(snapshot.events[0].notes).toBe('');
+    expect(snapshot.events).toHaveLength(0);
   });
 
   it('drops events a kind 5 event deletes', async () => {

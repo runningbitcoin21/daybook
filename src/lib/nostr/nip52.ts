@@ -8,13 +8,19 @@
 //   The kind wins if the encrypted payload disagrees, so a foreign writer
 //   cannot smuggle a timed entry into an all-day one.
 // * The `d` tag is the Daybook id, i.e. the record identity. Parsing keeps it.
-// * Times always travel as absolute instants (Unix seconds) in the `start` /
-//   `end` tags plus `start_tzid`; the wall time is reconstructed in that zone,
-//   so 02:30 across a spring-forward still reads back as 02:30.
-// * Bodies (title, summary, location, categories) are NIP-44 encrypted with the
-//   calendar key. `title` and the `t` tags stay in the clear for NIP-52
-//   compatibility and cheap relay-side filtering; the rest only exists inside
-//   the ciphertext.
+//
+// Privacy shape 2 (round 25): nothing readable survives in the tags. Title,
+// times, timezone, all-day flag, categories, location, description and the
+// calendar name all travel inside the NIP-44 box; the tags keep only the
+// identity (`d`), the opaque calendar reference (`a`), the app marker and a
+// generic `alt`. A relay therefore sees *that* an entry exists — not what it
+// is. Times still travel as absolute instants (Unix seconds) plus the wall
+// zone, so 02:30 across a spring-forward still reads back as 02:30.
+//
+// Shape 1 (the previous build) is still read: everything missing in the
+// payload falls back to the old clear-text tags (title, start/end, `t`), so an
+// un-migrated event does not vanish. parse marks what it found (`privacy`), and
+// the migration uses that mark to rewrite the readable originals once.
 import type { NostrEvent } from '@nostrify/nostrify';
 import { addDays } from '../date';
 import type { Calendar, ManualEvent } from '../types';
@@ -25,6 +31,13 @@ export const EVENT_DATE_KIND = 31922;
 export const EVENT_TIME_KIND = 31923;
 export const CALENDAR_KIND = 31924;
 export const DELETION_KIND = 5;
+
+/** Marker tag: the kind alone does not say a Daybook build wrote this. */
+export const CLIENT_TAG = 'client';
+export const CLIENT_VALUE = 'daybook';
+
+/** Current privacy shape — everything readable lives in the box. */
+export const PRIVACY_SHAPE = 2;
 
 /** Unsigned event body, packaged for the signer. */
 export interface EventDraft {
@@ -37,14 +50,30 @@ export interface EventDraft {
 /** Self-wrapped calendar key tag: NIP-44 to the user's own pubkey. */
 export const WRAPPED_KEY_TAG = 'key_self';
 
-/** Shape of the encrypted event body. `v` lets a later stage migrate. */
+/**
+ * Shape of the encrypted event body. `v` lets a later stage migrate; `v: 1`
+ * is the old body (title/summary/location/categories/allDay, times still in the
+ * tags) and is still parsed.
+ */
 interface EventPayload {
-  v: 1;
+  v: typeof PRIVACY_SHAPE | 1;
   title: string;
   summary: string;
   location: string;
   categories: string[];
   allDay: boolean;
+  /** `YYYY-MM-DD` on an all-day entry, Unix seconds on a timed one. */
+  start?: string;
+  /** Exclusive end, same format as `start`. */
+  end?: string;
+  /** IANA zone the wall time was written in; only on timed entries. */
+  tzid?: string;
+}
+
+/** Shape of the encrypted calendar body (`v: 1` carries only the name). */
+interface CalendarPayload {
+  v: typeof PRIVACY_SHAPE | 1;
+  name: string;
 }
 
 function tagValue(tags: string[][], name: string): string | undefined {
@@ -53,6 +82,18 @@ function tagValue(tags: string[][], name: string): string | undefined {
 
 function tagValues(tags: string[][], name: string): string[] {
   return tags.filter(([n]) => n === name).map(([, value]) => value).filter(Boolean);
+}
+
+/** Decrypted body as a loose object; empty when there is nothing to read. */
+function readPayload(content: string, key?: string): Partial<EventPayload & CalendarPayload> {
+  const plaintext = tryDecryptWithKey(key, content);
+  if (!plaintext) return {};
+  try {
+    const parsed = JSON.parse(plaintext) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<EventPayload>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -69,41 +110,38 @@ export function eventToNip52(
   const kind = event.allDay ? EVENT_DATE_KIND : EVENT_TIME_KIND;
   const categories = event.category.trim() ? [event.category.trim()] : [];
 
-  const tags: string[][] = [
-    ['d', event.id],
-    ['title', event.title],
-    ['a', `${CALENDAR_KIND}:${pubkey}:${event.calendarId ?? 'cal-privat'}`],
-  ];
-
-  if (event.allDay) {
-    tags.push(['start', event.date]);
-    tags.push(['end', addDays(event.date, 1)]);
-  } else {
-    const startTime = event.startTime ?? '00:00';
-    const startUnix = wallToUnix(parseWall(`${event.date}T${startTime}`), zone);
-    tags.push(['start', String(startUnix)]);
-    tags.push(['start_tzid', zone]);
-    if (event.endTime) {
-      const endWall = event.endTime > startTime ? `${event.date}T${event.endTime}` : `${addDays(event.date, 1)}T${event.endTime}`;
-      tags.push(['end', String(wallToUnix(parseWall(endWall), zone))]);
-    }
-  }
-
-  for (const category of categories) tags.push(['t', category]);
-  tags.push(['alt', `Kalender${event.allDay ? 'eintrag (ganztägig)' : 'eintrag'}: ${event.title}`]);
-
   const payload: EventPayload = {
-    v: 1,
+    v: PRIVACY_SHAPE,
     title: event.title,
     summary: event.notes,
     location: event.location ?? '',
     categories,
+    // The kind stays the authority for the shape; the flag is a convenience.
     allDay: event.allDay,
+    start: event.date,
+    end: addDays(event.date, 1),
   };
+
+  if (!event.allDay) {
+    const startTime = event.startTime ?? '00:00';
+    payload.start = String(wallToUnix(parseWall(`${event.date}T${startTime}`), zone));
+    payload.tzid = zone;
+    if (event.endTime) {
+      const endWall = event.endTime > startTime ? `${event.date}T${event.endTime}` : `${addDays(event.date, 1)}T${event.endTime}`;
+      payload.end = String(wallToUnix(parseWall(endWall), zone));
+    } else {
+      delete payload.end;
+    }
+  }
 
   return {
     kind,
-    tags,
+    tags: [
+      ['d', event.id],
+      ['a', `${CALENDAR_KIND}:${pubkey}:${event.calendarId ?? 'cal-privat'}`],
+      [CLIENT_TAG, CLIENT_VALUE],
+      ['alt', `Daybook Kalendereintrag${event.allDay ? ' (ganztägig)' : ''}`],
+    ],
     content: encryptWithKey(key, JSON.stringify(payload)),
     created_at: Math.floor(Date.now() / 1000),
   };
@@ -111,8 +149,7 @@ export function eventToNip52(
 
 /**
  * Unsigned NIP-52 event → Daybook record. Returns null for anything without an
- * id or start. Undecryptable bodies fall back to the clear-text tags, so a
- * device without the calendar key still shows title and time.
+ * id, or whose day cannot be determined (a private body without the key).
  */
 export function parseNip52(
   ev: NostrEvent | EventDraft,
@@ -121,11 +158,18 @@ export function parseNip52(
 ): ManualEvent | null {
   if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) return null;
   const id = tagValue(ev.tags, 'd');
-  const start = tagValue(ev.tags, 'start');
-  if (!id || !start) return null;
+  if (!id) return null;
+
+  const payload = readPayload(ev.content, key);
+  // Shape 2 announces itself through the payload version AND a start value in
+  // the box; everything else is treated as the old shape, whose times sit in
+  // the `start`/`end` tags.
+  const shape2 = payload.v === PRIVACY_SHAPE && typeof payload.start === 'string' && payload.start.length > 0;
+  const start = shape2 ? (payload.start as string) : tagValue(ev.tags, 'start');
+  if (!start) return null;
 
   const allDay = ev.kind === EVENT_DATE_KIND;
-  const tzid = tagValue(ev.tags, 'start_tzid') ?? 'UTC';
+  const tzid = (shape2 && typeof payload.tzid === 'string' ? payload.tzid : tagValue(ev.tags, 'start_tzid')) ?? 'UTC';
   const zone = isValidTimeZone(tzid) ? tzid : 'UTC';
 
   let date: string;
@@ -140,11 +184,10 @@ export function parseNip52(
     date = start.slice(0, 10);
   } else {
     const startUnix = Number(start);
-    if (!Number.isFinite(startUnix)) return null;
     const wall = unixToWall(startUnix, zone, true);
     date = wall.slice(0, 10);
     startTime = wall.slice(11, 16);
-    const end = tagValue(ev.tags, 'end');
+    const end = shape2 ? (typeof payload.end === 'string' ? payload.end : undefined) : tagValue(ev.tags, 'end');
     if (end && Number.isFinite(Number(end))) {
       const endWall = unixToWall(Number(end), zone, true);
       // An end on another day is clamped to the clock time; Daybook entries are single-day.
@@ -152,20 +195,10 @@ export function parseNip52(
     }
   }
 
-  const plaintext = tryDecryptWithKey(key, ev.content);
-  let payload: Partial<EventPayload> = {};
-  if (plaintext) {
-    try {
-      payload = JSON.parse(plaintext) as Partial<EventPayload>;
-    } catch {
-      payload = {};
-    }
-  }
-
-  const tags = tagValues(ev.tags, 't');
+  const legacyTags = tagValues(ev.tags, 't');
   const categories = Array.isArray(payload.categories) && payload.categories.length > 0
     ? payload.categories.filter((c): c is string => typeof c === 'string')
-    : tags;
+    : legacyTags;
   const calendarRef = tagValue(ev.tags, 'a');
   const calendarId = calendarRef?.startsWith(`${CALENDAR_KIND}:`)
     ? calendarRef.split(':')[2] || fallbackCalendarId
@@ -185,14 +218,14 @@ export function parseNip52(
     notes: payload.summary ?? '',
     createdAt: now,
     updatedAt: now,
+    ...(shape2 ? { privacy: PRIVACY_SHAPE } : {}),
   };
 }
 
 /**
- * Calendar → unsigned kind 31924 event. Participants are still empty (stage 3
- * fills them); the calendar key itself travels NIP-44-wrapped to the user's own
- * pubkey in a `key_self` tag, so a second device of the same person can read the
- * calendar without a gift wrap.
+ * Calendar → unsigned kind 31924 event. The name is encrypted with the calendar
+ * key; only the participants (`p`), the self-wrapped key and the identity stay
+ * readable. Participants are public keys, i.e. metadata the reader needs.
  */
 export function calendarToNip52(
   calendar: Calendar,
@@ -202,17 +235,19 @@ export function calendarToNip52(
 ): EventDraft {
   const tags: string[][] = [
     ['d', calendar.id],
-    ['title', calendar.name],
+    [CLIENT_TAG, CLIENT_VALUE],
   ];
   if (selfWrappedKey) tags.push([WRAPPED_KEY_TAG, selfWrappedKey]);
   // Stage 3 fills this: one `p` tag per invited member.
   for (const share of calendar.sharedWith) tags.push(['p', share.pubkey]);
-  tags.push(['alt', `Kalender: ${calendar.name}`]);
+  tags.push(['alt', 'Daybook Kalender']);
+
+  const payload: CalendarPayload = { v: PRIVACY_SHAPE, name: calendar.name };
 
   return {
     kind: CALENDAR_KIND,
     tags,
-    content: encryptWithKey(key, JSON.stringify({ v: 1, name: calendar.name })),
+    content: encryptWithKey(key, JSON.stringify(payload)),
     created_at: Math.floor(Date.now() / 1000),
   };
 }
@@ -225,22 +260,15 @@ export function parseNip52Calendar(
   if (ev.kind !== CALENDAR_KIND) return null;
   const id = tagValue(ev.tags, 'd');
   if (!id) return null;
-  const plaintext = tryDecryptWithKey(key, ev.content);
-  let name: string | undefined;
-  if (plaintext) {
-    try {
-      const payload = JSON.parse(plaintext) as { name?: string };
-      name = typeof payload.name === 'string' ? payload.name : undefined;
-    } catch {
-      name = undefined;
-    }
-  }
+  const payload = readPayload(ev.content, key);
+  const name = typeof payload.name === 'string' && payload.name ? payload.name : undefined;
   const participants = tagValues(ev.tags, 'p');
   return {
     id,
     name: name ?? tagValue(ev.tags, 'title') ?? id,
     sharedWith: participants.map((pubkey) => ({ pubkey, role: 'read' as const })),
     wrappedKey: tagValue(ev.tags, WRAPPED_KEY_TAG),
+    ...(payload.v === PRIVACY_SHAPE ? { privacy: PRIVACY_SHAPE } : {}),
   };
 }
 
