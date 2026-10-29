@@ -69,7 +69,7 @@ export function useLoginActions() {
         onDebug: (info) => {
           // TEMPORARY handshake diagnostics — fire-and-forget POST to our
           // own server so the server side can see the phone's view.
-          fetch('/debug-log', {
+          fetch(`/debug-log?key=utUfzxUJ4hHdYf79iCzlDxv7`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(info),

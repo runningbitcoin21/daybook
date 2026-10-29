@@ -43,17 +43,16 @@ const MIME = {
 };
 
 createServer(async (req, res) => {
-  if (!authOk(req.headers.authorization)) {
-    res.writeHead(401, {
-      'WWW-Authenticate': 'Basic realm="Daybook", charset="UTF-8"',
-      'Cache-Control': 'no-store',
-    });
-    return res.end('Unauthorized');
-  }
-
   // TEMPORARY handshake diagnostics: the browser POSTs one JSON line per
   // NIP-46 step so the server side can see what the phone actually did.
-  if (req.method === 'POST' && (req.url ?? '').split('?')[0] === '/debug-log') {
+  // Guarded by a shared-secret query key (the browser holds the same key),
+  // because the public route reaches this endpoint without basic auth.
+  const requestUrl = new URL(req.url ?? '/', 'http://localhost');
+  if (req.method === 'POST' && requestUrl.pathname === '/debug-log') {
+    if ((requestUrl.searchParams.get('key') ?? '') !== (process.env.DAYBOOK_DEBUG_KEY || '')) {
+      res.writeHead(404);
+      return res.end('Not found');
+    }
     const chunks = [];
     let size = 0;
     for await (const chunk of req) {
@@ -72,6 +71,14 @@ createServer(async (req, res) => {
     }
     res.writeHead(204);
     return res.end();
+  }
+
+  if (!authOk(req.headers.authorization)) {
+    res.writeHead(401, {
+      'WWW-Authenticate': 'Basic realm="Daybook", charset="UTF-8"',
+      'Cache-Control': 'no-store',
+    });
+    return res.end('Unauthorized');
   }
 
   try {
