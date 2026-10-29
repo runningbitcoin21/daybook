@@ -63,7 +63,20 @@ export function useLoginActions() {
       onStatus?: (status: NostrConnectStatus) => void,
     ): Promise<void> {
       const relayGroup = nostr.group(params.relays);
-      const login = await completeNostrConnect(params, relayGroup, { signal, onStatus });
+      const login = await completeNostrConnect(params, relayGroup, {
+        signal,
+        onStatus,
+        onDebug: (info) => {
+          // TEMPORARY handshake diagnostics — fire-and-forget POST to our
+          // own server so the server side can see the phone's view.
+          fetch('/debug-log', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(info),
+            keepalive: true,
+          }).catch(() => {});
+        },
+      });
       addAndActivate(login);
     },
     // Get the relay URLs for NIP-46 nostrconnect communication

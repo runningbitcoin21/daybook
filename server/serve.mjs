@@ -3,7 +3,7 @@
 //   DAYBOOK_BASIC_AUTH_USER / DAYBOOK_BASIC_AUTH_PASS
 // falling back to the dashboard's HERMES_DASHBOARD_BASIC_AUTH_USERNAME/_PASSWORD.
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, appendFile } from 'node:fs/promises';
 import { join, resolve, sep, extname } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,29 @@ createServer(async (req, res) => {
       'Cache-Control': 'no-store',
     });
     return res.end('Unauthorized');
+  }
+
+  // TEMPORARY handshake diagnostics: the browser POSTs one JSON line per
+  // NIP-46 step so the server side can see what the phone actually did.
+  if (req.method === 'POST' && (req.url ?? '').split('?')[0] === '/debug-log') {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 8192) break;
+      chunks.push(chunk);
+    }
+    try {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      await appendFile(
+        process.env.DAYBOOK_DEBUG_LOG || '/opt/data/cache/scratch/daybook-debug.log',
+        `${JSON.stringify({ ts: new Date().toISOString(), ...parsed })}\n`,
+      );
+    } catch {
+      // diagnostics must never break the app
+    }
+    res.writeHead(204);
+    return res.end();
   }
 
   try {

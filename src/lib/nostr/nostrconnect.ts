@@ -52,6 +52,8 @@ export async function completeNostrConnect(
   opts: {
     signal?: AbortSignal;
     onStatus?: (status: NostrConnectStatus) => void;
+    /** Diagnostics: one call per handshake step (POSTed to the server). */
+    onDebug?: (info: Record<string, unknown>) => void;
     /** How long to wait for a `connect` ack before moving on (it is optional). */
     connectTimeoutMs?: number;
     /** How long to wait for `get_public_key` before giving up. */
@@ -65,6 +67,13 @@ export async function completeNostrConnect(
     getPublicKeyTimeoutMs = 75_000,
     rpcRetryMs = 4_000,
   } = opts;
+  const debug = (info: Record<string, unknown>) => {
+    try {
+      opts.onDebug?.(info);
+    } catch {
+      // diagnostics must never break the handshake
+    }
+  };
   const clientSigner = new NSecSigner(params.clientSecretKey);
   const clientPubkey = params.clientPubkey;
   opts.onStatus?.('awaiting-connect');
@@ -87,8 +96,14 @@ export async function completeNostrConnect(
       response = JSON.parse(decrypted) as RpcResponse;
     } catch {
       // Not for us / undecryptable — keep listening.
+      debug({ step: 'handshake-undecryptable', author: event.pubkey.slice(0, 8) });
       continue;
     }
+    debug({
+      step: 'handshake-event',
+      author: event.pubkey.slice(0, 8),
+      secretMatch: response.result === params.secret,
+    });
     if (response.result !== params.secret) continue;
 
     bunkerPubkey = event.pubkey;
@@ -97,6 +112,7 @@ export async function completeNostrConnect(
   if (!bunkerPubkey) {
     throw new Error('Timeout waiting for remote signer');
   }
+  debug({ step: 'session-open', bunker: bunkerPubkey.slice(0, 8) });
 
   opts.onStatus?.('getting-public-key');
 
@@ -118,8 +134,16 @@ export async function completeNostrConnect(
           await clientSigner.nip44.decrypt(event.pubkey, event.content),
         ) as RpcResponse;
       } catch {
+        debug({ step: 'rpc-undecryptable', author: event.pubkey.slice(0, 8) });
         continue;
       }
+      debug({
+        step: 'rpc-response-event',
+        author: event.pubkey.slice(0, 8),
+        id: (res.id ?? '').slice(0, 8),
+        hasResult: res.result !== undefined,
+        error: res.error ?? null,
+      });
       if (!res.id) continue;
       const waiter = waiters.get(res.id);
       if (waiter) {
@@ -143,7 +167,9 @@ export async function completeNostrConnect(
 
       // Publish, and keep republishing until answered — kind 24133 is
       // ephemeral, so a single publish races the signer's listener.
+      let attempt = 0;
       const publishOnce = async () => {
+        attempt += 1;
         const event = await clientSigner.signEvent({
           kind: 24133,
           content: await clientSigner.nip44.encrypt(
@@ -153,7 +179,10 @@ export async function completeNostrConnect(
           created_at: Math.floor(Date.now() / 1000),
           tags: [['p', bunkerPubkey]],
         });
-        await relayGroup.event(event).catch(() => undefined);
+        debug({ step: 'rpc-publish', method, attempt, id: id.slice(0, 8) });
+        await relayGroup.event(event).catch((e) =>
+          debug({ step: 'rpc-publish-error', method, message: String(e).slice(0, 120) }),
+        );
       };
       void (async () => {
         while (waiters.has(id)) {
@@ -166,19 +195,23 @@ export async function completeNostrConnect(
   // Open the session. The ack is optional: some signers ack, others treat
   // the nostrconnect handshake as session establishment and stay silent.
   try {
-    await rpc('connect', [params.secret], connectTimeoutMs);
+    const ack = await rpc('connect', [params.secret], connectTimeoutMs);
+    debug({ step: 'connect-acked', result: (ack.result ?? '').slice(0, 12) });
   } catch {
-    // no ack — fine, the session is established either way
+    debug({ step: 'connect-no-ack' });
   }
 
   const keyResponse = await rpc('get_public_key', [], getPublicKeyTimeoutMs);
   if (keyResponse.error) {
+    debug({ step: 'login-error', error: keyResponse.error.slice(0, 80) });
     throw new Error(`Remote signer error: ${keyResponse.error}`);
   }
   const userPubkey = keyResponse.result ?? '';
   if (!/^[0-9a-f]{64}$/.test(userPubkey)) {
+    debug({ step: 'login-error', error: 'invalid pubkey shape' });
     throw new Error('Remote signer returned an invalid public key');
   }
+  debug({ step: 'login-complete', user: userPubkey.slice(0, 8) });
 
   return new NLogin('bunker', userPubkey, {
     bunkerPubkey,
