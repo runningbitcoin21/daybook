@@ -1,4 +1,4 @@
-import { NConnectSigner, NSecSigner, type NostrEvent } from '@nostrify/nostrify';
+import { NSecSigner, type NostrEvent } from '@nostrify/nostrify';
 import {
   NLogin,
   type NLoginType,
@@ -8,59 +8,43 @@ import {
 import * as nip19 from 'nostr-tools/nip19';
 
 /**
- * Client-side NIP-46 "nostrconnect" handshake, mirroring
- * `NLogin.fromNostrConnect` from @nostrify/react — with one fix:
+ * Client-side NIP-46 "nostrconnect" handshake, replacing
+ * `NLogin.fromNostrConnect` from @nostrify/react. Two fixes over upstream:
  *
- * After the signer answers the initial nostrconnect request
- * (result === secret), the upstream implementation jumps straight to
- * `get_public_key`. Strict signers — Amber in particular — ignore every
- * RPC until the session was opened with a `connect` command, so the
- * handshake hung forever on "Getting public key…". `NLogin.fromBunker`
- * (paste-a-bunker-URI flow) does send `connect` and works; only the
- * nostrconnect path is broken. We send `connect` before anything else.
+ * 1. The mandatory `connect` RPC is sent before `get_public_key`. Upstream
+ *    skips it; strict signers ignore RPCs until the session is open.
+ * 2. RPC requests are RETRIED until answered. Amber mints a fresh bunker
+ *    key per connection and registers its kind-24133 listener around the
+ *    approval (older versions up to 30 s later, via a refresh timer). Kind
+ *    24133 is ephemeral — relays do not store it — so a request published
+ *    before the listener exists is lost forever. Upstream publishes each
+ *    request exactly once and hangs; we republish every few seconds until
+ *    the signer answers. Verified against Amber's source
+ *    (NotificationSubscription.kt / BunkerRequestUtils.kt).
  *
- * The relay group and signer are injectable so tests can observe the
- * RPC order without a live relay.
+ * The relay group is injectable so tests can observe the wire behavior
+ * without a live relay.
  */
 
-/** Minimal surface of a nostrify relay group we rely on. */
 export type NostrConnectMessage =
   | ['EVENT', string, NostrEvent]
   | ['CLOSED', string, string]
   | ['EOSE', string];
 
+/** Minimal surface of a nostrify relay group we rely on. */
 export interface NostrConnectGroup {
   req(
     filters: unknown,
     opts?: { signal?: AbortSignal },
   ): AsyncIterable<NostrConnectMessage>;
+  event(event: NostrEvent, opts?: { signal?: AbortSignal }): Promise<void>;
 }
 
-/** The two NConnectSigner calls the completion phase makes, in order. */
-export interface NostrConnectSigner {
-  connect(secret?: string): Promise<string>;
-  getPublicKey(): Promise<string>;
+interface RpcResponse {
+  id?: string;
+  result?: string;
+  error?: string;
 }
-
-export type NostrConnectSignerFactory = (args: {
-  relayGroup: NostrConnectGroup;
-  bunkerPubkey: string;
-  clientSigner: NSecSigner;
-}) => NostrConnectSigner;
-
-const defaultSignerFactory: NostrConnectSignerFactory = ({
-  relayGroup,
-  bunkerPubkey,
-  clientSigner,
-}) =>
-  new NConnectSigner({
-    // The group satisfies NConnectSigner's relay interface at runtime;
-    // the structural types differ only in variance details.
-    relay: relayGroup as never,
-    pubkey: bunkerPubkey,
-    signer: clientSigner,
-    timeout: 60_000,
-  });
 
 export async function completeNostrConnect(
   params: NostrConnectParams,
@@ -68,18 +52,28 @@ export async function completeNostrConnect(
   opts: {
     signal?: AbortSignal;
     onStatus?: (status: NostrConnectStatus) => void;
-    createSigner?: NostrConnectSignerFactory;
-    /** How long to wait for the `connect` ack before continuing anyway. */
-    connectAckTimeoutMs?: number;
+    /** How long to wait for a `connect` ack before moving on (it is optional). */
+    connectTimeoutMs?: number;
+    /** How long to wait for `get_public_key` before giving up. */
+    getPublicKeyTimeoutMs?: number;
+    /** How often unanswered RPC requests are republished. */
+    rpcRetryMs?: number;
   } = {},
 ): Promise<NLoginType> {
+  const {
+    connectTimeoutMs = 3_000,
+    getPublicKeyTimeoutMs = 75_000,
+    rpcRetryMs = 4_000,
+  } = opts;
   const clientSigner = new NSecSigner(params.clientSecretKey);
+  const clientPubkey = params.clientPubkey;
   opts.onStatus?.('awaiting-connect');
 
-  const sub = relayGroup.req([{ kinds: [24133], '#p': [params.clientPubkey] }], {
+  const sub = relayGroup.req([{ kinds: [24133], '#p': [clientPubkey] }], {
     signal: opts.signal,
   });
 
+  let bunkerPubkey: string | null = null;
   for await (const msg of sub) {
     if (msg[0] === 'CLOSED') {
       throw new Error('Connection closed before remote signer responded');
@@ -87,44 +81,108 @@ export async function completeNostrConnect(
     if (msg[0] !== 'EVENT') continue;
     const event = msg[2];
 
-    let response: { result?: string; error?: string };
+    let response: RpcResponse;
     try {
       const decrypted = await clientSigner.nip44.decrypt(event.pubkey, event.content);
-      response = JSON.parse(decrypted) as { result?: string; error?: string };
+      response = JSON.parse(decrypted) as RpcResponse;
     } catch {
       // Not for us / undecryptable — keep listening.
       continue;
     }
     if (response.result !== params.secret) continue;
 
-    opts.onStatus?.('getting-public-key');
-    const bunkerPubkey = event.pubkey;
-    const signer = (opts.createSigner ?? defaultSignerFactory)({
-      relayGroup,
-      bunkerPubkey,
-      clientSigner,
-    });
-
-    // Open the RPC session first — but don't depend on its ack. Amber's
-    // behavior varies: some versions ack `connect`, others treat the
-    // nostrconnect handshake (result === secret) as session establishment
-    // and stay silent on `connect` while still answering later RPCs
-    // (verified against real relays). Race the ack with a short timer and
-    // continue either way.
-    const connectAck = signer.connect(params.secret).catch(() => undefined);
-    const connectAckTimeout = opts.connectAckTimeoutMs ?? 5_000;
-    await Promise.race([
-      connectAck,
-      new Promise<void>((resolve) => setTimeout(resolve, connectAckTimeout)),
-    ]);
-    const userPubkey = await signer.getPublicKey();
-
-    return new NLogin('bunker', userPubkey, {
-      bunkerPubkey,
-      clientNsec: nip19.nsecEncode(params.clientSecretKey),
-      relays: params.relays,
-    });
+    bunkerPubkey = event.pubkey;
+    break;
+  }
+  if (!bunkerPubkey) {
+    throw new Error('Timeout waiting for remote signer');
   }
 
-  throw new Error('Timeout waiting for remote signer');
+  opts.onStatus?.('getting-public-key');
+
+  // One long-lived subscription for all RPC responses of this session.
+  const waiters = new Map<string, (res: RpcResponse) => void>();
+  const responseStream = relayGroup.req(
+    [{ kinds: [24133], authors: [bunkerPubkey], '#p': [clientPubkey] }],
+    { signal: opts.signal },
+  );
+  void (async () => {
+    for await (const msg of responseStream) {
+      if (msg[0] === 'CLOSED') break;
+      if (msg[0] !== 'EVENT') continue;
+      const event = msg[2];
+      if (event.pubkey !== bunkerPubkey) continue;
+      let res: RpcResponse;
+      try {
+        res = JSON.parse(
+          await clientSigner.nip44.decrypt(event.pubkey, event.content),
+        ) as RpcResponse;
+      } catch {
+        continue;
+      }
+      if (!res.id) continue;
+      const waiter = waiters.get(res.id);
+      if (waiter) {
+        waiters.delete(res.id);
+        waiter(res);
+      }
+    }
+  })();
+
+  const rpc = (method: string, rpcParams: string[], timeoutMs: number): Promise<RpcResponse> =>
+    new Promise<RpcResponse>((resolve, reject) => {
+      const id = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        waiters.delete(id);
+        reject(new Error(`${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      waiters.set(id, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+
+      // Publish, and keep republishing until answered — kind 24133 is
+      // ephemeral, so a single publish races the signer's listener.
+      const publishOnce = async () => {
+        const event = await clientSigner.signEvent({
+          kind: 24133,
+          content: await clientSigner.nip44.encrypt(
+            bunkerPubkey,
+            JSON.stringify({ id, method, params: rpcParams }),
+          ),
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [['p', bunkerPubkey]],
+        });
+        await relayGroup.event(event).catch(() => undefined);
+      };
+      void (async () => {
+        while (waiters.has(id)) {
+          await publishOnce();
+          await new Promise((r) => setTimeout(r, rpcRetryMs));
+        }
+      })();
+    });
+
+  // Open the session. The ack is optional: some signers ack, others treat
+  // the nostrconnect handshake as session establishment and stay silent.
+  try {
+    await rpc('connect', [params.secret], connectTimeoutMs);
+  } catch {
+    // no ack — fine, the session is established either way
+  }
+
+  const keyResponse = await rpc('get_public_key', [], getPublicKeyTimeoutMs);
+  if (keyResponse.error) {
+    throw new Error(`Remote signer error: ${keyResponse.error}`);
+  }
+  const userPubkey = keyResponse.result ?? '';
+  if (!/^[0-9a-f]{64}$/.test(userPubkey)) {
+    throw new Error('Remote signer returned an invalid public key');
+  }
+
+  return new NLogin('bunker', userPubkey, {
+    bunkerPubkey,
+    clientNsec: nip19.nsecEncode(params.clientSecretKey),
+    relays: params.relays,
+  });
 }
