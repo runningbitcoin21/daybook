@@ -28,7 +28,8 @@ import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
 import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
 import { CALENDAR_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '@/lib/nostr/nip52';
-import { publishDraft, publishSigned } from '@/lib/nostr/publish';
+import { runShapeMigration } from '@/lib/nostr/migrate';
+import { publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
 import { mirrorRows } from '@/lib/source-events';
@@ -421,10 +422,10 @@ export function useDaybook(): Daybook {
       }
       const owner = calendar.sharedFrom ?? user.pubkey;
       for (const row of rows) {
-        await db.saveManualEvent(row);
+        await db.saveManualEvent({ ...row, privacy: 2 });
         const result = await publishDraft(eventToNip52(row, key, owner));
         if (result.eventId) {
-          await db.saveManualEvent({ ...row, nostrId: result.eventId });
+          await db.saveManualEvent({ ...row, nostrId: result.eventId, privacy: 2 });
         }
       }
       setManualEvents(await db.loadManualEvents());
@@ -567,7 +568,9 @@ export function useDaybook(): Daybook {
 
         if (result.eventId) {
           setManualEvents((prev) => {
-            const next = prev.map((e) => (e.id === row.id ? { ...e, nostrId: result.eventId } : e));
+            const next = prev.map((e): ManualEvent =>
+              e.id === row.id ? { ...e, nostrId: result.eventId, privacy: 2 } : e,
+            );
             const stored = next.find((e) => e.id === row.id);
             if (stored) void db.saveManualEvent(stored);
             return next;
@@ -578,33 +581,45 @@ export function useDaybook(): Daybook {
     [ensureCalendarKey, user, addressOwner],
   );
 
-  /** Publishes the calendar itself (kind 31924, key self-wrapped). */
-  const publishCalendarRow = useCallback(
-    (calendar: Calendar) => {
-      if (!user) return;
-      void (async () => {
-        const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
-        if (key !== calendar.key) {
-          const withKey: Calendar = { ...calendar, key };
-          setCalendars((prev) => prev.map((c) => (c.id === withKey.id ? withKey : c)));
-          await db.saveCalendar(withKey);
-        }
-        const wrapped = user.signer.nip44
-          ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
-          : undefined;
-        const result = await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
-        if (result.outcome === 'sent' || result.outcome === 'queued') {
-          const stamped = Math.floor(Date.now() / 1000);
-          setCalendars((prev) => {
-            const next = prev.map((c) => (c.id === calendar.id ? { ...c, nostrCreatedAt: stamped } : c));
-            const stored = next.find((c) => c.id === calendar.id);
-            if (stored) void db.saveCalendar(stored);
-            return next;
-          });
-        }
-      })();
+  /**
+   * Publishes the calendar itself (kind 31924, key self-wrapped) and resolves
+   * with what happened — the migration needs the outcome, the UI does not.
+   */
+  const publishCalendarCore = useCallback(
+    async (calendar: Calendar): Promise<PublishOutcome | 'local-only'> => {
+      if (!user) return 'local-only';
+      const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
+      if (key !== calendar.key) {
+        const withKey: Calendar = { ...calendar, key };
+        setCalendars((prev) => prev.map((c) => (c.id === withKey.id ? withKey : c)));
+        await db.saveCalendar(withKey);
+      }
+      const wrapped = user.signer.nip44
+        ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
+        : undefined;
+      const result = await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
+      if (result.outcome === 'sent' || result.outcome === 'queued') {
+        const stamped = Math.floor(Date.now() / 1000);
+        setCalendars((prev) => {
+          const next = prev.map((c): Calendar =>
+            c.id === calendar.id ? { ...c, nostrCreatedAt: stamped, privacy: 2 } : c,
+          );
+          const stored = next.find((c) => c.id === calendar.id);
+          if (stored) void db.saveCalendar(stored);
+          return next;
+        });
+      }
+      return result.outcome;
     },
     [user],
+  );
+
+  /** Publishes the calendar row, fire and forget. */
+  const publishCalendarRow = useCallback(
+    (calendar: Calendar) => {
+      void publishCalendarCore(calendar);
+    },
+    [publishCalendarCore],
   );
 
   const importIcs = useCallback(
@@ -695,11 +710,37 @@ export function useDaybook(): Daybook {
     [user],
   );
 
+  /**
+   * Rewrites everything that still publishes its fields in the clear into the
+   * private shape and deletes the readable originals (see lib/nostr/migrate).
+   *
+   * Runs inside the start repair, i.e. once per login/start. The pass itself is
+   * idempotent: migrated rows carry `privacy` 2 and are not touched again, so an
+   * interrupted or repeated start just continues where it stopped.
+   */
+  const migrateShapes = useCallback(async () => {
+    if (!user) return;
+    const counts = await runShapeMigration({
+      loadEvents: db.loadManualEvents,
+      loadCalendars: async () => (await db.loadCalendars()).map(normalizeCalendar),
+      saveEvent: db.saveManualEvent,
+      saveCalendar: db.saveCalendar,
+      publish: publishDraft,
+      publishCalendar: publishCalendarCore,
+      ownPubkey: user.pubkey,
+    });
+    if (counts.republished === 0 && counts.deleted === 0 && counts.calendars === 0) return;
+    postDebug({ step: 'migrate', ...counts });
+    setManualEvents(await db.loadManualEvents());
+    setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+  }, [user, publishCalendarCore]);
+
   // A fresh login backs up calendars that were never published (the key is
   // generated here, i.e. before the first event needs it).
   useEffect(() => {
     if (!user || !ready) return;
     for (const calendar of calendars) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       if (calendar.nostrCreatedAt === undefined) publishCalendarRow(calendar);
     }
     // Only on login: later edits publish through updateCalendar already.
@@ -735,6 +776,10 @@ export function useDaybook(): Daybook {
       for (const calendar of local.filter((c) => c.sharedWith.length > 0)) {
         await publishCalendarHistory(calendar).catch(() => undefined);
       }
+      // Last step: entries and calendars written by older builds still carry
+      // title, time, category and the calendar name in clear text. Rewrite them
+      // once — after the repair above, so nothing it just published is missed.
+      await migrateShapes().catch(() => undefined);
     })();
     return () => controller.abort();
     // Only a new login matters here, not every state change.
@@ -957,6 +1002,7 @@ export function useDaybook(): Daybook {
         if (user) {
           for (const row of (await db.loadManualEvents()).filter((e) => e.calendarId === id)) {
             await publishDraft(eventToNip52(row, key, addressOwner(id) ?? user.pubkey));
+            await db.saveManualEvent({ ...row, privacy: 2 });
           }
         }
         for (const share of remaining) await sendInvite(next, share.pubkey, share.role);

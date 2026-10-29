@@ -227,12 +227,9 @@ describe('history of a shared calendar across two devices', () => {
 });
 
 describe('shape migration on start', () => {
-  const LEGACY_ID = 'legacy-relay-id';
-
   /** An entry as the old build left it on the relay: everything readable. */
-  function plantLegacyEvent(calendarId: string): void {
-    relays.push(
-      finalizeEvent(
+  function plantLegacyEvent(calendarId: string): string {
+    const event = finalizeEvent(
         {
           kind: 31922,
           created_at: 1000,
@@ -247,8 +244,9 @@ describe('shape migration on start', () => {
           content: '',
         },
         OWNER_SK,
-      ),
-    );
+      );
+    relays.push(event);
+    return event.id;
   }
 
   it('republishes old clear-text entries privately and deletes them', { timeout: 20000 }, async () => {
@@ -265,6 +263,7 @@ describe('shape migration on start', () => {
       updatedAt: now,
     });
     await db.saveCalendar(cal);
+    const LEGACY_ID = plantLegacyEvent(cal.id);
     await db.saveManualEvent({
       id: 'legacy-1',
       calendarId: cal.id,
@@ -280,7 +279,6 @@ describe('shape migration on start', () => {
       updatedAt: now,
       nostrId: LEGACY_ID,
     });
-    plantLegacyEvent(cal.id);
 
     const hook = await startApp();
     await waitFor(() => expect(hook.result.current.d.ready).toBe(true));

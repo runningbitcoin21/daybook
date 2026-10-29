@@ -54,6 +54,8 @@ function deps(overrides: Partial<MigrationDeps> = {}) {
   const calendars = [calendar()];
   const drafts: EventDraft[] = [];
   const saved: ManualEvent[] = [];
+  const savedCalendars: Calendar[] = [];
+  const publishCalendar = vi.fn(async () => 'sent' as const);
   const publish = vi.fn(async (draft: EventDraft) => {
     drafts.push(draft);
     return { outcome: 'sent' as const, eventId: draft.kind === 5 ? 'del-1' : `new-${drafts.length}` };
@@ -67,38 +69,47 @@ function deps(overrides: Partial<MigrationDeps> = {}) {
       if (index >= 0) events[index] = next;
     },
     publish,
+    publishCalendar,
+    saveCalendar: async (next) => {
+      savedCalendars.push(next);
+    },
     ownPubkey: OWNER,
     now: () => 1000,
     ...overrides,
   };
-  return { deps: base, drafts, saved, events, calendars, publish };
+  return { deps: base, drafts, saved, savedCalendars, publishCalendar, events, calendars, publish };
 }
 
 describe('planning the shape migration', () => {
   it('picks rows that are published in the old shape', () => {
-    const plan = planShapeMigration([row()], [calendar()]);
-    expect(plan.republish.map((r) => r.id)).toEqual(['evt-1']);
+    const plan = planShapeMigration([row()], [calendar()], OWNER);
+    expect(plan.rows.map((r) => r.row.id)).toEqual(['evt-1']);
     expect(plan.deleteIds).toEqual(['old-id']);
   });
 
   it('leaves already migrated rows alone', () => {
-    const plan = planShapeMigration([row({ privacy: 2 })], [calendar()]);
-    expect(plan.republish).toHaveLength(0);
+    const plan = planShapeMigration([row({ privacy: 2 })], [calendar()], OWNER);
+    expect(plan.rows).toHaveLength(0);
     expect(plan.deleteIds).toHaveLength(0);
   });
 
   it('leaves rows alone that never reached a relay', () => {
-    expect(planShapeMigration([row({ nostrId: undefined })], [calendar()]).republish).toHaveLength(0);
+    expect(planShapeMigration([row({ nostrId: undefined })], [calendar()], OWNER).rows).toHaveLength(0);
   });
 
   it('skips rows of read-only calendars and calendars without a key', () => {
     const readOnly = calendar({ role: 'read', sharedFrom: GUEST });
-    expect(planShapeMigration([row()], [readOnly]).republish).toHaveLength(0);
-    expect(planShapeMigration([row()], [calendar({ key: undefined })]).republish).toHaveLength(0);
+    expect(planShapeMigration([row()], [readOnly], OWNER).rows).toHaveLength(0);
+    expect(planShapeMigration([row()], [calendar({ key: undefined })], OWNER).rows).toHaveLength(0);
+  });
+
+  it('treats a pre-calendar row as belonging to the default calendar', () => {
+    const plan = planShapeMigration([row({ calendarId: undefined })], [calendar({ id: 'cal-privat' })], OWNER);
+    expect(plan.rows).toHaveLength(1);
   });
 
   it('skips rows of unknown calendars', () => {
-    expect(planShapeMigration([row({ calendarId: 'gone' })], [calendar()]).republish).toHaveLength(0);
+    expect(planShapeMigration([row({ calendarId: 'gone' })], [calendar()], OWNER).rows).toHaveLength(0);
   });
 });
 
@@ -114,12 +125,13 @@ describe('running the shape migration', () => {
     expect(republished[0].tags.map(([n]) => n)).not.toContain('start');
     // The body opens with the calendar key and carries the whole entry.
     const payload = JSON.parse(tryDecryptWithKey(KEY, republished[0].content) ?? '{}');
-    expect(payload).toMatchObject({ v: 2, title: 'Zahnarzt', allDay: false, category: undefined, categories: ['Gesundheit'] });
+    expect(payload).toMatchObject({ v: 2, title: 'Zahnarzt', allDay: false, categories: ['Gesundheit'] });
+    expect(payload.start).toMatch(/^\d+$/);
 
     const deletion = h.drafts.find((d) => d.kind === 5);
     expect(deletion?.tags).toEqual([['e', 'old-id']]);
 
-    expect(counts).toEqual({ republished: 1, deleted: 1 });
+    expect(counts).toEqual({ republished: 1, deleted: 1, calendars: 0 });
   });
 
   it('stamps the row so the pass does not repeat', async () => {
@@ -185,5 +197,28 @@ describe('running the shape migration', () => {
     const deletions = h.drafts.filter((d) => d.kind === 5);
     expect(deletions).toHaveLength(1);
     expect(deletions[0].tags.map(([, v]) => v)).toEqual(['old-a', 'old-b']);
+  });
+});
+
+describe('calendars in the migration', () => {
+  it('republishes an own calendar that still publishes its name', async () => {
+    const h = deps({ loadCalendars: async () => [calendar({ nostrCreatedAt: 5 })], loadEvents: async () => [] });
+    const counts = await runShapeMigration(h.deps);
+    expect(h.publishCalendar).toHaveBeenCalledTimes(1);
+    expect(h.savedCalendars[0].privacy).toBe(2);
+    expect(counts.calendars).toBe(1);
+  });
+
+  it('leaves a received calendar to its owner', async () => {
+    const received = calendar({ sharedFrom: GUEST, role: 'write', nostrCreatedAt: 5 });
+    const h = deps({ loadCalendars: async () => [received], loadEvents: async () => [] });
+    await runShapeMigration(h.deps);
+    expect(h.publishCalendar).not.toHaveBeenCalled();
+  });
+
+  it('leaves a calendar that was never published alone', async () => {
+    const h = deps({ loadCalendars: async () => [calendar()], loadEvents: async () => [] });
+    await runShapeMigration(h.deps);
+    expect(h.publishCalendar).not.toHaveBeenCalled();
   });
 });
