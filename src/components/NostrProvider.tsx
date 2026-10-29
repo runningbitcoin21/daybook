@@ -5,6 +5,7 @@ import { NostrContext } from '@nostrify/react';
 import { NUser, useNostrLogin } from '@nostrify/react/login';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/hooks/useAppContext';
+import { routeReqFilters } from '@/lib/relayRouting';
 
 interface NostrProviderProps {
   children: React.ReactNode;
@@ -67,18 +68,10 @@ const NostrProvider: React.FC<NostrProviderProps> = (props) => {
       });
     },
     reqRouter(filters: NostrFilter[]) {
-      const routes = new Map<string, NostrFilter[]>();
-
-      // Route to all read relays
-      const readRelays = relayMetadataRef.current.relays
-        .filter(r => r.read)
-        .map(r => r.url);
-
-      for (const url of readRelays) {
-        routes.set(url, filters);
-      }
-
-      return routes;
+      // NIP-46 RPC (kind 24133) must be readable on every relay — signer
+      // apps reply on the connection that carried the request, which can be
+      // a write-only relay. See src/lib/relayRouting.ts.
+      return routeReqFilters(filters, relayMetadataRef.current.relays);
     },
     eventRouter(_event: NostrEvent) {
       // Get write relays from metadata
