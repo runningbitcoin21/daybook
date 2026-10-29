@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { calendarDotClass } from '@/lib/calendar-color';
 import { isReceivedCalendar, shortNpub } from '@/lib/calendars';
 import type { Calendar, CalendarInvite } from '@/lib/types';
+import type { BackfillReport } from '@/hooks/useDaybook';
 import { cn } from '@/lib/utils';
 
 export interface CalendarListProps {
@@ -15,6 +16,8 @@ export interface CalendarListProps {
   counts: Record<string, number>;
   /** Received invites waiting for an answer. */
   invites?: CalendarInvite[];
+  /** What the last history backfill did, per calendar. */
+  backfillReports?: Record<string, BackfillReport>;
   onToggleVisible: (id: string) => void;
   onEdit: (calendar: Calendar) => void;
   /** Opens the share dialog for that calendar. */
@@ -24,10 +27,35 @@ export interface CalendarListProps {
   onNew: () => void;
 }
 
+/** One readable line about the last history backfill of a shared calendar. */
+function BackfillLine({ report }: { report?: BackfillReport }) {
+  if (!report) return null;
+  const time = new Date(report.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const text =
+    report.phase === 'error'
+      ? `Backfill fehlgeschlagen: ${report.error ?? 'unbekannter Fehler'} (${time})`
+      : report.phase === 'done'
+        ? `Backfill: ${report.merged} Termine nachgeladen, ${report.count} auf den Relays gefunden (${time})`
+        : `Backfill läuft … (${time})`;
+  return (
+    <span
+      data-testid="backfill-report"
+      data-phase={report.phase}
+      className={cn(
+        'block truncate text-[11px]',
+        report.phase === 'error' ? 'text-destructive' : 'text-muted-foreground',
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
 export function CalendarList({
   calendars,
   counts,
   invites = [],
+  backfillReports = {},
   onToggleVisible,
   onEdit,
   onShare,
@@ -133,6 +161,7 @@ export function CalendarList({
                     {calendar.role === 'write' ? 'lesen + schreiben' : 'nur lesen'}
                   </span>
                 ) : null}
+                <BackfillLine report={backfillReports[calendar.id]} />
               </span>
               {calendar.shared ? (
                 <Share2

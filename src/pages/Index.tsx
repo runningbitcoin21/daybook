@@ -137,6 +137,7 @@ const Index = () => {
       calendars={daybook.calendars}
       counts={eventCounts}
       invites={daybook.invites}
+      backfillReports={daybook.backfillReports}
       onToggleVisible={daybook.toggleCalendarVisible}
       onEdit={openEditCalendar}
       onShare={openShareCalendar}

@@ -9,6 +9,7 @@ import {
 import { useAppContext } from '@/hooks/useAppContext';
 import { completeNostrConnect } from '@/lib/nostr/nostrconnect';
 import { APP_RELAYS } from '@/lib/appRelays';
+import { postDebug } from '@/lib/debugLog';
 
 // NOTE: This file should not be edited except for adding new login methods.
 
@@ -66,16 +67,9 @@ export function useLoginActions() {
       const login = await completeNostrConnect(params, relayGroup, {
         signal,
         onStatus,
-        onDebug: (info) => {
-          // TEMPORARY handshake diagnostics — fire-and-forget POST to our
-          // own server so the server side can see the phone's view.
-          fetch(`/debug-log?key=utUfzxUJ4hHdYf79iCzlDxv7`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(info),
-            keepalive: true,
-          }).catch(() => {});
-        },
+        // Handshake diagnostics: fire-and-forget to our own server, so the
+        // phone's view of a stalled handshake is readable server-side.
+        onDebug: postDebug,
       });
       addAndActivate(login);
     },

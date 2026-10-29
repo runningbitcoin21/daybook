@@ -13,7 +13,7 @@ import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
 import type { Calendar, CalendarInvite, ManualEvent } from '../types';
 import * as db from '../db';
 import { isReceivedCalendar } from '../calendars';
-import { isValidCalendarKey } from './nip44';
+import { isValidCalendarKey, tryDecryptWithKey } from './nip44';
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { unwrapWrap, type WrapSigner } from './wrap';
 
@@ -112,6 +112,8 @@ export async function storeSharedEvents(
   calendars: Calendar[],
   ownPubkey: string,
   existing: Map<string, ManualEvent>,
+  /** Counts the bodies that really decrypted with the calendar key. */
+  stats?: { decrypted: number },
 ): Promise<ManualEvent[]> {
   const keys = new Map(calendars.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
   const events: ManualEvent[] = [];
@@ -132,7 +134,9 @@ export async function storeSharedEvents(
     const previous = existing.get(d);
     if (previous && isStale(previous, ev)) continue;
 
-    const row = parseNip52(ev, keys.get(calendarId), calendarId);
+    const key = keys.get(calendarId);
+    const row = parseNip52(ev, key, calendarId);
+    if (stats && tryDecryptWithKey(key, ev.content) !== null) stats.decrypted += 1;
     if (!row) continue;
     const stored: ManualEvent = {
       ...row,
@@ -150,6 +154,23 @@ export async function storeSharedEvents(
   return events;
 }
 
+/** Progress of one backfill run, reported for the UI and the debug log. */
+export type BackfillPhase = 'start' | 'query' | 'decrypted' | 'merged' | 'done' | 'error';
+
+export interface BackfillStep {
+  phase: BackfillPhase;
+  /** Events found on the relays / decrypted in this run. */
+  count: number;
+  /** Rows newly written into the cache. */
+  merged?: number;
+  error?: string;
+}
+
+export interface BackfillOptions {
+  signal?: AbortSignal;
+  onStep?: (step: BackfillStep) => void;
+}
+
 /**
  * Reads the whole history of one shared calendar and merges what is missing.
  *
@@ -162,15 +183,36 @@ export async function backfillCalendar(
   nostr: NPool,
   ownPubkey: string,
   calendar: Calendar,
-  signal?: AbortSignal,
+  opts: BackfillOptions = {},
 ): Promise<ManualEvent[]> {
-  if (!isValidCalendarKey(calendar.key)) return [];
-  const batch = await nostr.query(
-    [{ kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': [calendarAddress(calendar, ownPubkey)], limit: HISTORY_LIMIT }],
-    { signal },
-  );
+  const report = opts.onStep ?? (() => undefined);
+  if (!isValidCalendarKey(calendar.key)) {
+    report({ phase: 'start', count: 0, error: 'kein Kalenderschlüssel' });
+    report({ phase: 'error', count: 0, error: 'kein Kalenderschlüssel' });
+    return [];
+  }
+  report({ phase: 'start', count: 0 });
+
+  let batch: NostrEvent[];
+  try {
+    batch = await nostr.query(
+      [{ kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': [calendarAddress(calendar, ownPubkey)], limit: HISTORY_LIMIT }],
+      { signal: opts.signal },
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    report({ phase: 'error', count: 0, error: message });
+    throw error;
+  }
+  report({ phase: 'query', count: batch.length });
+
   const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
-  return storeSharedEvents(batch, [calendar], ownPubkey, existing);
+  const stats = { decrypted: 0 };
+  const stored = await storeSharedEvents(batch, [calendar], ownPubkey, existing, stats);
+  report({ phase: 'decrypted', count: stats.decrypted });
+  report({ phase: 'merged', count: batch.length, merged: stored.length });
+  report({ phase: 'done', count: batch.length, merged: stored.length });
+  return stored;
 }
 
 /**

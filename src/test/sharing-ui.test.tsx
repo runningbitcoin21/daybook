@@ -69,6 +69,25 @@ describe('calendar list with received calendars', () => {
     expect(text).toContain('nur lesen');
   });
 
+  it('reports what the last backfill of a shared calendar did', () => {
+    const at = new Date('2026-10-29T21:14:00Z').getTime();
+    setup({ backfillReports: { 'cal-team': { phase: 'done', count: 35, merged: 35, at } } });
+    const line = screen.getByTestId('backfill-report');
+    expect(line).toHaveTextContent('Backfill: 35 Termine nachgeladen');
+    expect(line).toHaveTextContent('35 auf den Relays gefunden');
+    expect(line.textContent).toMatch(/\d{2}:\d{2}/);
+    expect(line).toHaveAttribute('data-phase', 'done');
+  });
+
+  it('shows a failed backfill instead of staying silent', () => {
+    setup({
+      backfillReports: {
+        'cal-team': { phase: 'error', count: 0, merged: 0, at: Date.now(), error: 'relay timeout' },
+      },
+    });
+    expect(screen.getByTestId('backfill-report')).toHaveTextContent('Backfill fehlgeschlagen: relay timeout');
+  });
+
   it('offers accept and decline for an open invitation', () => {
     const { onAcceptInvite, onDeclineInvite } = setup();
     expect(screen.getByTestId('invite-row')).toHaveTextContent('Urlaubsplan');

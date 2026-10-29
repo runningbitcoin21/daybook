@@ -100,7 +100,10 @@ export interface NewCalendarInput {
 /** Last backfill result per shared calendar, shown in the calendar list. */
 export interface BackfillReport {
   phase: BackfillStep['phase'];
+  /** Events found on the relays. */
   count: number;
+  /** Rows newly merged into the cache. */
+  merged: number;
   at: number;
   error?: string;
 }
@@ -430,13 +433,14 @@ export function useDaybook(): Daybook {
       const onStep = (step: BackfillStep) => {
         setBackfillReports((prev) => ({
           ...prev,
-          [calendar.id]: { ...step, at: Date.now() },
+          [calendar.id]: { ...step, merged: step.merged ?? 0, at: Date.now() },
         }));
         postDebug({
           step: 'backfill',
           calendar: calendar.id.slice(0, 8),
           phase: step.phase,
           count: step.count,
+          merged: step.merged ?? 0,
           error: step.error,
         });
       };

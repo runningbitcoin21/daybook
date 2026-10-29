@@ -73,6 +73,31 @@ und sind erst mit dem Kalenderschlüssel lesbar. Deshalb:
 - Dedupe läuft über die lokale Ablage: gleiche Event-ID wird übersprungen, eine
   bekannte Zeile nur bei neuerem `created_at` ersetzt (Regel unten). Mehrfaches
   Nachlesen (Login, Start, Annehmen) erzeugt keine Duplikate.
+- Der Backfill meldet jeden Schritt (`start`, `query`, `decrypted`, `merged`,
+  `done`, `error` mit Anzahl) an `/debug-log` und in die Kalenderliste
+  ("Backfill: n Termine nachgeladen, m auf den Relays gefunden"). Ein leeres
+  Ergebnis auf einem zweiten Gerät ist damit von einem gar nicht gelaufenen
+  Backfill unterscheidbar: `query` = 0 heißt „nichts auf den Relays", ein
+  fehlender Eintrag heißt „nicht gelaufen".
+
+## Importierte Termine veröffentlichen
+
+Die Termine eines ICS-Imports sind lokal abgeleitet und würden ohne Zutun nie
+auf den Relays landen — ein geteilter Kalender wäre dann nur auf dem
+importierenden Gerät gefüllt. Deshalb veröffentlicht der Client die Vorkommen
+eines Imports:
+
+- Beim Import, beim Teilen und bei jedem Start für bereits geteilte Kalender
+  (Reparatur älterer Daten) geht pro Vorkommen ein 31922/31923 raus, `d` =
+  Vorkommensschlüssel `<uid>#<start>` (stabil über Re-Importe, damit Dedupe
+  greift; adressierbar, also überschreibt ein erneutes Senden dasselbe
+  Vorkommen statt es zu verdoppeln).
+- Lokal liegt dazu eine „Spiegelzeile" mit derselben ID. Die Ansicht rendert
+  weiter das abgeleitete Vorkommen (dort leben die lokalen Overrides) und
+  überspringt die Spiegelzeile — nichts erscheint doppelt.
+- Lesbar sind die Vorkommen nur mit dem Kalenderschlüssel; beim Teilen geht der
+  Schlüssel als Gift Wrap an die eingeladene Person, für alle anderen bleibt
+  der Inhalt Ciphertext.
 - Das Abo daneben bleibt: neue Termine kommen über die Rundenabfrage
   (`#a`-Filter auf denselben Adressen) laufend dazu.
 - Autor-Filter wie beim Live-Lesen: nur Owner und eingetragene Teilnehmer.
