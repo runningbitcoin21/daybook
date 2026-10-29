@@ -1,32 +1,30 @@
-// Daybook static server: serves dist/ with SPA fallback + HTTP basic auth.
-// Credentials follow the dashboard's pattern (env-provided basic auth):
+// Daybook static server: serves dist/ with SPA fallback.
+// Auth: HMAC-signed session cookie (POST /login, HttpOnly, Secure, SameSite=Lax,
+// 90 days) OR HTTP basic auth (kept for curl). Requests without either get a
+// small login page instead of a 401, so the iOS PWA never shows the basic-auth
+// dialog. Credentials follow the dashboard's pattern (env-provided):
 //   DAYBOOK_BASIC_AUTH_USER / DAYBOOK_BASIC_AUTH_PASS
 // falling back to the dashboard's HERMES_DASHBOARD_BASIC_AUTH_USERNAME/_PASSWORD.
+// Session secret: DAYBOOK_SESSION_SECRET (in /opt/data/secrets/daybook.env);
+// without it an ephemeral secret is generated (sessions die on restart).
 import { createServer } from 'node:http';
 import { readFile, stat, appendFile } from 'node:fs/promises';
 import { join, resolve, sep, extname } from 'node:path';
-import { timingSafeEqual } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const DIST = resolve(fileURLToPath(new URL('../dist/', import.meta.url)));
-const PORT = Number(process.env.DAYBOOK_PORT || 8611);
-const USER = process.env.DAYBOOK_BASIC_AUTH_USER ||
-  process.env.HERMES_DASHBOARD_BASIC_AUTH_USERNAME || '';
-const PASS = process.env.DAYBOOK_BASIC_AUTH_PASS ||
-  process.env.HERMES_DASHBOARD_BASIC_AUTH_PASSWORD || '';
-
-if (!USER || !PASS) {
-  console.error('daybook: no basic-auth credentials in env, refusing to start');
-  process.exit(1);
+function defaultDistDir() {
+  try {
+    return resolve(fileURLToPath(new URL('../dist/', import.meta.url)));
+  } catch {
+    // Under vitest the module URL is not file://; tests pass their own dist.
+    return resolve(process.cwd(), 'dist');
+  }
 }
-
-const expected = Buffer.from(`Basic ${Buffer.from(`${USER}:${PASS}`).toString('base64')}`);
-
-function authOk(header) {
-  if (!header) return false;
-  const got = Buffer.from(header);
-  return got.length === expected.length && timingSafeEqual(got, expected);
-}
+const DIST = defaultDistDir();
+const COOKIE_NAME = 'daybook_session';
+const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+const MAX_BODY = 8192;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -42,82 +40,257 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-createServer(async (req, res) => {
-  // TEMPORARY handshake diagnostics: the browser POSTs one JSON line per
-  // NIP-46 step so the server side can see what the phone actually did.
-  // Guarded by a shared-secret query key (the browser holds the same key),
-  // because the public route reaches this endpoint without basic auth.
-  const requestUrl = new URL(req.url ?? '/', 'http://localhost');
-  if (req.method === 'POST' && requestUrl.pathname === '/debug-log') {
-    if ((requestUrl.searchParams.get('key') ?? '') !== (process.env.DAYBOOK_DEBUG_KEY || '')) {
-      res.writeHead(404);
-      return res.end('Not found');
-    }
+function hmacHex(secret, payload) {
+  return createHmac('sha256', secret).update(payload).digest('hex');
+}
+
+// Cookie value: "<expiresEpochMs>.<hex hmac over 'daybook_session:<expires>'>".
+export function signSession(secret, expiresMs) {
+  return `${expiresMs}.${hmacHex(secret, `daybook_session:${expiresMs}`)}`;
+}
+
+export function verifySession(secret, value, now = Date.now()) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false;
+  const dot = value.indexOf('.');
+  if (dot < 1) return false;
+  const expiresMs = Number(value.slice(0, dot));
+  if (!Number.isSafeInteger(expiresMs)) return false;
+  const got = Buffer.from(value.slice(dot + 1));
+  const expected = Buffer.from(hmacHex(secret, `daybook_session:${expiresMs}`));
+  if (got.length !== expected.length || !timingSafeEqual(got, expected)) return false;
+  return expiresMs > now;
+}
+
+function parseCookies(header) {
+  const jar = {};
+  if (!header) return jar;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    jar[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+  }
+  return jar;
+}
+
+function loginPage({ error = false } = {}) {
+  return `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Daybook – Anmelden</title>
+<style>
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center;
+         font-family: system-ui, sans-serif; background: #0b0f14; color: #e7edf3; }
+  @media (prefers-color-scheme: light) { body { background: #f6f7f9; color: #1a2027; } }
+  .card { width: min(20rem, calc(100vw - 2rem)); padding: 2rem; border-radius: 1rem;
+          background: rgba(128, 128, 128, .08); box-sizing: border-box; }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  .hint { margin: 0 0 1.25rem; opacity: .7; font-size: .875rem; }
+  label { display: block; font-size: .8125rem; margin: .75rem 0 .25rem; }
+  input { width: 100%; box-sizing: border-box; padding: .625rem .75rem; font-size: 1rem;
+          border-radius: .5rem; border: 1px solid rgba(128, 128, 128, .4);
+          background: transparent; color: inherit; }
+  button { width: 100%; margin-top: 1.25rem; padding: .625rem .75rem; font-size: 1rem;
+           border: 0; border-radius: .5rem; background: #3b82f6; color: #fff; cursor: pointer; }
+  .error { margin: .75rem 0 0; color: #f87171; font-size: .875rem; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>Daybook</h1>
+  <p class="hint">Bitte anmelden, um den Kalender zu öffnen.</p>
+  <form method="post" action="/login">
+    <label for="username">Benutzer</label>
+    <input id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    <label for="password">Passwort</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    ${error ? '<p class="error" role="alert">Zugangsdaten sind falsch. Bitte erneut versuchen.</p>' : ''}
+    <button type="submit">Anmelden</button>
+  </form>
+</main>
+</body>
+</html>
+`;
+}
+
+export function createApp({ user, pass, secret, dist = DIST }) {
+  const expected = Buffer.from(`Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`);
+
+  function authOk(header) {
+    if (!header) return false;
+    const got = Buffer.from(header);
+    return got.length === expected.length && timingSafeEqual(got, expected);
+  }
+
+  function sessionOk(req) {
+    const value = parseCookies(req.headers.cookie)[COOKIE_NAME];
+    return Boolean(value && verifySession(secret, value));
+  }
+
+  function sendLogin(res, error) {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy':
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    });
+    res.end(loginPage({ error }));
+  }
+
+  async function readFormBody(req) {
     const chunks = [];
     let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > 8192) break;
-      chunks.push(chunk);
-    }
     try {
-      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      await appendFile(
-        process.env.DAYBOOK_DEBUG_LOG || '/opt/data/cache/scratch/daybook-debug.log',
-        `${JSON.stringify({ ts: new Date().toISOString(), ...parsed })}\n`,
-      );
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_BODY) return null;
+        chunks.push(chunk);
+      }
     } catch {
-      // diagnostics must never break the app
+      return null; // aborted request counts as a failed login
     }
-    res.writeHead(204);
-    return res.end();
+    return Buffer.concat(chunks).toString('utf8');
   }
 
-  if (!authOk(req.headers.authorization)) {
-    res.writeHead(401, {
-      'WWW-Authenticate': 'Basic realm="Daybook", charset="UTF-8"',
-      'Cache-Control': 'no-store',
-    });
-    return res.end('Unauthorized');
-  }
-
-  try {
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    let pathname = decodeURIComponent(url.pathname);
-    if (pathname.endsWith('/')) pathname += 'index.html';
-
-    let file = resolve(DIST, '.' + pathname);
-    if (file !== DIST && !file.startsWith(DIST + sep)) {
-      res.writeHead(403);
-      return res.end('Forbidden');
+  return createServer(async (req, res) => {
+    // TEMPORARY handshake diagnostics: the browser POSTs one JSON line per
+    // NIP-46 step so the server side can see what the phone actually did.
+    // Guarded by a shared-secret query key (the browser holds the same key),
+    // because the public route reaches this endpoint without basic auth.
+    const requestUrl = new URL(req.url ?? '/', 'http://localhost');
+    if (req.method === 'POST' && requestUrl.pathname === '/debug-log') {
+      if ((requestUrl.searchParams.get('key') ?? '') !== (process.env.DAYBOOK_DEBUG_KEY || '')) {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 8192) break;
+        chunks.push(chunk);
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        await appendFile(
+          process.env.DAYBOOK_DEBUG_LOG || '/opt/data/cache/scratch/daybook-debug.log',
+          `${JSON.stringify({ ts: new Date().toISOString(), ...parsed })}\n`,
+        );
+      } catch {
+        // diagnostics must never break the app
+      }
+      res.writeHead(204);
+      return res.end();
     }
 
-    let cacheControl = 'no-cache'; // index.html: always revalidate
+    if (req.method === 'POST' && requestUrl.pathname === '/login') {
+      const body = await readFormBody(req);
+      const params = new URLSearchParams(body ?? '');
+      const candidate = Buffer.from(
+        `${params.get('username') ?? ''}:${params.get('password') ?? ''}`,
+      ).toString('base64');
+      if (authOk(`Basic ${candidate}`)) {
+        const value = signSession(secret, Date.now() + SESSION_TTL_MS);
+        res.writeHead(303, {
+          'Set-Cookie':
+            `${COOKIE_NAME}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; ` +
+            `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+          Location: '/',
+          'Cache-Control': 'no-store',
+        });
+        return res.end();
+      }
+      return sendLogin(res, true);
+    }
+
+    if (req.method === 'GET' && requestUrl.pathname === '/logout') {
+      res.writeHead(303, {
+        'Set-Cookie': `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+        Location: '/',
+        'Cache-Control': 'no-store',
+      });
+      return res.end();
+    }
+
+    // Auth gate: valid session cookie OR basic auth. A present but wrong basic
+    // header still gets 401 + WWW-Authenticate so curl keeps prompting/retrying.
+    if (req.headers.authorization) {
+      if (!authOk(req.headers.authorization)) {
+        res.writeHead(401, {
+          'WWW-Authenticate': 'Basic realm="Daybook", charset="UTF-8"',
+          'Cache-Control': 'no-store',
+        });
+        return res.end('Unauthorized');
+      }
+    } else if (!sessionOk(req)) {
+      return sendLogin(res, false);
+    }
+
     try {
-      const st = await stat(file);
-      if (st.isDirectory()) file = join(file, 'index.html');
-    } catch {
-      file = join(DIST, 'index.html'); // SPA fallback for client-side routes
-    }
-    if (file.includes(`${sep}assets${sep}`)) {
-      cacheControl = 'public, max-age=31536000, immutable'; // vite-hashed assets
-    }
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      let pathname = decodeURIComponent(url.pathname);
+      if (pathname.endsWith('/')) pathname += 'index.html';
 
-    const data = await readFile(file);
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'Cache-Control': cacheControl,
-      'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(data);
-  } catch (err) {
-    if (err?.code === 'ENOENT') {
-      res.writeHead(404);
-      return res.end('Not found');
+      let file = resolve(dist, '.' + pathname);
+      if (file !== dist && !file.startsWith(dist + sep)) {
+        res.writeHead(403);
+        return res.end('Forbidden');
+      }
+
+      let cacheControl = 'no-cache'; // index.html: always revalidate
+      try {
+        const st = await stat(file);
+        if (st.isDirectory()) file = join(file, 'index.html');
+      } catch {
+        file = join(dist, 'index.html'); // SPA fallback for client-side routes
+      }
+      if (file.includes(`${sep}assets${sep}`)) {
+        cacheControl = 'public, max-age=31536000, immutable'; // vite-hashed assets
+      }
+
+      const data = await readFile(file);
+      res.writeHead(200, {
+        'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+        'Cache-Control': cacheControl,
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(data);
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      res.writeHead(500);
+      res.end('Internal error');
     }
-    res.writeHead(500);
-    res.end('Internal error');
+  });
+}
+
+function main() {
+  const USER = process.env.DAYBOOK_BASIC_AUTH_USER ||
+    process.env.HERMES_DASHBOARD_BASIC_AUTH_USERNAME || '';
+  const PASS = process.env.DAYBOOK_BASIC_AUTH_PASS ||
+    process.env.HERMES_DASHBOARD_BASIC_AUTH_PASSWORD || '';
+  if (!USER || !PASS) {
+    console.error('daybook: no basic-auth credentials in env, refusing to start');
+    process.exit(1);
   }
-}).listen(PORT, '0.0.0.0', () => {
-  console.log(`daybook: serving ${DIST} on 0.0.0.0:${PORT} (basic auth on)`);
-});
+  let secret = process.env.DAYBOOK_SESSION_SECRET || '';
+  if (!secret) {
+    secret = randomBytes(32).toString('hex');
+    console.warn(
+      'daybook: DAYBOOK_SESSION_SECRET not set, using an ephemeral secret (sessions do not survive a restart)',
+    );
+  }
+  const port = Number(process.env.DAYBOOK_PORT || 8611);
+  createApp({ user: USER, pass: PASS, secret }).listen(port, '0.0.0.0', () => {
+    console.log(`daybook: serving ${DIST} on 0.0.0.0:${port} (session login + basic auth)`);
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main();
+}

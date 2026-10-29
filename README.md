@@ -79,17 +79,29 @@ npm run dev        # Vite auf :8080
 npm run test       # tsc + eslint + vitest + vite build + dist/404.html (Abnahme)
 ```
 
-## Statisches Hosting (s6, basic auth)
+## Statisches Hosting (s6, Session-Login + Basic-Auth)
 
-`server/serve.mjs` serves `dist/` auf Port **8611** mit SPA-Fallback und Basic Auth
-(Env: `DAYBOOK_BASIC_AUTH_USER/_PASS`, Fallback auf `HERMES_DASHBOARD_BASIC_AUTH_USERNAME/_PASSWORD`).
+`server/serve.mjs` serves `dist/` auf Port **8611** mit SPA-Fallback. Anmelden per
+Session-Cookie: Anfragen ohne Anmeldung bekommen eine kleine Anmelde-Seite (statt
+eines Basic-Auth-Dialogs — wichtig für die iOS-PWA); `POST /login` prüft dieselben
+Env-Zugangsdaten und setzt ein HMAC-signiertes Cookie (`daybook_session`, HttpOnly,
+Secure, SameSite=Lax, 90 Tage; Secret: `DAYBOOK_SESSION_SECRET` in
+`/opt/data/secrets/daybook.env`). `/logout` löscht das Cookie. Basic Auth bleibt für
+curl bestehen (richtiger Header → 200, falscher → 401 + WWW-Authenticate).
+(Env: `DAYBOOK_BASIC_AUTH_USER/_PASS`, Fallback auf
+`HERMES_DASHBOARD_BASIC_AUTH_USERNAME/_PASSWORD`.)
 
 ```sh
 npm run build                                   # dist/ erzeugen (Redeploy = nur das)
 /opt/data/s6-daybook/install.sh                 # Runtime-Supervision (idempotent)
 sudo /opt/data/s6-daybook/bootstrap-boot-service.sh   # Boot-Definition nach Image-Update
-curl -sI http://127.0.0.1:8611/ | head -1       # → 401 ohne Auth = gesund
+curl -s http://127.0.0.1:8611/ | grep -c Anmelden    # → 1 = Login-Seite ohne Auth
+curl -s -o /dev/null -w '%{http_code}\n' -u "$DAYBOOK_BASIC_AUTH_USER:$DAYBOOK_BASIC_AUTH_PASS" http://127.0.0.1:8611/   # → 200
 ```
+
+Hinweis: Das Cookie ist `Secure` und wird nur über HTTPS gesetzt — der direkte
+HTTP-Aufruf von :8611 im Browser nimmt es nicht an (curl/Tests sind davon
+unabhängig). Tests: `server/serve.test.mjs` (Signatur, Verfall, Login-Flow).
 
 Logs: `/opt/data/logs/daybook/server.log`. Servicedir: `/opt/data/s6-daybook` (Vorlage:
 `/opt/data/s6-pocket-notes`).
@@ -102,10 +114,14 @@ gleichen Compose-Netzwerk läuft und per Label geroutet wird — Muster wie pock
 dessen Sidecar `dist/` read-only aus dem Host-Pfad bind-mountet).
 Relevanter Host-Pfad: `/docker/hermes-agent-xzbu/data/repos/daybook/dist`.
 
-Labels-Snippet für den Traefik-Stack (Subdomain + Let's Encrypt):
+Für den Session-Login (`POST /login`) muss der Haupt-Router vom Sidecar (:80, rein
+statisch, kein POST) direkt auf den Node-Server (:8611) umgestellt werden.
+
+**Variante A — Router direkt auf :8611.** Voraussetzung: Traefik erreicht den
+Hermes-Container (Port ist nicht published; sonst 502 — Traefik dafür ans Netz des
+Hermes-Containers hängen, Netzname siehe `docker network ls`). Am daybook-Dienst:
 
 ```yaml
-# in der Compose-Definition des Hosts (Sidecar oder eigener Dienst auf :8611)
 labels:
   - "traefik.enable=true"
   - "traefik.http.routers.daybook.rule=Host(`daybook.srv1804058.hstgr.cloud`)"
@@ -114,8 +130,23 @@ labels:
   - "traefik.http.services.daybook.loadbalancer.server.port=8611"
 ```
 
-Basis-Auth wird bereits durch den Node-Server selbst erzwungen (401 ohne Credentials);
-ein zusätzlicher Traefik-Basic-Auth-Middleware-Eintrag ist optional.
+Vorher vorhandene Zeilen anpassen/entfallen: `server.port=80` (Sidecar) und eine
+etwaige Basic-Auth-Middleware (`…middlewares=…`) — die Anmeldung übernimmt jetzt
+der Node-Server selbst.
+
+**Variante B — ohne Traefik-Änderung (bewährtes Muster).** Router bleibt auf dem
+Sidecar (:80); im Sidecar-Nginx statt der statischen Auslieferung alles an den
+Node-Server durchreichen:
+
+```nginx
+location / {
+    proxy_pass http://hermes-agent:8611;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+In beiden Fällen entfällt der statische Sidecar-Zweig (`dist/`-Mount) für Daybook.
 
 ## Hinweise
 
