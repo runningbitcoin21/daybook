@@ -7,6 +7,7 @@ import {
   useNostrLogin,
 } from '@nostrify/react/login';
 import { useAppContext } from '@/hooks/useAppContext';
+import { completeNostrConnect } from '@/lib/nostr/nostrconnect';
 import { APP_RELAYS } from '@/lib/appRelays';
 
 // NOTE: This file should not be edited except for adding new login methods.
@@ -46,16 +47,23 @@ export function useLoginActions() {
       addAndActivate(login);
     },
     // Login via nostrconnect:// (client-initiated NIP-46)
-    // The client displays a QR code and waits for the remote signer to connect.
+    // The client opens the signer app and waits for the remote signer to
+    // connect.
     //
-    // `onStatus` is forwarded from @nostrify/react so the UI can render
-    // live progress through the handshake phases — see NostrConnectStatus.
+    // `onStatus` is forwarded so the UI can render live progress through
+    // the handshake phases — see NostrConnectStatus.
+    //
+    // NOTE: This is our own handshake (src/lib/nostr/nostrconnect.ts), not
+    // NLogin.fromNostrConnect: the upstream skips the mandatory `connect`
+    // RPC, and strict signers like Amber hang forever on "Getting public
+    // key…" without it.
     async nostrconnect(
       params: NostrConnectParams,
       signal?: AbortSignal,
       onStatus?: (status: NostrConnectStatus) => void,
     ): Promise<void> {
-      const login = await NLogin.fromNostrConnect(params, nostr, { signal, onStatus });
+      const relayGroup = nostr.group(params.relays);
+      const login = await completeNostrConnect(params, relayGroup, { signal, onStatus });
       addAndActivate(login);
     },
     // Get the relay URLs for NIP-46 nostrconnect communication
