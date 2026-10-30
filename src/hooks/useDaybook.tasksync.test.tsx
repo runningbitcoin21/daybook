@@ -167,8 +167,10 @@ describe('tasks survive a storage loss', () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
     expect(second.result.current.d.tasks.map((t) => t.id)).not.toContain(row.id);
-    // …and the task is not resurrected on the relays either.
-    await waitFor(() => expect(publishedFor(row.id).filter((e) => !relays.some((d) => d.kind === 5))).toHaveLength(0));
+    // …and the deletion points at the task's address, so a future sync round
+    // stays clear of it too.
+    const addresses = relays.filter((e) => e.kind === 5).flatMap((e) => e.tags.map(([, value]) => value));
+    expect(addresses).toContain(`30078:${OWNER}:${TASK_D_PREFIX}${row.id}`);
   });
 
   it('takes a newer remote version and keeps a newer local one', { timeout: 15000 }, async () => {
@@ -202,3 +204,90 @@ describe('tasks survive a storage loss', () => {
     expect(second.result.current.d.tasks[0]?.title).toBe('Einkauf: nur Brot');
   });
 });
+
+describe('tasks and the shape migration', () => {
+  /** A calendar plus one entry still in the readable shape 1 (migration bait). */
+  async function seedReadableEntry(): Promise<void> {
+    const now = Date.now();
+    await db.saveCalendar({
+      id: 'cal-privat',
+      name: 'Privat',
+      color: 'grau',
+      visible: true,
+      sharedWith: [],
+      shared: false,
+      key: 'a'.repeat(64),
+      createdAt: now,
+      updatedAt: now,
+    });
+    // Published by the previous build: clear-text tags, marked with a relay id.
+    await db.saveManualEvent({
+      id: 'alt-1',
+      calendarId: 'cal-privat',
+      title: 'Alter Lesbar-Termin',
+      date: '2026-11-02',
+      startTime: null,
+      endTime: null,
+      allDay: true,
+      category: '',
+      notes: '',
+      createdAt: now,
+      updatedAt: now,
+      nostrId: 'deadbeef',
+    });
+  }
+
+  it('keeps tasks while the migration rewrites entries', { timeout: 20000 }, async () => {
+    const row = task({ title: 'Bleibt während der Migration' });
+    await db.saveTask(row);
+    await seedReadableEntry();
+
+    const hook = await startApp();
+    // The migration rewrites the old entry and deletes its readable original …
+    await waitFor(() => expect(relays.some((e) => e.kind === 5)).toBe(true), { timeout: 8000 });
+
+    // … and the task is untouched by it, locally and on the relays.
+    expect((await db.loadTasks()).map((t) => t.id)).toContain(row.id);
+    expect(hook.result.current.d.tasks.map((t) => t.id)).toContain(row.id);
+    await waitFor(() => expect(publishedFor(row.id)).toHaveLength(1));
+    const deletion = relays.find((e) => e.kind === 5);
+    expect(deletion?.tags.some(([, value]) => value.startsWith('30078:'))).toBe(false);
+  });
+
+  it('reads a mixed inventory: unpublished local rows next to encrypted remote ones', { timeout: 15000 }, async () => {
+    const local = task({ title: 'Lokal, nie gesendet' });
+    await db.saveTask(local);
+    const remote = task({ title: 'Vom anderen Gerät', updatedAt: 5_000 });
+    relays.push(
+      await USER.signer.signEvent({
+        ...bufferTaskDraft(remote, await encryptTask(remote)),
+        created_at: 5,
+      }),
+    );
+
+    const hook = await startApp();
+    await waitFor(() => expect(hook.result.current.d.tasks).toHaveLength(2));
+    expect(hook.result.current.d.tasks.map((t) => t.title).sort()).toEqual([
+      'Lokal, nie gesendet',
+      'Vom anderen Gerät',
+    ]);
+  });
+});
+
+/** Draft of a task event (helper for the mixed-inventory test). */
+function bufferTaskDraft(row: Task, content: string) {
+  return {
+    kind: TASK_KIND,
+    tags: [
+      ['d', `${TASK_D_PREFIX}${row.id}`],
+      ['alt', 'Daybook Aufgabe'],
+    ],
+    content,
+    created_at: Math.floor(Date.now() / 1000),
+  };
+}
+
+async function encryptTask(row: Task): Promise<string> {
+  const { taskPayload } = await import('@/lib/nostr/tasks');
+  return USER.signer.nip44.encrypt(OWNER, taskPayload(row));
+}

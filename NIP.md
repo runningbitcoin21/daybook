@@ -1,7 +1,8 @@
 # NIP-Dokumentation — Daybook
 
 Daybook benutzt für die Synchronisation ausschließlich bestehende NIPs; es gibt
-**keine eigenen Kinds**. Was hier dokumentiert ist, sind die Nutzungsregeln, mit
+**keine eigenen Kinds** (Aufgaben laufen bewusst über den allgemeinen
+App-Daten-Kind 30078). Was hier dokumentiert ist, sind die Nutzungsregeln, mit
 denen Daybook die Standard-Kinds belegt.
 
 ## Kinds
@@ -11,7 +12,8 @@ denen Daybook die Standard-Kinds belegt.
 | 31922 | NIP-52 | ganztägiger Kalendereintrag (datumsbasiert) |
 | 31923 | NIP-52 | zeitbasierter Kalendereintrag (Unix-Sekunden + `start_tzid`) |
 | 31924 | NIP-52 | Kalender (addressable, Container für Termine) |
-| 5 | NIP-09 | Löschung eines Events bzw. einer Kalender-Adresse |
+| 30078 | NIP-78 | Aufgabe (`d` = `daybook-task:<id>`, Body an die eigene Pubkey verschlüsselt) |
+| 5 | NIP-09 | Löschung eines Events, einer Kalender- oder Aufgaben-Adresse |
 | 1059 | NIP-59 | Gift Wrap — ab Stufe 3 für Schlüsselverteilung an Freigaben |
 
 ## Tags
@@ -40,6 +42,31 @@ Kalender (31924):
 - `p` — eine Zeile je eingeladener Pubkey (wer Zugang hat)
 - `key_self` — Kalenderschlüssel, NIP-44-verschlüsselt an die eigene Pubkey
 - `alt` — ohne Kalendernamen
+
+## Aufgaben (kind 30078)
+
+Aufgaben sind der einzige Daybook-Bestand, den kein zweites Gerät und kein
+anderer Speicher hielt: eine gelöschte Browser-Ablage (neuer Origin, evictete
+PWA-Installation, „Websitedaten löschen“) kostete sie endgültig, während jeder
+Termin von den Relays zurückkam. Sie werden deshalb seit Runde 26 publiziert:
+
+- Ein Event je Aufgabe, kind 30078 (NIP-78, app-spezifische Daten),
+  `d` = `daybook-task:<task-id>` — addressable, ein Update ersetzt das vorige
+  Event unter derselben Adresse statt Kopien anzuhäufen.
+- Der Body liegt NIP-44-verschlüsselt an die **eigene** Pubkey (Self-Encryption).
+  Aufgaben bleiben damit ungeteilt und privat; publiziert wird nur, *wo* sie
+  liegen, nicht für wen.
+- `client` = `daybook` und `alt` bleiben lesbar, sonst nichts.
+- Löschen schickt kind 5 mit `a` = `30078:<pubkey>:daybook-task:<id>`; der
+  Leser überspringt eine Adresse, für die eine Löschung existiert. Deshalb kann
+  eine gelöschte Aufgabe nicht wieder auftauchen.
+- Der Start-Repair liest die Aufgaben zurück und **publiziert jede lokale
+  Aufgabe erneut, die auf den Relays fehlt**: ein Relay, der etwas vergisst,
+  kostet keine Aufgabe. Der Merge fügt nur hinzu bzw. ersetzt Felder, wenn die
+  Netzfassung echt neuer ist (`updatedAt`) — er kürzt die Liste nie.
+- Kind 30078 teilen sich andere Apps als Einstellungs-Ablage; der Leser nimmt
+  deshalb nur `d`-Werte mit dem Präfix `daybook-task:` und ignoriert fremde
+  Datensätze auf derselben Pubkey.
 
 ## Privacy shape
 

@@ -1,8 +1,8 @@
 # Daybook
 
-Private Kalender- und Aufgaben-App, lokal zuerst. Kalender und Termine werden
-optional **verschlüsselt** über Nostr gesichert (NIP-52 + NIP-44), Aufgaben
-bleiben lokal.
+Private Kalender- und Aufgaben-App, lokal zuerst. Kalender, Termine **und
+Aufgaben** werden optional **verschlüsselt** über Nostr gesichert (NIP-52 +
+NIP-44; Aufgaben als NIP-78-Events an die eigene Pubkey verschlüsselt).
 
 - **Navigation:** vier Tabs — Kalender, Aufgaben, Kontakte, Einstellungen (Sidebar auf
   Desktop, Tab-Leiste auf dem Handy). Einstellungen sind ein Tab, kein Overlay mehr.
@@ -18,6 +18,11 @@ bleiben lokal.
   RRULE-Unterstützung: DAILY / WEEKLY (BYDAY) / MONTHLY / YEARLY mit INTERVAL, COUNT,
   UNTIL; EXDATE; RECURRENCE-ID-Overrides; STATUS:CANCELLED. UTC-Werte werden in die
   lokale Wandzeit konvertiert, TZID-/floating-Werte bleiben Wandzeit (keine TZ-Datenbank).
+- **Aufgaben-Sicherung:** Aufgaben überleben eine gelöschte Browser-Ablage, einen neuen
+  Origin oder ein zweites Gerät: jede Aufgabe liegt zusätzlich NIP-44-verschlüsselt an der
+  eigenen Pubkey (kind 30078), wird beim Start zurückgelesen und — falls ein Relay sie
+  vergessen hat — aus der lokalen Kopie neu publiziert. Löschen geht als NIP-09 auf die
+  Aufgaben-Adresse, damit nichts zurückkommt.
 - **Aufgaben:** Heute / Morgen / Irgendwann, Subtasks, Wiederholung (täglich, wöchentlich
   mit Wochentagen, Mo–Fr, monatlich — jeweils mit Intervall). Beim Abhaken rückt eine
   wiederkehrende Aufgabe zur nächsten Fälligkeit. Überfällige bleiben in „Heute“.
