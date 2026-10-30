@@ -194,16 +194,44 @@ eines Imports:
   (`#a`-Filter auf denselben Adressen) laufend dazu.
 - Autor-Filter wie beim Live-Lesen: nur Owner und eingetragene Teilnehmer.
 
+### Adresse wechselt = alte Version löschen (Runde 27)
+
+Ein `d`-Tag ist eine **Adresse**, keine Identität. Ein adressierbares Event
+ersetzt nur dieselbe `d` — wandert die Adresse, bleibt die alte Fassung als
+Waise auf den Relays, und jeder Leser zeigte das Vorkommen doppelt („131 Termine
+drüben, 25 hier“).
+
+- Die logische Identität eines Klicks steht deshalb im verschlüsselten Body:
+  `rec` = `<uid>#<Originalstart>` (bei Handeinträgen die Record-ID). Das
+  `d`-Tag folgt der Adresse, `rec` bleibt.
+- Beide Leser (eigenes Gerät und Empfänger) legen eine Zeile je `rec` an, die
+  neueste `created_at` gewinnt. Übrig gebliebene Versionen sind damit
+  unschädlich.
+- Ändert sich die Adresse, schickt der Schreiber hinter dem neuen Event einen
+  kind-5-Antrag mit `e` (alte Event-ID) und `a` (alte Adresse) her.
+- Ein Löschantrag wird auch auf der Empfängerseite ausgewertet (`e` und
+  `a`-Endung auf das `d`); die Zeile verschwindet dort. Löschanträge sind per
+  Autor gefiltert (nur Mitglieder dürfen löschen) und werden über eine eigene
+  Autorenabfrage gelesen, weil ihr `a`-Tag die *Event*-Adresse trägt, nicht die
+  des Kalenders.
+- Beim Start läuft ein Reparaturdurchgang über die eigenen geteilten Kalender:
+  je logischem Vorkommen bleibt die neueste Fassung, ältere gehen per kind 5
+  raus, ein lokal neuerer Stand wird frisch publiziert. Vorkommen, die die
+  Quellen nicht mehr erzeugen (z. B. eine neu verankerte Serie), werden ganz
+  entfernt. Der Durchgang ist idempotent und schont Fassungen der letzten zehn
+  Minuten (ein zweites Gerät kann voraus sein).
+
 ## Verschlüsselter Inhalt
 
 `content` ist **kein Klartext**, sondern NIP-44-v2-Ciphertext an den
 Kalenderschlüssel (Self-Encryption: Konversationsschlüssel aus dem
 Kalenderschlüssel und dessen eigener Pubkey).
 
-Termin-Payload (`v: 2`, Privacy-Shape 2):
-`{ "v": 2, "title", "summary", "location", "categories", "allDay", "start",
-"end", "tzid" }` — `start`/`end` sind `YYYY-MM-DD` am Ganztagstermin und
-Unix-Sekunden beim zeitbasierten Termin, `tzid` ist die Zone der Wandzeit.
+Termin-Payload (`v: 3`, Privacy-Shape 2): `{ "v": 3, "rec", "title", "summary",
+"location", "categories", "allDay", "start", "end", "tzid" }` — `start`/`end`
+sind `YYYY-MM-DD` am Ganztagstermin und Unix-Sekunden beim zeitbasierten
+Termin, `tzid` ist die Zone der Wandzeit, `rec` die logische Identität (siehe
+oben). `v: 2` (ohne `rec`) bleibt lesbar.
 
 Kalender-Payload: `{ "v": 2, "name" }`
 
