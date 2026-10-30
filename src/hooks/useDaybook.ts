@@ -31,6 +31,7 @@ import { CALENDAR_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '
 import { runShapeMigration } from '@/lib/nostr/migrate';
 import { publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
+import * as taskSync from '@/lib/nostr/tasks';
 import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
 import { mirrorRows } from '@/lib/source-events';
 import { postDebug } from '@/lib/debugLog';
@@ -205,6 +206,23 @@ function useOptionalNostr() {
   }
 }
 
+/**
+ * Normalizes loaded task rows one by one: a single damaged record must cost
+ * that record only, never the whole list (tasks have no server copy to fall
+ * back on, so a throw here would look like "all tasks deleted").
+ */
+function loadTasksSafely(rows: Task[]): Task[] {
+  const out: Task[] = [];
+  for (const row of rows) {
+    try {
+      out.push({ ...row, recurrence: normalizeRecurrence(row.recurrence) });
+    } catch (err) {
+      console.error('daybook: Aufgabe unlesbar, übersprungen', row?.id, err);
+    }
+  }
+  return out;
+}
+
 export function useDaybook(): Daybook {
   const user = useOptionalUser();
   const nostr = useOptionalNostr();
@@ -233,7 +251,19 @@ export function useDaybook(): Daybook {
         // and every row without a calendarId is folded into it.
         const withDefault = sortCalendars(ensureDefaultCalendar(loadedCalendars));
         const migrated = migrateEventsToDefault(loadedSources, loadedEvents);
-        setTasks(loadedTasks.map((t) => ({ ...t, recurrence: normalizeRecurrence(t.recurrence) })));
+        setTasks(loadTasksSafely(loadedTasks));
+        // What this start actually found — the counts that tell "the store is
+        // empty" from "the reader dropped it" on a phone-only report.
+        postDebug({
+          step: 'start',
+          origin: typeof location === 'undefined' ? undefined : location.origin,
+          tasks: loadedTasks.length,
+          sources: loadedSources.length,
+          events: loadedEvents.length,
+          calendars: loadedCalendars.length,
+          overrides: loadedOverrides.length,
+          invites: loadedInvites.length,
+        });
         setSources(migrated.sources);
         setManualEvents(migrated.events);
         setOverrides(loadedOverrides);
@@ -260,6 +290,7 @@ export function useDaybook(): Daybook {
       })
       .catch((err) => {
         console.error('daybook: Laden fehlgeschlagen', err);
+        postDebug({ step: 'start-error', message: err instanceof Error ? err.message : String(err) });
         setReady(true);
       });
     return () => {
@@ -267,9 +298,39 @@ export function useDaybook(): Daybook {
     };
   }, []);
 
-  const persistTask = useCallback((task: Task) => {
-    db.saveTask(task).catch((err) => console.error('daybook: Speichern fehlgeschlagen', err));
-  }, []);
+  /**
+   * Publishes one task (encrypted to the user's own key) — fire and forget.
+   * A logged-out device has no signer and stays purely local, as before.
+   */
+  const publishTask = useCallback(
+    async (task: Task) => {
+      const nip44 = user?.signer?.nip44;
+      if (!user || !nip44) return;
+      const content = await nip44
+        .encrypt(user.pubkey, taskSync.taskPayload(task))
+        .catch(() => null);
+      if (!content) return;
+      await publishDraft(taskSync.taskDraft(task, content)).catch(() => undefined);
+    },
+    [user],
+  );
+
+  /** NIP-09 deletion of a task's address, so a sync round cannot revive it. */
+  const publishTaskDeletion = useCallback(
+    (id: string) => {
+      if (!user) return;
+      void publishDraft(taskSync.taskDeletion(user.pubkey, id)).catch(() => undefined);
+    },
+    [user],
+  );
+
+  const persistTask = useCallback(
+    (task: Task) => {
+      db.saveTask(task).catch((err) => console.error('daybook: Speichern fehlgeschlagen', err));
+      void publishTask(task);
+    },
+    [publishTask],
+  );
 
   const addTask = useCallback(
     (input: NewTaskInput): Task => {
@@ -311,10 +372,14 @@ export function useDaybook(): Daybook {
     [persistTask],
   );
 
-  const removeTask = useCallback((id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    db.deleteTask(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
-  }, []);
+  const removeTask = useCallback(
+    (id: string) => {
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      db.deleteTask(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
+      publishTaskDeletion(id);
+    },
+    [publishTaskDeletion],
+  );
 
   const toggleTaskDone = useCallback(
     (task: Task) => {
@@ -735,6 +800,44 @@ export function useDaybook(): Daybook {
     setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
   }, [user, publishCalendarCore]);
 
+  /**
+   * Merges the tasks that live on the relays into the local list.
+   *
+   * Tasks are the only Daybook data without a second location, so this is the
+   * safety net against a wiped storage: what the relays still hold comes back,
+   * and every local task the relays do not know is published again (a relay
+   * that forgot, an event a deletion took out). The merge itself never drops a
+   * row — see lib/nostr/tasks.
+   */
+  const syncTasks = useCallback(
+    async (signal?: AbortSignal): Promise<void> => {
+      const nip44 = user?.signer?.nip44;
+      if (!user || !nip44 || !nostr) return;
+      const local = await db.loadTasks();
+      const snapshot = await taskSync.fetchTasks(nostr as never, user.pubkey, {
+        signal,
+        decrypt: (ciphertext) => nip44.decrypt(user.pubkey, ciphertext),
+      });
+      const merged = taskSync.mergeTasks(local, snapshot);
+      const before = new Map(local.map((task) => [task.id, task]));
+      for (const task of merged.tasks) {
+        if (before.get(task.id) !== task) await db.saveTask(task);
+      }
+      if (merged.added > 0 || merged.updated > 0) setTasks(merged.tasks);
+      for (const task of merged.toPublish) await publishTask(task);
+      postDebug({
+        step: 'task-sync',
+        local: local.length,
+        remote: snapshot.tasks.length,
+        added: merged.added,
+        updated: merged.updated,
+        republished: merged.toPublish.length,
+        deleted: snapshot.deleted.size,
+      });
+    },
+    [user, nostr, publishTask],
+  );
+
   // A fresh login backs up calendars that were never published (the key is
   // generated here, i.e. before the first event needs it).
   useEffect(() => {
@@ -780,6 +883,9 @@ export function useDaybook(): Daybook {
       // title, time, category and the calendar name in clear text. Rewrite them
       // once — after the repair above, so nothing it just published is missed.
       await migrateShapes().catch(() => undefined);
+      // Tasks have no other location than this device, so they are read back
+      // and re-published on every start (a wiped storage restores from here).
+      await syncTasks(controller.signal).catch(() => undefined);
     })();
     return () => controller.abort();
     // Only a new login matters here, not every state change.
@@ -867,6 +973,10 @@ export function useDaybook(): Daybook {
           }
           if (outgoing.events.length > 0) setManualEvents(await db.loadManualEvents());
         }
+
+        // Tasks: what the user's other devices wrote arrives here, and what
+        // this device holds goes back out if the relays lost it.
+        await syncTasks(controller.signal).catch(() => undefined);
       } catch {
         // Offline or no relay answered — the cache stays as it is.
       }

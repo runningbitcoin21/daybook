@@ -56,7 +56,10 @@ export function isReady(entry: OutboxEntry, now: number): boolean {
 function replaceableKey(draft: EventDraft): string | null {
   const d = draft.tags.find(([name]) => name === 'd')?.[1];
   if (!d) return null;
-  if (draft.kind !== 31922 && draft.kind !== 31923 && draft.kind !== 31924) return null;
+  // 30078 (tasks) is addressable too: a queued task edit must not queue twice.
+  if (draft.kind !== 31922 && draft.kind !== 31923 && draft.kind !== 31924 && draft.kind !== 30078) {
+    return null;
+  }
   return `${draft.kind}:${d}`;
 }
 
