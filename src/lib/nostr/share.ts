@@ -12,9 +12,9 @@
 import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
 import type { Calendar, CalendarInvite, ManualEvent } from '../types';
 import * as db from '../db';
-import { isReceivedCalendar } from '../calendars';
+import { isReceivedCalendar, currentOwnerId, ownerAddressIds } from '../calendars';
 import { isValidCalendarKey, tryDecryptWithKey } from './nip44';
-import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
+import { CALENDAR_KIND, DELETION_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { unwrapWrap, GIFT_WRAP_KIND, type WrapSigner } from './wrap';
 
 export interface Ack {
@@ -96,12 +96,65 @@ export interface SharedDataOptions {
   calendars: Calendar[];
 }
 
-/** Upper bound for one history query; a calendar rarely has more entries. */
-const HISTORY_LIMIT = 500;
+/**
+ * One relay page. Relays cap a REQ at a few hundred events and answer newest
+ * first, so a single query silently drops the oldest entries of a full
+ * calendar. Every history read therefore pages with `until`.
+ */
+const HISTORY_PAGE = 500;
 
-/** Address of a calendar as its owner published it. */
+/** Hard stop for the paging loop (500 × 40 = 20 000 entries per address). */
+const HISTORY_MAX_PAGES = 40;
+
+/**
+ * All events of one filter, paged past the relay limits — no `since` window:
+ * a shared calendar is read completely, however old it is.
+ *
+ * A relay that ignores `until` cannot loop forever: a page without a single
+ * new event either retries one second further back or ends the loop.
+ */
+async function queryAllHistory(
+  nostr: NPool,
+  filter: { kinds: number[]; [tag: string]: string[] | number[] | number },
+  signal?: AbortSignal,
+): Promise<NostrEvent[]> {
+  const found = new Map<string, NostrEvent>();
+  let until: number | undefined;
+  for (let page = 0; page < HISTORY_MAX_PAGES; page += 1) {
+    const batch = await nostr.query(
+      [{ ...filter, limit: HISTORY_PAGE, ...(until !== undefined ? { until } : {}) } as never],
+      { signal },
+    );
+    let oldest = Number.POSITIVE_INFINITY;
+    let fresh = 0;
+    for (const ev of batch) {
+      if (ev.created_at < oldest) oldest = ev.created_at;
+      if (!found.has(ev.id)) {
+        found.set(ev.id, ev);
+        fresh += 1;
+      }
+    }
+    if (batch.length < HISTORY_PAGE || !Number.isFinite(oldest)) break;
+    if (fresh === 0) {
+      // A whole page of already known events: timestamps collide at the page
+      // boundary. Step one second back; if that yields nothing again, done.
+      if (until === oldest - 1) break;
+      until = oldest - 1;
+      continue;
+    }
+    until = oldest;
+  }
+  return [...found.values()];
+}
+
+/** Address of a calendar as its owner currently publishes it. */
 export function calendarAddress(calendar: Calendar, ownPubkey: string): string {
-  return `${CALENDAR_KIND}:${calendar.sharedFrom ?? ownPubkey}:${calendar.id}`;
+  return `${CALENDAR_KIND}:${calendar.sharedFrom ?? ownPubkey}:${currentOwnerId(calendar)}`;
+}
+
+/** Every address of a calendar: old ones stay readable, newest is current. */
+export function calendarAddresses(calendar: Calendar, ownPubkey: string): string[] {
+  return ownerAddressIds(calendar).map((id) => `${CALENDAR_KIND}:${calendar.sharedFrom ?? ownPubkey}:${id}`);
 }
 
 /**
@@ -112,6 +165,37 @@ function isStale(previous: ManualEvent, ev: NostrEvent): boolean {
   if (previous.nostrId === ev.id) return true;
   if (previous.nostrCreatedAt !== undefined) return previous.nostrCreatedAt >= ev.created_at;
   return previous.updatedAt > ev.created_at * 1000;
+}
+
+/** Deletions in one batch: event ids and `kind:pubkey:d` addresses. */
+export interface Deletions {
+  ids: Set<string>;
+  addresses: Set<string>;
+}
+
+/**
+ * Collects NIP-09 deletions of a batch. Only a member may delete (the same
+ * author rule as writes); a deletion by a stranger must not empty the calendar.
+ */
+export function deletionsFromBatch(batch: NostrEvent[], allowed: Set<string>): Deletions {
+  const ids = new Set<string>();
+  const addresses = new Set<string>();
+  for (const ev of batch) {
+    if (ev.kind !== DELETION_KIND || !allowed.has(ev.pubkey)) continue;
+    for (const [name, value] of ev.tags) {
+      if (!value) continue;
+      if (name === 'e') ids.add(value);
+      else if (name === 'a') addresses.add(value);
+    }
+  }
+  return { ids, addresses };
+}
+
+/** Whether a deletion covers this row (`e` on its relay id, `a` on its address). */
+export function isDeleted(row: ManualEvent, deleted: Deletions): boolean {
+  if (row.nostrId && deleted.ids.has(row.nostrId)) return true;
+  const d = row.nostrD ?? row.id;
+  return [...deleted.addresses].some((address) => address.endsWith(`:${d}`));
 }
 
 /**
@@ -129,44 +213,74 @@ export async function storeSharedEvents(
 ): Promise<ManualEvent[]> {
   const keys = new Map(calendars.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
   const events: ManualEvent[] = [];
+  const allowed = new Set(
+    calendars.flatMap((c) => [c.sharedFrom ?? ownPubkey, ownPubkey, ...c.sharedWith.map((s) => s.pubkey)]),
+  );
+  const deleted = deletionsFromBatch(batch, allowed);
 
   for (const ev of batch) {
     if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
     const d = ev.tags.find(([n]) => n === 'd')?.[1];
     const address = ev.tags.find(([n]) => n === 'a')?.[1];
-    const calendarId = address?.split(':')[2];
-    if (!d || !calendarId) continue;
-    const calendar = calendars.find((c) => c.id === calendarId);
+    const addressId = address?.split(':')[2];
+    if (!d || !addressId) continue;
+    // The address carries the OWNER's calendar id, which moves when the owner
+    // re-creates the calendar: every id the owner used leads to the same row.
+    const calendar = calendars.find((c) => c.id === addressId || ownerAddressIds(c).includes(addressId));
     if (!calendar) continue;
 
     // Only members may write into a calendar (the p tags / our share list).
-    const allowed = new Set([calendar.sharedFrom ?? ownPubkey, ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]);
-    if (!allowed.has(ev.pubkey)) continue;
+    const member = new Set([calendar.sharedFrom ?? ownPubkey, ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]);
+    if (!member.has(ev.pubkey)) continue;
+    if ([...deleted.ids].includes(ev.id)) continue;
+    if ([...deleted.addresses].some((a) => a.endsWith(`:${d}`))) continue;
 
-    const previous = existing.get(d);
-    const key = keys.get(calendarId);
+    const key = keys.get(calendar.id);
     // Counted before the staleness skip: a second run over the same batch has
     // every row already stored, and still has to be able to say "readable".
     if (stats && tryDecryptWithKey(key, ev.content) !== null) stats.decrypted += 1;
+
+    const row = parseNip52(ev, key, calendar.id);
+    if (!row) continue;
+
+    // Identity is the logical occurrence, never the address: an edited entry
+    // was republished under a new `d` while its old version may still sit on a
+    // relay. Both then land on ONE row, the newest wins.
+    const identity = row.logicalId ?? d;
+    const previous = existing.get(identity);
     if (previous && isStale(previous, ev)) continue;
 
-    const row = parseNip52(ev, key, calendarId);
-    if (!row) continue;
     const stored: ManualEvent = {
       ...row,
-      id: d,
-      calendarId,
+      id: identity,
+      logicalId: identity,
+      nostrD: d,
+      calendarId: calendar.id,
       createdAt: ev.created_at * 1000,
       updatedAt: ev.created_at * 1000,
       nostrId: ev.id,
       nostrCreatedAt: ev.created_at,
     };
+    // The address moved: the row under the old address would be a second copy.
+    if (previous && previous.id !== identity) await db.deleteManualEvent(previous.id);
     await db.saveManualEvent(stored);
-    existing.set(d, stored);
+    existing.set(identity, stored);
     events.push(stored);
+  }
+
+  // Deletions also reach rows this batch did not touch (an old version the
+  // owner cleaned up, an entry deleted while this device was away).
+  if (deleted.ids.size > 0 || deleted.addresses.size > 0) {
+    for (const row of await db.loadManualEvents()) {
+      if (!calendars.some((c) => c.id === row.calendarId)) continue;
+      if (!isDeleted(row, deleted)) continue;
+      await db.deleteManualEvent(row.id);
+      existing.delete(row.logicalId ?? row.id);
+    }
   }
   return events;
 }
+
 
 /** Progress of one backfill run, reported for the UI and the debug log. */
 export type BackfillPhase =
@@ -216,18 +330,30 @@ export async function backfillCalendar(
 
   let batch: NostrEvent[];
   try {
-    batch = await nostr.query(
-      [{ kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': [calendarAddress(calendar, ownPubkey)], limit: HISTORY_LIMIT }],
-      { signal: opts.signal },
-    );
+    // Every address the owner ever used, all of them read to the end.
+    const kinds = [EVENT_DATE_KIND, EVENT_TIME_KIND];
+    // Deletions point at the *event* address, not at the calendar's, so they
+    // need their own author query — an `#a` query on the calendar misses them.
+    const members = [
+      ...new Set([calendar.sharedFrom ?? ownPubkey, ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]),
+    ];
+    const pages = await Promise.all([
+      ...calendarAddresses(calendar, ownPubkey).map((address) =>
+        queryAllHistory(nostr, { kinds, '#a': [address] }, opts.signal),
+      ),
+      queryAllHistory(nostr, { kinds: [DELETION_KIND], authors: members }, opts.signal),
+    ]);
+    const byId = new Map<string, NostrEvent>();
+    for (const ev of pages.flat()) byId.set(ev.id, ev);
+    batch = [...byId.values()];
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     report({ phase: 'error', count: 0, error: message });
     throw error;
   }
-  report({ phase: 'query', count: batch.length });
+  report({ phase: 'query', count: batch.filter((e) => e.kind !== DELETION_KIND).length });
 
-  const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
+  const existing = new Map((await db.loadManualEvents()).map((e) => [e.logicalId ?? e.id, e]));
   const stats = { decrypted: 0 };
   const stored = await storeSharedEvents(batch, [calendar], ownPubkey, existing, stats);
   report({ phase: 'decrypted', count: stats.decrypted });
@@ -235,7 +361,7 @@ export async function backfillCalendar(
   // Events exist but not one of them opens: the stored key is not the key they
   // were written with (typically a rotation the device never received). Say so
   // instead of ending on a silent "done"; the other calendars keep running.
-  if (batch.length > 0 && stats.decrypted === 0) {
+  if (batch.some((e) => e.kind !== DELETION_KIND) && stats.decrypted === 0) {
     report({
       phase: 'decrypt-error',
       count: batch.length,
@@ -249,8 +375,12 @@ export async function backfillCalendar(
 
 /**
  * Reads calendars and events of calendars shared with us. The owner's kind
- * 31924 keeps the name current; the events come from the calendar address
- * (`a` tag), so every member's entries arrive, not just the owner's.
+ * 31924 keeps the name current AND tells us the address the owner publishes
+ * under today; the events come from the calendar address (`a` tag), so every
+ * member's entries arrive, not just the owner's.
+ *
+ * History is read to the end (paged), never cut by a relay limit: a calendar
+ * has to arrive completely on a new device, not just its newest 500 entries.
  */
 export async function fetchSharedData(
   nostr: NPool,
@@ -262,51 +392,97 @@ export async function fetchSharedData(
   const shared = opts.calendars.filter((c) => c.sharedFrom || c.sharedWith.length > 0);
   if (shared.length === 0) return { calendars: [], events: [] };
 
-  const addresses = shared.map((c) => calendarAddress(c, ownPubkey));
   const owners = [...new Set(shared.filter(isReceivedCalendar).map((c) => c.sharedFrom as string))];
-
-  const batch = await nostr.query(
-    [
-      { kinds: [CALENDAR_KIND], authors: owners, '#d': shared.map((c) => c.id) },
-      { kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': addresses, limit: HISTORY_LIMIT },
-    ],
-    { signal: opts.signal },
-  );
-
   const keys = new Map(shared.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
-  const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
+
+  // The owner's calendar events: one query per author, so a re-created
+  // calendar (new `d`, same author) is seen even when we only know the old id.
+  const calendarBatch = owners.length > 0
+    ? await queryAllHistory(nostr, { kinds: [CALENDAR_KIND], authors: owners }, opts.signal)
+    : [];
+
+  // Which local calendar an owner's event belongs to: the address id is known
+  // already, or the body opens with the calendar's key.
   const calendars: Calendar[] = [];
-  const calendarEvents: NostrEvent[] = [];
+  const adopted = new Map<string, Calendar>();
+  const discovered = new Map<string, Array<{ id: string; createdAt: number }>>();
 
-  for (const ev of batch) {
-    if (ev.kind === CALENDAR_KIND) {
-      const id = ev.tags.find(([n]) => n === 'd')?.[1];
-      const calendar = shared.find((c) => c.id === id);
-      if (!calendar) continue;
-      // The owner is the only author we accept under this calendar id.
-      if (ev.pubkey !== calendar.sharedFrom) continue;
-      if ((calendar.nostrCreatedAt ?? 0) >= ev.created_at) continue;
+  for (const ev of calendarBatch) {
+    const id = ev.tags.find(([n]) => n === 'd')?.[1];
+    if (!id) continue;
+    // Only the owner may speak for their calendar.
+    const candidates = shared.filter((c) => c.sharedFrom === ev.pubkey);
+    if (candidates.length === 0) continue;
 
-      const parsed = parseNip52Calendar(ev, keys.get(calendar.id));
-      if (!parsed) continue;
-      const merged: Calendar = {
-        ...calendar,
-        name: parsed.name ?? calendar.name,
-        sharedWith: (parsed.sharedWith ?? []).map((s) => ({
-          ...s,
-          status: 'accepted' as const,
-        })),
-        nostrCreatedAt: ev.created_at,
-        updatedAt: Date.now(),
-      };
-      await db.saveCalendar(merged);
-      calendars.push(merged);
-      continue;
+    let calendar = candidates.find((c) => ownerAddressIds(c).includes(id));
+    if (!calendar) {
+      // A new address: it belongs to the calendar whose key opens the name.
+      calendar = candidates.find((c) => parseNip52Calendar(ev, keys.get(c.id)) !== null);
     }
-    calendarEvents.push(ev);
+    if (!calendar) continue;
+
+    if (!ownerAddressIds(calendar).includes(id)) {
+      const list = discovered.get(calendar.id) ?? [];
+      list.push({ id, createdAt: ev.created_at });
+      discovered.set(calendar.id, list);
+    }
+
+    let merged = adopted.get(calendar.id) ?? calendar;
+    let touched = discovered.has(calendar.id) && !ownerAddressIds(merged).includes(id);
+    if ((merged.nostrCreatedAt ?? 0) < ev.created_at) {
+      const parsed = parseNip52Calendar(ev, keys.get(merged.id));
+      if (parsed) {
+        merged = {
+          ...merged,
+          name: parsed.name ?? merged.name,
+          sharedWith: (parsed.sharedWith ?? []).map((s) => ({ ...s, status: 'accepted' as const })),
+          nostrCreatedAt: ev.created_at,
+          updatedAt: Date.now(),
+        };
+        touched = true;
+      }
+    }
+    if (touched) adopted.set(calendar.id, merged);
   }
 
-  const events = await storeSharedEvents(calendarEvents, shared, ownPubkey, existing);
+  for (const [calendarId, list] of discovered) {
+    const base = adopted.get(calendarId) ?? shared.find((c) => c.id === calendarId);
+    if (!base) continue;
+    // Oldest first: the last entry is the address the owner uses today.
+    const ids = [...ownerAddressIds(base)];
+    for (const { id } of [...list].sort((a, b) => a.createdAt - b.createdAt)) {
+      if (!ids.includes(id)) ids.push(id);
+    }
+    adopted.set(calendarId, { ...base, ownerIds: ids, updatedAt: Date.now() });
+  }
+
+  for (const calendar of adopted.values()) {
+    await db.saveCalendar(calendar);
+    calendars.push(calendar);
+  }
+
+  // Events of every address — including the ones just discovered, and the old
+  // ones: entries written before a move still belong to the calendar.
+  const effective = shared.map((c) => adopted.get(c.id) ?? c);
+  const members = [
+    ...new Set(effective.flatMap((c) => [c.sharedFrom ?? ownPubkey, ownPubkey, ...c.sharedWith.map((s) => s.pubkey)])),
+  ];
+  const batches = await Promise.all([
+    ...effective.map(async (calendar) => {
+      const pages = await Promise.all(
+        calendarAddresses(calendar, ownPubkey).map((address) =>
+          queryAllHistory(nostr, { kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], '#a': [address] }, opts.signal),
+        ),
+      );
+      return pages.flat();
+    }),
+    // Deletions carry the event address, so they are read per author.
+    queryAllHistory(nostr, { kinds: [DELETION_KIND], authors: members }, opts.signal),
+  ]);
+  const calendarEvents = batches.flat();
+
+  const existing = new Map((await db.loadManualEvents()).map((e) => [e.logicalId ?? e.id, e]));
+  const events = await storeSharedEvents(calendarEvents, effective, ownPubkey, existing);
 
   return { calendars, events };
 }

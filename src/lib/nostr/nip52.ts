@@ -39,6 +39,12 @@ export const CLIENT_VALUE = 'daybook';
 /** Current privacy shape — everything readable lives in the box. */
 export const PRIVACY_SHAPE = 2;
 
+/**
+ * Body version that also carries the logical record id (`rec`). Version 2
+ * bodies stay readable; the field is simply missing there.
+ */
+export const RECORD_VERSION = 3;
+
 /** Unsigned event body, packaged for the signer. */
 export interface EventDraft {
   kind: number;
@@ -56,7 +62,9 @@ export const WRAPPED_KEY_TAG = 'key_self';
  * tags) and is still parsed.
  */
 interface EventPayload {
-  v: typeof PRIVACY_SHAPE | 1;
+  v: typeof RECORD_VERSION | typeof PRIVACY_SHAPE | 1;
+  /** Logical record id: stable across a `d` change (see types.ManualEvent). */
+  rec?: string;
   title: string;
   summary: string;
   location: string;
@@ -72,7 +80,7 @@ interface EventPayload {
 
 /** Shape of the encrypted calendar body (`v: 1` carries only the name). */
 interface CalendarPayload {
-  v: typeof PRIVACY_SHAPE | 1;
+  v: typeof RECORD_VERSION | typeof PRIVACY_SHAPE | 1;
   name: string;
 }
 
@@ -105,13 +113,16 @@ export function eventToNip52(
   key: string,
   pubkey: string,
   tzid: string = deviceTimeZone(),
+  /** Owner-side calendar id for the `a` tag; defaults to the local one. */
+  addressId?: string,
 ): EventDraft {
   const zone = isValidTimeZone(tzid) ? tzid : 'UTC';
   const kind = event.allDay ? EVENT_DATE_KIND : EVENT_TIME_KIND;
   const categories = event.category.trim() ? [event.category.trim()] : [];
 
   const payload: EventPayload = {
-    v: PRIVACY_SHAPE,
+    v: RECORD_VERSION,
+    rec: event.logicalId ?? event.id,
     title: event.title,
     summary: event.notes,
     location: event.location ?? '',
@@ -138,7 +149,7 @@ export function eventToNip52(
     kind,
     tags: [
       ['d', event.id],
-      ['a', `${CALENDAR_KIND}:${pubkey}:${event.calendarId ?? 'cal-privat'}`],
+      ['a', `${CALENDAR_KIND}:${pubkey}:${addressId ?? event.calendarId ?? 'cal-privat'}`],
       [CLIENT_TAG, CLIENT_VALUE],
       ['alt', `Daybook Kalendereintrag${event.allDay ? ' (ganztägig)' : ''}`],
     ],
@@ -163,8 +174,12 @@ export function parseNip52(
   const payload = readPayload(ev.content, key);
   // Shape 2 announces itself through the payload version AND a start value in
   // the box; everything else is treated as the old shape, whose times sit in
-  // the `start`/`end` tags.
-  const shape2 = payload.v === PRIVACY_SHAPE && typeof payload.start === 'string' && payload.start.length > 0;
+  // the `start`/`end` tags. Version 3 adds nothing but the logical id.
+  const shape2 =
+    (payload.v === PRIVACY_SHAPE || payload.v === RECORD_VERSION) &&
+    typeof payload.start === 'string' &&
+    payload.start.length > 0;
+
   const start = shape2 ? (payload.start as string) : tagValue(ev.tags, 'start');
   if (!start) return null;
 
@@ -205,8 +220,10 @@ export function parseNip52(
     : fallbackCalendarId;
 
   const now = Date.now();
+  const rec = payload.v === RECORD_VERSION && typeof payload.rec === 'string' && payload.rec ? payload.rec : undefined;
   return {
     id,
+    ...(rec && rec !== id ? { logicalId: rec } : {}),
     calendarId,
     title: payload.title ?? tagValue(ev.tags, 'title') ?? 'Termin',
     date,
@@ -281,3 +298,9 @@ export function deletionTemplate(eventIds: string[], addresses: string[] = []): 
     created_at: Math.floor(Date.now() / 1000),
   };
 }
+
+/** Logical identity of a row: the occurrence key, never the current address. */
+export function logicalKey(row: { id: string; logicalId?: string }): string {
+  return row.logicalId ?? row.id;
+}
+

@@ -62,6 +62,19 @@ export interface ManualEvent {
   updatedAt: number;
   /** id of the published NIP-52 event once this entry has synced. */
   nostrId?: string;
+  /**
+   * Stable logical identity of the occurrence, independent of the `d` tag.
+   *
+   * A `d` tag is the *address* of one published version: for an imported
+   * occurrence it carries the start (`<uid>#<start>`), so moving the entry
+   * gives it a new address while the old event stays behind on the relays as an
+   * orphan. `logicalId` is the occurrence key it was first published under
+   * (`<uid>#<original start>`) and travels inside the encrypted box, so both
+   * sides can collapse the versions of one occurrence into one row.
+   */
+  logicalId?: string;
+  /** `d` tag of the version currently on the relays (changes on a move). */
+  nostrD?: string;
   /** `created_at` of the newest known remote version (last-writer-wins). */
   nostrCreatedAt?: number;
   /**
@@ -242,6 +255,16 @@ export interface Calendar {
   sharedFrom?: string;
   /** Own role in a received calendar (absent on own calendars). */
   role?: ShareRole;
+  /**
+   * `d` tags the OWNER has published this calendar under, oldest first.
+   *
+   * The `a` tag of every entry points at the owner's calendar id, and an owner
+   * who re-creates a calendar publishes under a new one. Keeping every address
+   * the owner used means the guest keeps reading the entries of the old ones
+   * AND follows the new one — an identity change never empties the calendar.
+   * The local `id` stays fixed; the last entry here is the current address.
+   */
+  ownerIds?: string[];
   /**
    * `created_at` of the newest invitation wrap applied to this calendar. Guards
    * against an old wrap (a relay may deliver them in any order) putting a stale

@@ -24,6 +24,10 @@ const CalendarShareSchema = z.object({
  * Legacy rows (and anything hand-edited) may lack `sharedWith`. Normalize on
  * load: a missing or corrupt list becomes empty, `shared` is always derived
  * from the surviving entries, so the flag and the list can never disagree.
+ *
+ * A received calendar without `ownerIds` (every row from before the field)
+ * starts with its own id: the addresses the guest already knows stay valid,
+ * and the next round can add a moved one.
  */
 export function normalizeCalendar(calendar: Calendar): Calendar {
   const raw: unknown[] = Array.isArray(calendar.sharedWith) ? calendar.sharedWith : [];
@@ -31,7 +35,25 @@ export function normalizeCalendar(calendar: Calendar): Calendar {
     const parsed = CalendarShareSchema.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
   });
-  return { ...calendar, sharedWith, shared: sharedWith.length > 0 };
+  const ownerIds = calendar.sharedFrom
+    ? [...new Set([...(Array.isArray(calendar.ownerIds) ? calendar.ownerIds : []), calendar.id])]
+    : calendar.ownerIds;
+  return { ...calendar, sharedWith, shared: sharedWith.length > 0, ownerIds };
+}
+
+/**
+ * Address ids of a calendar as its OWNER publishes them (newest last). For an
+ * own calendar that is its id; for a received one every id the owner has used.
+ */
+export function ownerAddressIds(calendar: Calendar): string[] {
+  if (!calendar.sharedFrom) return [calendar.id];
+  return calendar.ownerIds && calendar.ownerIds.length > 0 ? calendar.ownerIds : [calendar.id];
+}
+
+/** The address id a write goes to: always the owner's current one. */
+export function currentOwnerId(calendar: Calendar): string {
+  const ids = ownerAddressIds(calendar);
+  return ids[ids.length - 1];
 }
 
 /** Whether the stored share list already matches the derived state. */

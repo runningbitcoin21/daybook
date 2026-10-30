@@ -3,7 +3,8 @@
 // the decrypted rows reach the views.
 import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
 import type { Calendar, ManualEvent } from '../types';
-import { saveManualEvent } from '../db';
+import * as db from '../db';
+
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { isValidCalendarKey } from './nip44';
 
@@ -77,6 +78,7 @@ export async function fetchOwnData(
   }
 
   const stored: ManualEvent[] = [];
+  const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
   for (const ev of batch) {
     if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
     if (hasDeletion(batch, ev)) continue;
@@ -87,18 +89,30 @@ export async function fetchOwnData(
     const key = calendarId ? (keys.get(calendarId) ?? opts.keyFor(calendarId)) : undefined;
     const row = parseNip52(ev, key);
     if (!row) continue;
+    // One row per logical occurrence: an edited entry sits on the relays under
+    // a new `d` while the old version may survive — both must not add up.
+    const identity = row.logicalId ?? id;
+    const previous = existing.get(identity);
+    if (previous?.nostrId !== ev.id) {
+      if (previous?.nostrCreatedAt !== undefined && previous.nostrCreatedAt >= ev.created_at) continue;
+    }
     const storedRow: ManualEvent = {
       ...row,
-      id,
+      id: identity,
+      logicalId: identity,
+      nostrD: id,
       calendarId: calendarId ?? row.calendarId,
       createdAt: ev.created_at * 1000,
       updatedAt: ev.created_at * 1000,
       nostrId: ev.id,
       nostrCreatedAt: ev.created_at,
     };
-    await saveManualEvent(storedRow);
+    if (previous && previous.id !== identity) await db.deleteManualEvent(previous.id);
+    await db.saveManualEvent(storedRow);
+    existing.set(identity, storedRow);
     stored.push(storedRow);
   }
+
 
   return { events: stored, calendars };
 }

@@ -10,7 +10,13 @@
 // and it is published like any manual entry. The views keep rendering the
 // derived occurrence (that is where local overrides live) and skip the mirror
 // twin — see `buildCalendar`.
-import type { CalEvent, IcsSource, ManualEvent } from './types';
+//
+// An *edited* occurrence (local override) is published under the new start
+// (`uid#<new start>`) while it carries the original occurrence key as
+// `logicalId`: the address follows the entry to its new day, and the identity
+// stays the same, so the old version on the relay can be deleted and any
+// leftover can be collapsed by the reader.
+import type { CalEvent, EventOverride, IcsSource, ManualEvent } from './types';
 import { expandEvents, parseIcs } from './ics';
 import { expansionRange } from './calendar';
 
@@ -25,6 +31,7 @@ function rowFromOccurrence(occurrence: CalEvent, calendarId: string, now: number
       : null;
   return {
     id: occurrence.key,
+    logicalId: occurrence.key,
     calendarId,
     title: occurrence.title,
     date,
@@ -40,24 +47,77 @@ function rowFromOccurrence(occurrence: CalEvent, calendarId: string, now: number
 }
 
 /**
+ * The row an override turns its occurrence into: same logical occurrence, new
+ * address (the moved start), the edited fields.
+ */
+function rowFromOverride(base: ManualEvent, occurrence: CalEvent, override: EventOverride): ManualEvent {
+  const start = override.start ?? base.id.slice(base.id.indexOf('#') + 1);
+  const date = start.slice(0, 10);
+  const timed = !override.allDay;
+  const end = timed && override.end ? override.end.slice(11, 16) : null;
+  return {
+    ...base,
+    id: `${occurrence.uid}#${start}`,
+    logicalId: occurrence.key,
+    title: override.title ?? base.title,
+    date,
+    startTime: timed ? (start.slice(11, 16) || base.startTime) : null,
+    endTime: end,
+    allDay: override.allDay ?? base.allDay,
+    category: override.categories?.[0] ?? base.category,
+    location: override.location ?? base.location,
+    notes: override.description ?? base.notes,
+    calendarId: override.calendarId ?? base.calendarId,
+    updatedAt: override.editedAt ?? base.updatedAt,
+  };
+}
+
+/**
  * All occurrences of one calendar's imports inside the rolling horizon, as
- * publishable rows. `skip` drops the ids that already exist locally.
+ * publishable rows. `skip` drops the ids that already exist locally;
+ * `eventOverrides` folds local edits into their row and drops tombstoned
+ * occurrences (they are deleted from the relays by the caller).
  */
 export function mirrorRows(
   sources: IcsSource[],
   calendarId: string,
   skip: Set<string> = new Set(),
   now = Date.now(),
+  eventOverrides: EventOverride[] = [],
 ): ManualEvent[] {
   const rows: ManualEvent[] = [];
   const seen = new Set<string>();
-  for (const source of sources) {
-    if ((source.calendarId ?? '') !== calendarId) continue;
-    const { events } = parseIcs(source.raw);
-    for (const occurrence of expandEvents(events, expansionRange())) {
-      if (skip.has(occurrence.key) || seen.has(occurrence.key)) continue;
-      seen.add(occurrence.key);
-      rows.push(rowFromOccurrence(occurrence, calendarId, now));
+  const overrides = new Map(eventOverrides.map((o) => [o.key, o]));
+  const parsedBySource = sources
+    .filter((source) => (source.calendarId ?? '') === calendarId)
+    .map((source) => ({ source, events: parseIcs(source.raw).events }));
+
+  // The same UID can sit in several uploads (a re-imported export). The view
+  // expands only the newest one, so publishing must follow that rule too —
+  // otherwise the older version's occurrences exist on the relays while the
+  // owner's own calendar hides them, and the other side sees both.
+  const winnerOf = new Map<string, IcsSource>();
+  for (const { source, events } of parsedBySource) {
+    for (const ev of events) {
+      if (ev.uid.startsWith('generated-')) continue;
+      const prev = winnerOf.get(ev.uid);
+      if (!prev || prev.uploadedAt <= source.uploadedAt) winnerOf.set(ev.uid, source);
+    }
+  }
+
+  for (const { source, events } of parsedBySource) {
+    const kept = events.filter((ev) => ev.uid.startsWith('generated-') || winnerOf.get(ev.uid) === source);
+    for (const occurrence of expandEvents(kept, expansionRange())) {
+      const override = overrides.get(occurrence.key);
+      if (override?.deletedAt) continue;
+      const base = rowFromOccurrence(occurrence, calendarId, now);
+      const row = override ? rowFromOverride(base, occurrence, override) : base;
+      const identity = row.logicalId ?? row.id;
+      // An edited occurrence is published again (same address, field values
+      // changed); an untouched one only when it is not published yet.
+      if ((!override && skip.has(identity)) || seen.has(identity)) continue;
+      seen.add(identity);
+      rows.push(row);
     }
   }
   return rows;

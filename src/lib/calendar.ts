@@ -117,8 +117,9 @@ export function buildCalendar(
   }
 
   // Occurrence keys that the sources produce. A published copy of an imported
-  // occurrence is a manual row with exactly that id (see lib/source-events);
-  // the derived occurrence wins, so the copy stays hidden here.
+  // occurrence is a manual row that carries exactly that key as its logical id
+  // (see lib/source-events); the derived occurrence wins, so the copy stays
+  // hidden here — also when the copy moved and its `d` now says otherwise.
   const derivedKeys = new Set<string>();
   for (const { events: parsed } of parsedBySource) {
     for (const ev of expandEvents(parsed, { from, to })) derivedKeys.add(ev.key);
@@ -149,7 +150,7 @@ export function buildCalendar(
   // stay editable in place. Outside the horizon they cannot be reached anyway.
   for (const manual of manualEvents) {
     if (manual.date < from || manual.date > to) continue;
-    if (derivedKeys.has(manual.id)) continue;
+    if (derivedKeys.has(manual.logicalId ?? manual.id)) continue;
     events.push(manualEventToCalEvent(manual));
   }
   return { events: events.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)), warnings };
