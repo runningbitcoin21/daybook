@@ -241,7 +241,14 @@ export async function fetchTasks(
   const tasks: Task[] = [];
   for (const [id, event] of newest) {
     if (deleted.has(id)) continue;
-    const plaintext = await opts.decrypt(event.content).catch(() => null);
+    // A decrypt can reject AND throw synchronously (bad payload) — a single
+    // unreadable event drops itself, never the round.
+    let plaintext: string | null;
+    try {
+      plaintext = await opts.decrypt(event.content);
+    } catch {
+      plaintext = null;
+    }
     if (!plaintext) continue;
     const task = parseTaskPayload(id, plaintext);
     if (task) tasks.push(task);
