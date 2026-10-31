@@ -217,6 +217,24 @@ export interface CalendarInvite {
   declined?: boolean;
 }
 
+/** A "republish the calendar" run that has not finished yet.
+ *
+ * The publish phase can outlast the app (hundreds of events, a phone that goes
+ * to the background). One row per calendar is stored before the first delete
+ * and removed only after every expected row was confirmed on a relay, so the
+ * next start picks the run up instead of leaving a half-deleted calendar
+ * behind. The identities make the progress countable and the resume idempotent
+ * — they are the same addresses a second run would produce.
+ */
+export interface ResetJob {
+  /** Calendar id (store key). */
+  id: string;
+  /** Identities (stable row ids) the run has to get onto the relays. */
+  expected: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** Body of a gift wrap — invite, or the ack that answers one. */
 export type InviteMessage =
   | {

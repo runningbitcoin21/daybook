@@ -15,8 +15,17 @@
 //
 // Nothing here is heuristic: the result is exactly the local stock, so the
 // counter reads the same number on both sides.
+//
+// The publish phase is the fragile part and it is NOT fire-and-forget: a relay
+// rate-limits a burst of hundreds of events, and `pool.event` already resolves
+// once ONE relay accepted, so "the call returned" says little. Every step is
+// therefore reported (delete-start, delete-done, publish-start, progress,
+// publish-done, error) and every row is retried with backoff until a relay
+// confirmed it. Whatever still failed is read back from the relays and sent
+// again; the run only ends as `publish-done` when the whole stock is there.
 import type { NostrEvent, NPool } from '@nostrify/nostrify';
-import type { Calendar } from '../types';
+import type { Calendar, ManualEvent } from '../types';
+import { addressOf, identityOf } from '../base-events';
 import { ownerAddressIds } from '../calendars';
 import { tryDecryptWithKey } from './nip44';
 import {
@@ -34,10 +43,39 @@ const PAGE = 500;
 const MAX_PAGES = 40;
 /** Ids per kind-5 event (relays reject megabyte deletions). */
 const DELETE_BATCH = 200;
+/**
+ * Timing of the publish phase. Mutable on purpose: the tests shorten it instead
+ * of waiting seconds per row, the app uses the defaults.
+ */
+export const resetTiming = {
+  /** Tries per row before it is left to the verification pass. */
+  attempts: 6,
+  /** Pause between two good publishes: a burst of 500 trips rate limits. */
+  gapMs: 60,
+  /** Backoff base for a rejected row: 400 ms, 800 ms, … capped at 8 s. */
+  retryBaseMs: 400,
+  retryMaxMs: 8000,
+};
+
+/**
+ * Every step the run reports. The UI keeps the run "in progress" for everything
+ * but `publish-done` and `error`, and the debug log gets exactly these phases —
+ * a silent failure is invisible by definition.
+ */
+export type ResetPhase =
+  | 'delete-start'
+  | 'delete-done'
+  | 'publish-start'
+  | 'publish-progress'
+  | 'publish-done'
+  | 'error';
 
 export interface ResetStep {
-  phase: 'query' | 'wipe' | 'done' | 'error';
+  phase: ResetPhase;
+  /** Deleted events, or rows confirmed so far (progress). */
   count?: number;
+  /** Rows the run has to publish in total. */
+  total?: number;
   error?: string;
 }
 
@@ -49,7 +87,21 @@ export interface ResetDeps {
   key: string;
   /** Signs and sends one draft (with the outbox behind it). */
   publish: (draft: EventDraft) => Promise<{ outcome: PublishOutcome; eventId?: string } | undefined>;
+  /** Turns one stock row into the draft that belongs on the relays. */
+  draftFor: (row: ManualEvent) => EventDraft;
+  /** Clock and sleep are injected, so retries are testable without waiting. */
+  sleep?: (ms: number) => Promise<void>;
   onStep?: (step: ResetStep) => void;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Growing delay with spread, so two devices do not hit the relay in step. */
+export function retryDelayMs(attempt: number): number {
+  const base = Math.min(resetTiming.retryMaxMs, resetTiming.retryBaseMs * 2 ** Math.max(0, attempt - 1));
+  return base + Math.floor(Math.random() * Math.min(250, base));
 }
 
 /**
@@ -146,4 +198,96 @@ export async function wipeCalendarEvents(
     await deps.publish(deletionTemplate(ids, i === 0 ? addresses : []));
   }
   return events.length;
+}
+
+export interface StockPublishResult {
+  /** Rows a relay took. */
+  confirmed: number;
+  /** Rows no attempt got through — the verification pass retries them. */
+  failed: string[];
+  /** Rows that were not even tried because the run was cancelled. */
+  untouched: number;
+  aborted: boolean;
+}
+
+/**
+ * Publishes the stock row by row, with backoff per row and progress reporting.
+ *
+ * `publishDraft` never throws — it parks a failing draft in the outbox and says
+ * `queued`. For a reset that is not good enough: the run has to know what is
+ * really out there, so a queued row counts as failed HERE and is retried by
+ * this loop (the outbox copy is harmless, the address is the same). A row is
+ * only confirmed when the transport reports `sent`, i.e. a relay accepted it.
+ */
+export async function publishStock(
+  rows: ManualEvent[],
+  deps: ResetDeps,
+  options: { attempts?: number; gapMs?: number } = {},
+): Promise<StockPublishResult> {
+  const sleep = deps.sleep ?? defaultSleep;
+  const attempts = options.attempts ?? resetTiming.attempts;
+  const gapMs = options.gapMs ?? resetTiming.gapMs;
+  const failed: string[] = [];
+  let confirmed = 0;
+  let index = 0;
+
+  for (; index < rows.length; index += 1) {
+    if (deps.signal?.aborted) break;
+    const row = rows[index];
+    let done = false;
+    for (let attempt = 0; attempt < attempts && !done; attempt += 1) {
+      if (deps.signal?.aborted) break;
+      try {
+        const result = await deps.publish(deps.draftFor(row));
+        if (result?.outcome === 'sent') done = true;
+      } catch {
+        // Rejected/offline: fall through to the backoff.
+      }
+      if (!done && attempt < attempts - 1) await sleep(retryDelayMs(attempt + 1));
+    }
+    if (done) {
+      confirmed += 1;
+      deps.onStep?.({ phase: 'publish-progress', count: confirmed, total: rows.length });
+      if (gapMs > 0) await sleep(gapMs);
+    } else {
+      failed.push(identityOf(row));
+      deps.onStep?.({ phase: 'publish-progress', count: confirmed, total: rows.length });
+    }
+  }
+
+  const aborted = Boolean(deps.signal?.aborted) || index < rows.length;
+  return { confirmed, failed, untouched: Math.max(0, rows.length - index), aborted };
+}
+
+/** `d` values that are actually on the relays under the calendar's addresses. */
+export async function presentAddresses(
+  nostr: NPool,
+  calendar: Calendar,
+  deps: ResetDeps,
+): Promise<Set<string>> {
+  const events = await collectCalendarEvents(nostr, calendar, deps);
+  const present = new Set<string>();
+  for (const ev of events) {
+    const d = ev.tags.find(([n]) => n === 'd')?.[1];
+    if (d) present.add(d);
+  }
+  return present;
+}
+
+/**
+ * Reads the stock back from the relays and returns the rows that are missing.
+ *
+ * Relays differ in how they treat a NIP-09 `a` deletion: some drop the address
+ * wholesale, so an entry published into the same second as the deletion can be
+ * swallowed. Reading back is the only honest answer — the run is finished when
+ * the stock is visible, not when the send calls returned.
+ */
+export async function missingFromStock(
+  nostr: NPool,
+  calendar: Calendar,
+  rows: ManualEvent[],
+  deps: ResetDeps,
+): Promise<ManualEvent[]> {
+  const present = await presentAddresses(nostr, calendar, deps);
+  return rows.filter((row) => !present.has(addressOf(row)));
 }

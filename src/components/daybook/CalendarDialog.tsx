@@ -63,7 +63,7 @@ export function CalendarDialog({
   // Two-step confirmation: the reset deletes published data, so a wrong tap
   // must not start it.
   const [confirmReset, setConfirmReset] = useState(false);
-  const resetting = resetReport?.phase !== undefined && !['done', 'error'].includes(resetReport.phase);
+  const resetting = resetReport?.phase !== undefined && !['publish-done', 'error'].includes(resetReport.phase);
 
   const patch = (partial: Partial<CalendarDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
 
@@ -215,15 +215,17 @@ export function CalendarDialog({
                   data-phase={resetReport.phase}
                   className={cn('text-xs', resetReport.phase === 'error' ? 'text-destructive' : 'text-muted-foreground')}
                 >
-                  {resetReport.phase === 'query'
+                  {resetReport.phase === 'delete-start'
                     ? 'Sammle veröffentlichte Termine …'
-                    : resetReport.phase === 'wipe'
+                    : resetReport.phase === 'delete-done'
                       ? `${resetReport.count} Termine gelöscht, lade neu hoch …`
-                      : resetReport.phase === 'publish'
-                        ? 'Lade den Bestand neu hoch …'
-                        : resetReport.phase === 'done'
-                          ? `Fertig — ${resetReport.count} alte Termine ersetzt.`
-                          : `Fehlgeschlagen: ${resetReport.error ?? 'unbekannter Fehler'}`}
+                      : resetReport.phase === 'publish-start'
+                        ? `${resetReport.total ?? 0} Termine werden hochgeladen …`
+                        : resetReport.phase === 'publish-progress'
+                          ? `${resetReport.count} von ${resetReport.total ?? 0} bestätigt …`
+                          : resetReport.phase === 'publish-done'
+                            ? `Fertig — alle ${resetReport.total ?? resetReport.count} Termine sind bestätigt.`
+                            : `Nicht vollständig: ${resetReport.error ?? 'unbekannter Fehler'} — beim nächsten Start geht es weiter.`}
                 </p>
               ) : null}
             </div>

@@ -128,6 +128,14 @@ export function baseRows(
   calendarId: string,
   overrides: EventOverride[] = [],
   now = Date.now(),
+  /**
+   * Rows already in the store. They are the stock when the imports are gone
+   * (a wiped source store, a device that only ever received rows) — without
+   * them a reset would publish nothing and empty the calendar everywhere.
+   * Rows an import still produces win; a stored row only adds what no source
+   * produces any more.
+   */
+  stored: ManualEvent[] = [],
 ): ManualEvent[] {
   const parsedBySource = sources
     .filter((source) => !calendarId || (source.calendarId ?? '') === calendarId)
@@ -151,6 +159,13 @@ export function baseRows(
   // The same UID can sit in two different calendars (two exports of the same
   // source family) — the dedupe therefore keys on calendar + identity.
   const seen = new Set<string>();
+  // The relay stores one event per ADDRESS (`d`), so two rows that address the
+  // same slot are one event: publishing both would leave a shrinking count.
+  const addressed = new Set<string>();
+  // A published version of an edited occurrence knows the move; the raw import
+  // can never carry it. For the same identity the stored row therefore wins
+  // and the import row is skipped (the stored loop below adds it).
+  const storedByIdentity = new Map(stored.map((row) => [identityOf(row), row]));
 
   for (const { source, calendarId: sourceCalendar, events } of parsedBySource) {
     const kept = events.filter(
@@ -184,6 +199,7 @@ export function baseRows(
     for (const edit of kept.filter((ev) => ev.recurrenceId && !ev.cancelled)) {
       const occurrence = edit.recurrenceId as string;
       const identity = `${edit.uid}#${occurrence}`;
+      if (storedByIdentity.has(`${sourceCalendar}|${edit.uid}!${occurrence}`)) continue;
       if (seen.has(`${sourceCalendar}:${identity}`)) continue;
       seen.add(`${sourceCalendar}:${identity}`);
       rows.push(rowOf(edit, sourceCalendar, identity, identity, now, { recid: occurrence }));
@@ -215,6 +231,23 @@ export function baseRows(
       createdAt: override.createdAt,
       updatedAt: override.editedAt,
     });
+  }
+
+  // Addresses the imports and overrides already fill, before stored rows join.
+  for (const row of rows) addressed.add(addressOf(row));
+
+  // Rows the store already holds, unless an import produces the same identity.
+  // A row that arrived from the network is stock just as much as an override:
+  // the reset republishes exactly what is stored, never less.
+  for (const row of stored) {
+    if (calendarId && (row.calendarId ?? '') !== calendarId) continue;
+    const identity = identityOf(row);
+    if (seen.has(`${row.calendarId ?? ''}:${identity}`)) continue;
+    const address = addressOf(row);
+    if (addressed.has(address)) continue;
+    seen.add(`${row.calendarId ?? ''}:${identity}`);
+    addressed.add(address);
+    rows.push({ ...row, calendarId: row.calendarId ?? calendarId });
   }
 
   return rows;

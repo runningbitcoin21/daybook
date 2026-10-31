@@ -35,7 +35,13 @@ import { publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/pu
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import * as taskSync from '@/lib/nostr/tasks';
 import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
-import { collectCalendarEvents, wipeCalendarEvents } from '@/lib/nostr/reset';
+import {
+  collectCalendarEvents,
+  missingFromStock,
+  publishStock,
+  wipeCalendarEvents,
+  type ResetPhase,
+} from '@/lib/nostr/reset';
 import { addressOf, baseRows, identityOf, isOverrideRow, uidOf } from '@/lib/base-events';
 import { postDebug } from '@/lib/debugLog';
 import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
@@ -51,6 +57,7 @@ import {
   type InviteMessage,
   type ManualEvent,
   type Recurrence,
+  type ResetJob,
   type ShareRole,
   type Subtask,
   type Task,
@@ -113,10 +120,20 @@ export interface BackfillReport {
   error?: string;
 }
 
-/** Progress of a "republish the calendar" run, shown next to the calendar. */
+/**
+ * Progress of a "republish the calendar" run, shown next to the calendar.
+ *
+ * `count`/`total` are the publish progress: "Fertig" appears at `publish-done`
+ * only, i.e. when every row of the stock is confirmed on a relay. A run that
+ * stops early (app closed, relays down) stays at its last phase and is picked
+ * up again on the next start.
+ */
 export interface ResetReport {
-  phase: 'query' | 'wipe' | 'publish' | 'done' | 'error';
+  phase: ResetPhase;
+  /** Deleted events at `delete-done`, confirmed rows during `publish-progress`. */
   count: number;
+  /** Rows the run has to publish in total. */
+  total?: number;
   at: number;
   error?: string;
 }
@@ -1040,7 +1057,6 @@ export function useDaybook(): Daybook {
   useEffect(() => {
     if (!user || !ready) return;
     for (const calendar of calendars) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       if (calendar.nostrCreatedAt === undefined) publishCalendarRow(calendar);
     }
     // Only on login: later edits publish through updateCalendar already.
@@ -1060,6 +1076,9 @@ export function useDaybook(): Daybook {
       // history below is read — otherwise a missed invite leaves the calendar
       // empty and a missed rotation leaves it undecryptable.
       await syncWraps(controller.signal).catch(() => undefined);
+      // A reset the app closed mid-publish continues here, before the regular
+      // repair below: its stock is the truth for that calendar.
+      await resumeResets().catch(() => undefined);
       const local = (await db.loadCalendars()).map(normalizeCalendar);
       // Calendars others share with us: their history only exists on the relays.
       let filled = 0;
@@ -1642,55 +1661,198 @@ export function useDaybook(): Daybook {
   }, []);
 
   /**
+   * One reset run: delete the published garbage, publish the stored stock and
+   * only report `publish-done` once the stock is really on a relay.
+   *
+   * The stock is the local store — imports when they are there, the stored rows
+   * otherwise. Rows are not dropped before the publish any more: a device whose
+   * source store is empty (or that only ever received rows) would otherwise
+   * rebuild nothing and empty the calendar on BOTH sides.
+   */
+  const runReset = useCallback(
+    async (calendar: Calendar, dirty = false) => {
+      if (!user || !nostr) return;
+      const id = calendar.id;
+      const report = (step: Omit<ResetReport, 'at'>) => {
+        setResetReports((prev) => ({ ...prev, [id]: { ...step, at: Date.now() } }));
+        postDebug({
+          step: 'reset',
+          calendar: id.slice(0, 8),
+          phase: step.phase,
+          count: step.count,
+          total: step.total,
+          error: step.error,
+        });
+      };
+      const key = isValidCalendarKey(calendar.key) ? calendar.key : await ensureCalendarKey(id);
+      if (!key) throw new Error('kein Kalenderschlüssel');
+
+      const owner = calendar.sharedFrom ?? user.pubkey;
+      const addressId = currentOwnerId(calendar);
+      // The body's logical id: the address for a basis row, `<uid>#<original
+      // start>` for an edited occurrence (the reader takes the part after `#`
+      // as the recurrence id). Always recomputed, never taken from the store.
+      const logicalOf = (row: ManualEvent, identity: string) =>
+        row.recid ? `${uidOf(row.id)}#${row.recid}` : identity;
+      const stored = (await db.loadManualEvents()).filter((row) => row.calendarId === id);
+      const stock = baseRows(sources, id, overrides, Date.now(), stored);
+      const deps = {
+        owner,
+        key,
+        publish: publishDraft,
+        draftFor: (row: ManualEvent) =>
+          eventToNip52(
+            {
+              ...row,
+              id: identityOf(row),
+              logicalId: logicalOf(row, identityOf(row)),
+            },
+            key,
+            owner,
+            undefined,
+            addressId,
+            addressOf(row),
+          ),
+      };
+
+      // The job outlives the app: written before the first delete, removed
+      // after the last confirmation. A start in between picks it up.
+      await db.saveResetJob({ id, expected: stock.map(identityOf), createdAt: Date.now(), updatedAt: Date.now() });
+
+      if (dirty) {
+        const events = await collectCalendarEvents(nostr as never, calendar, deps);
+        report({ phase: 'delete-start', count: events.length });
+        await wipeCalendarEvents(nostr as never, events, calendar, deps);
+        report({ phase: 'delete-done', count: events.length });
+      }
+
+      // Store the stock under its identities first, so an aborted run has the
+      // rows it has to publish on the next start.
+      const stockIdentities = new Set(stock.map(identityOf));
+      // The `d` tag IS the address of a row; leftovers are matched by it.
+      const stockAddresses = new Set(stock.map(addressOf));
+      const previous = new Map(stored.map((row) => [identityOf(row), row]));
+      for (const row of stock) {
+        const identity = identityOf(row);
+        const old = previous.get(identity);
+        const storedRow: ManualEvent = {
+          ...row,
+          id: identity,
+          logicalId: logicalOf(row, identity),
+          nostrD: addressOf(row),
+          nostrId: old?.nostrId,
+          privacy: 2,
+        };
+        await db.saveManualEvent(storedRow);
+        if (old && old.id !== identity) await db.deleteManualEvent(old.id);
+      }
+      // Rows this calendar no longer has (garbage from older shapes) go too —
+      // after the stock is stored, never before.
+      for (const row of stored) {
+        if (stockIdentities.has(identityOf(row))) continue;
+        await db.deleteManualEvent(row.id);
+      }
+      setManualEvents(await db.loadManualEvents());
+
+      const publishPass = async (rows: ManualEvent[], phaseTotal: number) => {
+        report({ phase: 'publish-start', count: 0, total: phaseTotal });
+        return publishStock(rows, deps);
+      };
+
+      const result = await publishPass(stock, stock.length);
+      if (result.aborted) {
+        report({ phase: 'publish-progress', count: result.confirmed, total: stock.length });
+        return;
+      }
+      // Read back: a relay that applied the `a` deletion late can have eaten an
+      // entry published into the same second. Only the visible stock counts.
+      let missing = await missingFromStock(nostr as never, calendar, stock, deps);
+      if (missing.length > 0) {
+        postDebug({ step: 'reset', calendar: id.slice(0, 8), phase: 'publish-progress', count: stock.length - missing.length, total: stock.length, retry: missing.length });
+        await publishPass(missing, stock.length);
+        missing = await missingFromStock(nostr as never, calendar, missing, deps);
+      }
+      if (missing.length > 0) {
+        // Half a calendar is not "done": the next start resumes the job.
+        throw new Error(`${missing.length} von ${stock.length} Terminen nicht bestätigt`);
+      }
+
+      const leftover = (await collectCalendarEvents(nostr as never, calendar, deps)).filter((ev) => {
+        const d = ev.tags.find(([n]) => n === 'd')?.[1];
+        return !d || !stockAddresses.has(d);
+      });
+      if (leftover.length > 0) await wipeCalendarEvents(nostr as never, leftover, calendar, deps);
+      await sendResetNotice(calendar, Math.floor(Date.now() / 1000));
+      await db.deleteResetJob(id);
+      report({ phase: 'publish-done', count: stock.length, total: stock.length });
+    },
+    [user, nostr, sources, overrides, ensureCalendarKey, sendResetNotice],
+  );
+
+  /**
    * "Kalender sauber neu veröffentlichen" — the owner-side reset.
    *
-   * Deletes every published event of the calendar (all known addresses, paged to
-   * the end), drops the local copies, publishes the local stock once as the
-   * base set and tells the participants. Local edits and tombstones stay. Runs
-   * are idempotent: the same stock produces the same addresses and numbers.
+   * Runs are idempotent (the same stock produces the same addresses), so a
+   * second run after a halt just finishes what the first left open.
    */
   const resetCalendar = useCallback(
     async (id: string) => {
       const calendar = (await db.loadCalendars()).map(normalizeCalendar).find((c) => c.id === id);
       if (!calendar || !user || !nostr) return;
       if (isReceivedCalendar(calendar)) return;
-      const report = (step: Omit<ResetReport, 'at'>) => {
-        setResetReports((prev) => ({ ...prev, [id]: { ...step, at: Date.now() } }));
-        postDebug({ step: 'reset', calendar: id.slice(0, 8), phase: step.phase, count: step.count });
-      };
       try {
-        const key = isValidCalendarKey(calendar.key) ? calendar.key : await ensureCalendarKey(id);
-        if (!key) throw new Error('kein Kalenderschlüssel');
-        const deps = { owner: user.pubkey, key, publish: publishDraft };
-        report({ phase: 'query', count: 0 });
-        const events = await collectCalendarEvents(nostr as never, calendar, deps);
-        report({ phase: 'wipe', count: events.length });
-        await wipeCalendarEvents(nostr as never, events, calendar, deps);
-        // Local copies of the calendar go too — the stock below is rebuilt from
-        // the sources. Occurrence edits and tombstones live apart and stay.
-        for (const row of (await db.loadManualEvents()).filter((r) => r.calendarId === id)) {
-          await db.deleteManualEvent(row.id);
-        }
-        setManualEvents(await db.loadManualEvents());
-        report({ phase: 'publish', count: 0 });
-        await publishCalendarHistory(calendar, sources, overrides);
-        // Second pass: whatever is still on the relays and does not belong to
-        // the fresh stock (a leftover that was re-published in between) goes.
-        const stock = new Set(baseRows(sources, id, overrides).map(addressOf));
-        const leftover = (await collectCalendarEvents(nostr as never, calendar, deps)).filter((ev) => {
-          const d = ev.tags.find(([n]) => n === 'd')?.[1];
-          return !d || !stock.has(d);
-        });
-        if (leftover.length > 0) await wipeCalendarEvents(nostr as never, leftover, calendar, deps);
-        const resetAt = Math.floor(Date.now() / 1000);
-        await sendResetNotice(calendar, resetAt);
-        report({ phase: 'done', count: events.length });
+        await runReset(calendar, true);
       } catch (error) {
-        report({ phase: 'error', count: 0, error: error instanceof Error ? error.message : String(error) });
+        setResetReports((prev) => ({
+          ...prev,
+          [id]: {
+            phase: 'error',
+            count: prev[id]?.count ?? 0,
+            total: prev[id]?.total,
+            at: Date.now(),
+            error: error instanceof Error ? error.message : String(error),
+          },
+        }));
+        postDebug({
+          step: 'reset',
+          calendar: id.slice(0, 8),
+          phase: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     },
-    [user, nostr, sources, overrides, ensureCalendarKey, publishCalendarHistory, sendResetNotice],
+    [user, nostr, runReset],
   );
+
+  /**
+   * Finishes reset runs an app close interrupted: no second delete (the garbage
+   * is already gone), just the publish of the stock that has not made it.
+   */
+  const resumeResets = useCallback(async () => {
+    if (!user || !nostr) return;
+    const jobs = await db.loadResetJobs();
+    if (jobs.length === 0) return;
+    const calendars = (await db.loadCalendars()).map(normalizeCalendar);
+    for (const job of jobs as ResetJob[]) {
+      const calendar = calendars.find((c) => c.id === job.id);
+      if (!calendar) {
+        await db.deleteResetJob(job.id);
+        continue;
+      }
+      postDebug({ step: 'reset', calendar: job.id.slice(0, 8), phase: 'publish-start', total: job.expected.length });
+      try {
+        await runReset(calendar, false);
+      } catch (error) {
+        postDebug({
+          step: 'reset',
+          calendar: job.id.slice(0, 8),
+          phase: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }, [user, nostr, runReset]);
+
 
   // Hidden calendars are filtered here, once: every view, counter, dot and
   // reminder-like list works off this single derived result.

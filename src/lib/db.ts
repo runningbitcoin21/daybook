@@ -1,15 +1,26 @@
 // Local persistence via IndexedDB. When IndexedDB is unavailable (jsdom test
 // environment), an in-memory fallback keeps the app functional.
-import type { Calendar, CalendarInvite, Contact, EventOverride, IcsSource, ManualEvent, Task } from './types';
+import type {
+  Calendar,
+  CalendarInvite,
+  Contact,
+  EventOverride,
+  IcsSource,
+  ManualEvent,
+  ResetJob,
+  Task,
+} from './types';
 import type { OutboxEntry } from './nostr/outbox';
 
 const DB_NAME = 'daybook';
 // v4 adds the calendars store (multi-calendar model), v5 the eventOverrides
 // store (local edits/tombstones on imported occurrences), v6 the outbox store
 // (queued encrypted publishes), v7 the invites store (received gift wraps the
-// user has not answered yet); the upgrade path only ever creates what is
-// missing, so existing task/source/contact/event data survives untouched.
-const DB_VERSION = 7;
+// user has not answered yet), v8 the resetJobs store (unfinished "republish the
+// calendar" runs, resumed on the next start); the upgrade path only ever
+// creates what is missing, so existing task/source/contact/event data survives
+// untouched.
+const DB_VERSION = 8;
 const TASK_STORE = 'tasks';
 const SOURCE_STORE = 'sources';
 const CONTACT_STORE = 'contacts';
@@ -18,6 +29,7 @@ const CALENDAR_STORE = 'calendars';
 const OVERRIDE_STORE = 'eventOverrides';
 const OUTBOX_STORE = 'outbox';
 const INVITE_STORE = 'invites';
+const RESET_JOB_STORE = 'resetJobs';
 
 const memTasks = new Map<string, Task>();
 const memSources = new Map<string, IcsSource>();
@@ -27,6 +39,7 @@ const memCalendars = new Map<string, Calendar>();
 const memOverrides = new Map<string, EventOverride>();
 const memOutbox = new Map<string, OutboxEntry>();
 const memInvites = new Map<string, CalendarInvite>();
+const memResetJobs = new Map<string, ResetJob>();
 
 
 function hasIdb(): boolean {
@@ -65,6 +78,9 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(INVITE_STORE)) {
           db.createObjectStore(INVITE_STORE, { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains(RESET_JOB_STORE)) {
+          db.createObjectStore(RESET_JOB_STORE, { keyPath: 'id' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('IndexedDB konnte nicht geöffnet werden'));
@@ -82,7 +98,16 @@ function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
 
 async function put(
   store: string,
-  value: Task | IcsSource | Contact | ManualEvent | Calendar | CalendarInvite | EventOverride | OutboxEntry,
+  value:
+    | Task
+    | IcsSource
+    | Contact
+    | ManualEvent
+    | Calendar
+    | CalendarInvite
+    | EventOverride
+    | OutboxEntry
+    | ResetJob,
 ): Promise<void> {
   const db = await openDb();
   await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).put(value));
@@ -287,4 +312,28 @@ export async function deleteInvite(id: string): Promise<void> {
     return;
   }
   await del(INVITE_STORE, id);
+}
+
+// --- Unfinished reset runs ---------------------------------------------------
+
+/** Runs that still have to reach a relay, oldest first. */
+export async function loadResetJobs(): Promise<ResetJob[]> {
+  const jobs = hasIdb() ? await getAll<ResetJob>(RESET_JOB_STORE) : [...memResetJobs.values()];
+  return jobs.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function saveResetJob(job: ResetJob): Promise<void> {
+  if (!hasIdb()) {
+    memResetJobs.set(job.id, job);
+    return;
+  }
+  await put(RESET_JOB_STORE, job);
+}
+
+export async function deleteResetJob(id: string): Promise<void> {
+  if (!hasIdb()) {
+    memResetJobs.delete(id);
+    return;
+  }
+  await del(RESET_JOB_STORE, id);
 }
