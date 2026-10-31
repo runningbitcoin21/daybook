@@ -266,7 +266,10 @@ veröffentlichen“:
    (Shape v4, `d` = `<uid>#<start>`) raus — ohne Ausbreitungsfenster, also auch
    Termine außerhalb der zwei Jahre, die die Ansicht zeigt. Lokale
    Bearbeitungen und Tombstones bleiben und gehen als `recid`-Zeilen bzw.
-   `exdates` mit.
+   `exdates` mit. Der Bestand ist der **Speicher**, nicht nur der Import: sind
+   die ICS-Quellen weg (gewischt, nie auf diesem Gerät), sind die
+   gespeicherten Zeilen die Basis. Zeilen werden deshalb erst nach dem
+   Speichern des Bestands aufgeräumt, nie davor.
 3. **Empfänger informieren**: jede eingetragene Person bekommt einen Gift Wrap
    `{ v:1, type:"reset", calendarId, resetAt }`. Der Empfänger verwirft seine
    lokalen Kopien des Kalenders (nicht seine eigenen Bearbeitungen), liest die
@@ -275,6 +278,32 @@ veröffentlichen“:
 
 Der Lauf ist idempotent: ein zweiter Reset auf denselben Bestand erzeugt
 dieselben Adressen und dieselben Zahlen.
+
+### Publish-Phase: bestätigt, nicht abgeschickt
+
+Ein Reset umfasst hunderte Events; Relays drosseln solche Schübe. „Fertig“ ist
+deshalb erst richtig, wenn der Bestand wirklich auf den Relays steht:
+
+- Jede Zeile wird bis zu sechsmal mit Backoff (400 ms, 800 ms, … 8 s) versucht;
+  nur ein `OK true` eines Relays zählt als bestätigt (`pool.event` löst schon
+  auf, wenn **ein** Relay annimmt — das ist die Bestätigung).
+- Nach der Runde wird der Bestand **zurückgelesen** und alles fehlt, was nicht
+  sichtbar ist: ein Relay, das die `a`-Löschung nachträglich anwendet, kann ein
+  Event aus derselben Sekunde geschluckt haben. Fehlendes geht sofort noch
+  einmal raus.
+- Bleibt etwas offen, endet der Lauf mit `error` („N von M nicht bestätigt“) und
+  der Job bleibt gespeichert (`resetJobs`). Der nächste App-Start setzt ihn fort
+  — ohne zweiten Löschdurchgang, idempotent über dieselben Adressen. Erst nach
+  allem wird der Job gelöscht und der Reset-Wrap geschickt.
+- Telemetrie je Kalender an `/debug-log`: `delete-start`, `delete-done(N)`,
+  `publish-start(M)`, `publish-progress(i/M)`, `publish-done`, `error`.
+
+### Zuordnung Empfänger
+
+Das `a`-Tag trägt die **Adresse** des Besitzers (`ownerIds`), nicht die lokale
+Kalender-ID. Beim Lesen wird die Adresse über die `ownerIds` auf den Kalender
+abgebildet; die Zeile bekommt die lokale Kalender-ID, sonst zählt der Badge 0,
+obwohl die Termine da sind. Gilt für beide Wege (eigene Daten und geteilte).
 
 ## Verschlüsselter Inhalt
 
