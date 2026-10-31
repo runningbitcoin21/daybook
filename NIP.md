@@ -172,6 +172,25 @@ und sind erst mit dem Kalenderschlüssel lesbar. Deshalb:
   eines stillen `done`. Der Fehler bleibt auf diesen einen Kalender begrenzt und
   bricht die Runde nicht ab; die übrigen Kalender werden weiter gefüllt.
 
+## Zählregel (verbindlich)
+
+Der Zähler in der Kalenderliste zählt überall **genau eine Sache: gespeicherte
+Basis-Events je Kalender** — auf jedem Gerät, in jeder Ansicht, unabhängig vom
+gerade sichtbaren Zeitfenster.
+
+- Ein **Basis-Event** ist ein ICS-VEVENT (eine UID; bei mehreren Uploads gilt
+  der neueste) **oder** ein Handeintrag **oder** eine auf dem Empfängergerät
+  empfangene Basiszeile. Eine RRULE-Serie ist **ein** Basis-Event mit Regel —
+  ihre entfalteten Vorkommen zählen nicht mit.
+- **Nicht** gezählt: entfaltete Vorkommen, Vorkommens-Überschreibungen
+  (recid-Zeilen), Tombstones, Einträge anderer Kalender.
+- Die Funktion ist identisch auf beiden Seiten (`lib/base-events.ts`,
+  `baseEventCounts`), also liefern Besitzer und Empfänger für denselben Bestand
+  dieselbe Zahl. Vorher zählte der Besitzer entfaltete Vorkommen im
+  Ausbreitungsfenster und der Empfänger nur das, was die Relays zufällig
+  hergaben — daher „59 hier, 25 dort“.
+- Die Ansichten entfalten unverändert weiter; nur die Zahl ist die Basis-Menge.
+
 ## Importierte Termine veröffentlichen
 
 Die Termine eines ICS-Imports sind lokal abgeleitet und würden ohne Zutun nie
@@ -180,10 +199,19 @@ importierenden Gerät gefüllt. Deshalb veröffentlicht der Client die Vorkommen
 eines Imports:
 
 - Beim Import, beim Teilen und bei jedem Start für bereits geteilte Kalender
-  (Reparatur älterer Daten) geht pro Vorkommen ein 31922/31923 raus, `d` =
-  Vorkommensschlüssel `<uid>#<start>` (stabil über Re-Importe, damit Dedupe
-  greift; adressierbar, also überschreibt ein erneutes Senden dasselbe
-  Vorkommen statt es zu verdoppeln).
+  (Reparatur älterer Daten) geht **pro Basis-Event** ein 31922/31923 raus, `d` =
+  `<uid>#<Serienstart>` (bei einer Serie der Start des Masters, nicht des
+  Vorkommens), `rec` = derselbe Wert. Eine Serie wandert damit als **ein** Event
+  mit Regel über die Relays, nicht als hunderte Vorkommen: das hält Adresse und
+  Bestand stabil und macht die Zählung auf beiden Seiten gleich.
+- Die Regel steht im Body (`rule`, `exdates`), die Empfängerseite entfaltet sie
+  erst beim Rendern über ihr eigenes Fenster. Der Speicher beider Seiten hält
+  nur Basiszeilen.
+- Einzeln bearbeitete Vorkommen gehen als eigene Zeile mit `recid` (=
+  Originalstart des Vorkommens) raus; sie ersetzen das Basis-Event nicht, sondern
+  legen sich beim Lesen über genau dieses Vorkommen (`rec`/`recid`-Paar). Ein
+  gelöschtes Vorkommen landet in `exdates` der Serie (bei Einzelterminen
+  verschwindet die Basiszeile und ihre Adresse wird per kind 5 gelöscht).
 - Lokal liegt dazu eine „Spiegelzeile" mit derselben ID. Die Ansicht rendert
   weiter das abgeleitete Vorkommen (dort leben die lokalen Overrides) und
   überspringt die Spiegelzeile — nichts erscheint doppelt.
@@ -221,17 +249,53 @@ drüben, 25 hier“).
   entfernt. Der Durchgang ist idempotent und schont Fassungen der letzten zehn
   Minuten (ein zweites Gerät kann voraus sein).
 
+## Kalender sauber neu veröffentlichen (Reset)
+
+Wenn sich Bestände über Runden hinweg auseinandergelebt haben (Waisen,
+Alt-Adressen, mehrere Shapes, halbe Historien), ist Nachbessern teurer als ein
+Neuanfang. Der Besitzer hat dafür im Kalender-Blatt „Kalender neu
+veröffentlichen“:
+
+1. **Alles löschen**: für jede bekannte eigene Adresse des Kalenders
+   (`d` der Kalenderzeile, alle `ownerIds`) werden die 31922/31923 gepaged
+   gelesen (500er-Seiten über `until`, bis leer) und als **ein** kind 5 mit `e`
+   für jede Event-ID plus `a` für jede Adresse geschickt. Zusätzlich werden
+   eigene Events eingesammelt, die mit dem Kalenderschlüssel aufgehen, damit auch
+   Waisen unter vergessenen Adressen fallen.
+2. **Frisch publizieren**: der lokale Bestand geht **einmal** als Basis-Menge
+   (Shape v4, `d` = `<uid>#<start>`) raus — ohne Ausbreitungsfenster, also auch
+   Termine außerhalb der zwei Jahre, die die Ansicht zeigt. Lokale
+   Bearbeitungen und Tombstones bleiben und gehen als `recid`-Zeilen bzw.
+   `exdates` mit.
+3. **Empfänger informieren**: jede eingetragene Person bekommt einen Gift Wrap
+   `{ v:1, type:"reset", calendarId, resetAt }`. Der Empfänger verwirft seine
+   lokalen Kopien des Kalenders (nicht seine eigenen Bearbeitungen), liest die
+   Historie neu und baut aus der sauberen Menge auf. Ohne diesen Schritt behielte
+   er die gelöschten Zeilen im Cache und die Zähler blieben verschieden.
+
+Der Lauf ist idempotent: ein zweiter Reset auf denselben Bestand erzeugt
+dieselben Adressen und dieselben Zahlen.
+
 ## Verschlüsselter Inhalt
 
 `content` ist **kein Klartext**, sondern NIP-44-v2-Ciphertext an den
 Kalenderschlüssel (Self-Encryption: Konversationsschlüssel aus dem
 Kalenderschlüssel und dessen eigener Pubkey).
 
-Termin-Payload (`v: 3`, Privacy-Shape 2): `{ "v": 3, "rec", "title", "summary",
+Termin-Payload (`v: 4`, Privacy-Shape 2): `{ "v": 4, "rec", "title", "summary",
 "location", "categories", "allDay", "start", "end", "tzid" }` — `start`/`end`
 sind `YYYY-MM-DD` am Ganztagstermin und Unix-Sekunden beim zeitbasierten
 Termin, `tzid` ist die Zone der Wandzeit, `rec` die logische Identität (siehe
-oben). `v: 2` (ohne `rec`) bleibt lesbar.
+oben). `v: 4` ergänzt drei optionale Felder:
+
+- `rule` — RRULE der Serie ohne `RRULE:`-Präfix (`FREQ=YEARLY;INTERVAL=1`);
+  fehlt bei Einzelterminen.
+- `exdates` — Startwerte (`YYYY-MM-DD` oder Wandzeit), die die Regel auslässt
+  (EXDATE des Imports und lokale Tombstones).
+- `recid` — Originalstart des Vorkommens, das diese Zeile ersetzt. Gesetzt =
+  die Zeile ist eine Vorkommens-Überschreibung und zählt nicht als Basis-Event.
+
+`v: 3`, `v: 2` und `v: 1` bleiben lesbar; fehlt `rule`, ist es ein Einzeltermin.
 
 Kalender-Payload: `{ "v": 2, "name" }`
 
