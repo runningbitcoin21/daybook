@@ -37,7 +37,9 @@ function BackfillLine({ report }: { report?: BackfillReport }) {
       : report.phase === 'decrypt-error'
         ? `${report.count} gefunden, 0 entschlüsselbar — Schlüssel unpassend (${time})`
         : report.phase === 'done'
-          ? `Backfill: ${report.count} Termine auf den Relays gefunden, ${report.merged} neu übernommen (${time})`
+          ? `Backfill: ${report.count} Termine auf den Relays gefunden, ${report.merged} neu übernommen` +
+            (report.unreadable > 0 ? `, ${report.unreadable} nicht lesbar (alte Adressen)` : '') +
+            ` (${time})`
           : `Backfill läuft … (${time})`;
   return (
     <span

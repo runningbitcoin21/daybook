@@ -117,6 +117,8 @@ export interface BackfillReport {
   count: number;
   /** Rows newly merged into the cache. */
   merged: number;
+  /** Found events that no longer open: leftovers of the owner's old addresses. */
+  unreadable: number;
   at: number;
   error?: string;
 }
@@ -636,7 +638,7 @@ export function useDaybook(): Daybook {
       const onStep = (step: BackfillStep) => {
         setBackfillReports((prev) => ({
           ...prev,
-          [calendar.id]: { ...step, merged: step.merged ?? 0, at: Date.now() },
+          [calendar.id]: { ...step, merged: step.merged ?? 0, unreadable: step.unreadable ?? 0, at: Date.now() },
         }));
         postDebug({
           step: 'backfill',
@@ -644,6 +646,7 @@ export function useDaybook(): Daybook {
           phase: step.phase,
           count: step.count,
           merged: step.merged ?? 0,
+          unreadable: step.unreadable ?? 0,
           error: step.error,
         });
       };

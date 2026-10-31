@@ -55,17 +55,20 @@ function poolOf(events: NostrEvent[]): NPool {
 }
 
 describe('backfill telemetry', () => {
-  it('walks start → query → decrypted → merged → done with counts', async () => {
+  it('walks start → addresses → query → decrypted → merged → done with counts', async () => {
     const steps: BackfillStep[] = [];
     const stored = await backfillCalendar(poolOf([entry('a', 1_700_000_000)]), GUEST, calendar, {
       onStep: (step) => steps.push(step),
     });
     expect(stored).toHaveLength(1);
-    expect(steps.map((s) => s.phase)).toEqual(['start', 'query', 'decrypted', 'merged', 'done']);
+    // `addresses`: an address the device did not know yet (here: the fake pool
+    // answers every filter, so the entry's own `a` tag names one) is read too.
+    expect(steps.map((s) => s.phase)).toEqual(['start', 'addresses', 'query', 'decrypted', 'merged', 'done']);
     expect(steps.find((s) => s.phase === 'query')?.count).toBe(1);
     expect(steps.find((s) => s.phase === 'decrypted')?.count).toBe(1);
     expect(steps.find((s) => s.phase === 'done')?.merged).toBe(1);
     expect(steps.find((s) => s.phase === 'done')?.count).toBe(1);
+    expect(steps.find((s) => s.phase === 'done')?.unreadable).toBe(0);
 
     for (const row of await db.loadManualEvents()) await db.deleteManualEvent(row.id);
   });

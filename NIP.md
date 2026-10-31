@@ -309,6 +309,25 @@ Kalender-ID. Beim Lesen wird die Adresse über die `ownerIds` auf den Kalender
 abgebildet; die Zeile bekommt die lokale Kalender-ID, sonst zählt der Badge 0,
 obwohl die Termine da sind. Gilt für beide Wege (eigene Daten und geteilte).
 
+Beim **Backfill** entscheidet nicht das `a`-Tag, sondern die Abfrage: der
+Kalender, für den gelesen wird, ist die Bindung. Jedes gefundene und
+entschlüsselte Event landet dort, auch wenn sein `a`-Tag auf eine alte Adresse
+zeigt; eine schon vorhandene Zeile auf einem anderen Kalender wird
+umgehängt. Grund (Feldbericht 31.10.): ein neu geteilter Kalender trug die alte
+Adresse im `a`-Tag, 91 Events wurden entschlüsselt und **keins** übernommen —
+angezeigt 0. Die Adressliste wächst dabei selbst nach: der Backfill liest die
+öffentlichen 31924 des Besitzers, prüft den Namen gegen den Kalenderschlüssel
+und nimmt neue Adressen in die `ownerIds` auf.
+
+### Nicht lesbar
+
+Ein Event, dessen Body mit dem bekannten Schlüssel nicht aufgeht, ist **keine
+Zeile**: es wird nicht übernommen, nicht gezählt, und ein schon gemergter Rest
+wird beim nächsten Backfill entfernt. In der Backfill-Zeile steht es als
+„N nicht lesbar (alte Adressen)“. Es bleibt in der Abfrage, weil `ownerIds`
+alte Adressen behält (damit alte Einträge nach einem Adresswechsel lesbar
+bleiben) — nur öffnen lässt es sich nicht mehr.
+
 ## Verschlüsselter Inhalt
 
 `content` ist **kein Klartext**, sondern NIP-44-v2-Ciphertext an den

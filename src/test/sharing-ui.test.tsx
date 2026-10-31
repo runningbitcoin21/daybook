@@ -71,18 +71,26 @@ describe('calendar list with received calendars', () => {
 
   it('reports what the last backfill of a shared calendar did', () => {
     const at = new Date('2026-10-29T21:14:00Z').getTime();
-    setup({ backfillReports: { 'cal-team': { phase: 'done', count: 35, merged: 35, at } } });
+    setup({ backfillReports: { 'cal-team': { phase: 'done', count: 35, merged: 35, unreadable: 0, at } } });
     const line = screen.getByTestId('backfill-report');
     expect(line).toHaveTextContent('Backfill: 35 Termine auf den Relays gefunden');
     expect(line).toHaveTextContent('35 neu übernommen');
     expect(line.textContent).toMatch(/\d{2}:\d{2}/);
     expect(line).toHaveAttribute('data-phase', 'done');
+    // Nothing unreadable: the line stays short.
+    expect(line.textContent).not.toContain('nicht lesbar');
+  });
+
+  it('names the unreadable leftovers of old addresses', () => {
+    const at = new Date('2026-10-29T21:14:00Z').getTime();
+    setup({ backfillReports: { 'cal-team': { phase: 'done', count: 229, merged: 91, unreadable: 138, at } } });
+    expect(screen.getByTestId('backfill-report')).toHaveTextContent('138 nicht lesbar (alte Adressen)');
   });
 
   it('shows a failed backfill instead of staying silent', () => {
     setup({
       backfillReports: {
-        'cal-team': { phase: 'error', count: 0, merged: 0, at: Date.now(), error: 'relay timeout' },
+        'cal-team': { phase: 'error', count: 0, merged: 0, unreadable: 0, at: Date.now(), error: 'relay timeout' },
       },
     });
     expect(screen.getByTestId('backfill-report')).toHaveTextContent('Backfill fehlgeschlagen: relay timeout');
@@ -91,7 +99,7 @@ describe('calendar list with received calendars', () => {
   it('names a key mismatch instead of a silent empty backfill', () => {
     setup({
       backfillReports: {
-        'cal-team': { phase: 'decrypt-error', count: 3, merged: 0, at: Date.now(), error: 'Schlüssel unpassend' },
+        'cal-team': { phase: 'decrypt-error', count: 3, merged: 0, unreadable: 3, at: Date.now(), error: 'Schlüssel unpassend' },
       },
     });
     const line = screen.getByTestId('backfill-report');
