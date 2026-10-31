@@ -303,11 +303,17 @@ export function parseNip52Calendar(
   const id = tagValue(ev.tags, 'd');
   if (!id) return null;
   const payload = readPayload(ev.content, key);
-  const name = typeof payload.name === 'string' && payload.name ? payload.name : undefined;
+  // No id fallback: a box that stays closed (a rotation whose wrap has not
+  // arrived yet) tells us NOTHING — surfacing the calendar id as the name
+  // showed a UUID on the receiver list (round 32). The merger keeps the name
+  // it already has when this one is absent.
+  const boxed = typeof payload.name === 'string' && payload.name ? payload.name : undefined;
+  const legacy = tagValue(ev.tags, 'title');
+  const name = boxed ?? (legacy && legacy.trim() ? legacy : undefined);
   const participants = tagValues(ev.tags, 'p');
   return {
     id,
-    name: name ?? tagValue(ev.tags, 'title') ?? id,
+    ...(name ? { name } : {}),
     sharedWith: participants.map((pubkey) => ({ pubkey, role: 'read' as const })),
     wrappedKey: tagValue(ev.tags, WRAPPED_KEY_TAG),
     ...(payload.v === PRIVACY_SHAPE ? { privacy: PRIVACY_SHAPE } : {}),

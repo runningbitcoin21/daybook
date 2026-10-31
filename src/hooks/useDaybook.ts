@@ -320,6 +320,15 @@ export function useDaybook(): Daybook {
         for (const cal of withDefault) {
           if (calendarNeedsNormalizing(cal)) void db.saveCalendar(normalizeCalendar(cal));
         }
+        // Heal the stamp older builds put on received calendars when they
+        // republished the kind 31924 themselves: that wall-clock stamp is
+        // newer than every owner event and froze renames (round 32). With it
+        // cleared, the next shared round applies the owner's current name.
+        for (const cal of withDefault) {
+          if (isReceivedCalendar(cal) && cal.nostrCreatedAt !== undefined) {
+            void db.saveCalendar({ ...cal, nostrCreatedAt: undefined });
+          }
+        }
         for (const source of migrated.sources) {
           if (!loadedSources.some((s) => s.id === source.id && s.calendarId)) void db.saveSource(source);
         }
@@ -1058,10 +1067,17 @@ export function useDaybook(): Daybook {
 
   // A fresh login backs up calendars that were never published (the key is
   // generated here, i.e. before the first event needs it).
+  //
+  // A RECEIVED calendar is never published by its guest: the owner's kind
+  // 31924 is the authority for name and participants, and the guest's copy
+  // would only stamp `nostrCreatedAt` with a wall-clock time — freezing every
+  // rename the owner published before that stamp (round 32 root cause).
   useEffect(() => {
     if (!user || !ready) return;
     for (const calendar of calendars) {
-      if (calendar.nostrCreatedAt === undefined) publishCalendarRow(calendar);
+      if (calendar.nostrCreatedAt === undefined && !isReceivedCalendar(calendar)) {
+        publishCalendarRow(calendar);
+      }
     }
     // Only on login: later edits publish through updateCalendar already.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1147,6 +1163,11 @@ export function useDaybook(): Daybook {
             const now = Date.now();
             const existing = localCalendars.find((c) => c.id === partial.id);
             if (existing) {
+              // A received calendar follows the OWNER's kind 31924 (applied in
+              // fetchSharedData), never our own copy of it — the guest copy
+              // older builds published would only resurrect a stale name and
+              // re-stamp the row (round 32).
+              if (isReceivedCalendar(existing)) return null;
               // Local wins unless the remote version is newer than our last edit.
               if ((existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0)) return null;
               const merged = normalizeCalendar({
@@ -1234,7 +1255,9 @@ export function useDaybook(): Daybook {
         const updated = next.find((c) => c.id === id);
         if (updated) {
           persistCalendar(updated);
-          publishCalendarRow(updated);
+          // A received calendar is governed by the owner's kind 31924 — a guest
+          // edit stays local (publishing it would stamp and freeze the row).
+          if (!isReceivedCalendar(updated)) publishCalendarRow(updated);
         }
         return next;
       });

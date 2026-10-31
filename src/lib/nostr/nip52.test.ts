@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NostrEvent } from '@nostrify/nostrify';
-import { generateCalendarKey } from './nip44';
+import { generateCalendarKey, encryptWithKey } from './nip44';
 import {
   CALENDAR_KIND,
   CLIENT_TAG,
@@ -234,6 +234,19 @@ describe('NIP-52 calendar serialization', () => {
     expect(parseNip52Calendar(legacy, KEY)?.name).toBe('Alt');
     const draft = calendarToNip52(calendar, KEY, PUBKEY);
     expect(parseNip52Calendar(asEvent({ ...draft, kind: 1 }), KEY)).toBeNull();
+  });
+
+  it('never surfaces the calendar id as a name when the body stays closed', () => {
+    // Rotation in flight: the box was sealed with a key we do not hold. The id
+    // fallback showed the calendar UUID on the receiver list (round 32).
+    const draft = calendarToNip52(calendar, KEY, PUBKEY);
+    const sealed = asEvent({
+      ...draft,
+      content: encryptWithKey(generateCalendarKey(), JSON.stringify({ v: 2, name: 'Fremd' })),
+    });
+    const back = parseNip52Calendar(sealed, KEY);
+    expect(back).not.toBeNull();
+    expect(back?.name).toBeUndefined();
   });
 });
 
