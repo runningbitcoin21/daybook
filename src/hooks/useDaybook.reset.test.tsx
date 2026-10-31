@@ -24,6 +24,10 @@ import * as db from '@/lib/db';
 import { normalizeCalendar } from '@/lib/calendars';
 import { addressOf, baseEventCounts, identityOf } from '@/lib/base-events';
 import { CALENDAR_KIND, EVENT_DATE_KIND } from '@/lib/nostr/nip52';
+import { buildInviteWrap } from '@/lib/nostr/wrap';
+import { eventToNip52 } from '@/lib/nostr/nip52';
+import { generateCalendarKey } from '@/lib/nostr/nip44';
+import type { ManualEvent } from '@/lib/types';
 
 const OWNER_SK = generateSecretKey();
 const OWNER = getPublicKey(OWNER_SK);
@@ -322,4 +326,87 @@ describe('republish a calendar from scratch', () => {
     expect(guestView.some((e) => e.start.startsWith('2026-10-31'))).toBe(true);
     guest.unmount();
   });
+});
+
+it('räumt beim Empfänger auf, wenn der Reset-Wrap ankommt', { timeout: 120000 }, async () => {
+  // Owner has a shared calendar with two published entries.
+  const key = generateCalendarKey();
+  const calendar = normalizeCalendar({
+    id: 'cal-team',
+    name: 'Teamplan',
+    color: 'rot',
+    shared: true,
+    sharedWith: [{ pubkey: GUEST, role: 'read', status: 'accepted' }],
+    visible: true,
+    createdAt: 1,
+    updatedAt: 1,
+    key,
+  });
+  const row = (id: string, date: string): ManualEvent => ({
+    id,
+    calendarId: calendar.id,
+    title: 'Termin',
+    date,
+    startTime: null,
+    endTime: null,
+    allDay: true,
+    category: '',
+    notes: '',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  const published = [
+    finalizeEvent(
+      { ...eventToNip52(row('a@x#2026-11-04', '2026-11-04'), key, OWNER, undefined, calendar.id), created_at: 1_700_000_000 },
+      OWNER_SK,
+    ),
+    finalizeEvent(
+      { ...eventToNip52(row('b@x#2026-11-05', '2026-11-05'), key, OWNER, undefined, calendar.id), created_at: 1_700_000_000 },
+      OWNER_SK,
+    ),
+  ];
+  relays.push(...published);
+
+  // Guest already follows the calendar and holds a stale copy the relay forgot.
+  await db.saveCalendar(
+    normalizeCalendar({
+      ...calendar,
+      sharedWith: [],
+      sharedFrom: OWNER,
+      role: 'read',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }),
+  );
+  await db.saveManualEvent({
+    ...row('alt|veraltet@x#2025-01-01', '2025-01-01'),
+    logicalId: 'alt|veraltet@x#2025-01-01',
+    nostrD: 'alt|veraltet@x#2025-01-01',
+  });
+  current = GUEST;
+
+  // Nothing happens without the message.
+  const before = await startApp();
+  await settle(800);
+  before.unmount();
+  expect((await db.loadManualEvents()).some((r) => r.id.startsWith('alt|'))).toBe(true);
+
+  // The owner's reset message arrives.
+  const wrap = await buildInviteWrap(signerFrom(OWNER_SK), GUEST, {
+    v: 1,
+    type: 'reset',
+    calendarId: calendar.id,
+    resetAt: Math.floor(Date.now() / 1000),
+  });
+  wraps.push(wrap);
+
+  const after = await startApp();
+  await settle(3000);
+  const rows = await db.loadManualEvents();
+  const stale = rows.filter((r) => r.id.startsWith('alt|'));
+  expect(stale).toHaveLength(0);
+  expect(baseEventCounts([], rows, [])[calendar.id]).toBe(2);
+  const stored = (await db.loadCalendars()).find((c) => c.id === calendar.id);
+  expect(stored?.resetAt).toBeGreaterThan(0);
+  after.unmount();
 });
