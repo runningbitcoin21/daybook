@@ -6,13 +6,14 @@
 // install looks like. Starting the app there must pull the calendar's history
 // from the relays, because the entries exist only on them.
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type EventTemplate } from 'nostr-tools';
 import type { NostrEvent } from '@nostrify/nostrify';
 import * as db from '@/lib/db';
-import { eventToNip52 } from '@/lib/nostr/nip52';
+import { calendarToNip52, eventToNip52 } from '@/lib/nostr/nip52';
 import { generateCalendarKey } from '@/lib/nostr/nip44';
 import { normalizeCalendar } from '@/lib/calendars';
+import { receiptTiming } from '@/lib/nostr/receipts';
 import type { Calendar, ManualEvent } from '@/lib/types';
 
 const GUEST_SK = generateSecretKey();
@@ -118,6 +119,17 @@ async function startApp() {
   return hook;
 }
 
+beforeAll(() => {
+  // This pool's `event` is a no-op, so a receipt publish never confirms; the
+  // production backoff would only slow the suite. The retry pattern itself is
+  // covered in lib/nostr/receipts.test.ts.
+  receiptTiming.attempts = 1;
+  receiptTiming.verifyRounds = 1;
+  receiptTiming.verifyDelayMs = 0;
+  receiptTiming.retryBaseMs = 0;
+  receiptTiming.retryMaxMs = 0;
+});
+
 beforeEach(() => {
   relayEvents.length = 0;
   wraps.length = 0;
@@ -189,6 +201,30 @@ describe('second device accepting the invite itself', () => {
       key: KEY,
       role: 'read',
     });
+    // An offerable invitation always has the owner's live kind 31924 behind it.
+    relayEvents.push(
+      finalizeEvent(
+        {
+          ...calendarToNip52(
+            normalizeCalendar({
+              id: 'cal-freund',
+              name: 'Geteilter Plan',
+              color: 'blau',
+              shared: true,
+              sharedWith: [{ pubkey: GUEST, role: 'read' }],
+              visible: true,
+              createdAt: 1,
+              updatedAt: 1,
+              key: KEY,
+            }),
+            KEY,
+            OWNER,
+          ),
+          created_at: 1_699_999_900,
+        },
+        OWNER_SK,
+      ),
+    );
     wraps.push(wrap);
     const hook = await startApp();
     await waitFor(() => expect(hook.result.current.d.invites).toHaveLength(1), { timeout: 4000 });

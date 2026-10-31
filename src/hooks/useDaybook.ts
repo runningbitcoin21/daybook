@@ -1,6 +1,6 @@
 // Central local state for Daybook: tasks + ICS sources, persisted to
 // IndexedDB on every mutation.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import * as db from '@/lib/db';
@@ -34,7 +34,17 @@ import { runShapeMigration } from '@/lib/nostr/migrate';
 import { dropQueuedFor, publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import * as taskSync from '@/lib/nostr/tasks';
-import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
+import { backfillCalendar, fetchCalendarLiveness, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
+import {
+  RECEIPT_D_PREFIX,
+  RECEIPT_KIND,
+  fetchReceipts,
+  publishReceiptConfirmed,
+  receiptDraft,
+  receiptKeyOf,
+  receiptPayload,
+  type ReceiptRecord,
+} from '@/lib/nostr/receipts';
 import {
   collectCalendarEvents,
   missingFromStock,
@@ -273,6 +283,8 @@ export function useDaybook(): Daybook {
   const [backfillReports, setBackfillReports] = useState<Record<string, BackfillReport>>({});
   const [resetReports, setResetReports] = useState<Record<string, ResetReport>>({});
   const [ready, setReady] = useState(false);
+  /** Receipt publishes attempted this session, by wrap hash (dedupe across effects). */
+  const receiptPublished = useRef(new Set<string>());
 
   useEffect(() => {
     let alive = true;
@@ -309,7 +321,9 @@ export function useDaybook(): Daybook {
         // Shares are normalized too: legacy rows get an empty list, a stored
         // `shared` flag that disagrees is corrected.
         setCalendars(withDefault.map(normalizeCalendar));
-        setInvites(loadedInvites);
+        // Answered and dead invitations are stored records, not offers — they
+        // must not pop up at start and wait for the first sync to vanish.
+        setInvites(loadedInvites.filter((i) => !i.declined && !i.stale));
         setReady(true);
         // Persist what the migration changed (idempotent, one write per row).
         if (withDefault.length !== loadedCalendars.length) {
@@ -665,6 +679,92 @@ export function useDaybook(): Daybook {
   );
 
   /**
+   * Adopts an invited calendar locally: stores it with the wrap's key and
+   * role, drops the invite row and reads the history that only this key
+   * opens. Shared by the accept button and the cross-device accept receipt —
+   * both mean "this calendar is wanted", one with a click, one silently.
+   */
+  const adoptReceivedInvite = useCallback(
+    async (invite: CalendarInvite, signal?: AbortSignal) => {
+      const now = Date.now();
+      const stored = (await db.loadCalendars()).map(normalizeCalendar);
+      const existing = stored.find((c) => c.id === invite.calendarId);
+      const calendar: Calendar = normalizeCalendar({
+        ...(existing ?? newCalendar(invite.calendarName, nextCalendarColor(stored), now)),
+        id: invite.calendarId,
+        name: invite.calendarName || existing?.name || 'Geteilter Kalender',
+        key: invite.key,
+        role: invite.role,
+        sharedFrom: invite.sender,
+        visible: existing?.visible ?? true,
+        inviteAt: invite.createdAt,
+        updatedAt: now,
+      });
+      await db.saveCalendar(calendar);
+      await db.deleteInvite(invite.id);
+      setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+      setInvites((await db.loadInvites()).filter((i) => !i.declined && !i.stale));
+
+      // Everything published before the invitation is only reachable now that
+      // we hold the key: read the history in right away.
+      try {
+        const filled = await runBackfill(calendar, signal);
+        if (filled.length > 0) setManualEvents(await db.loadManualEvents());
+      } catch {
+        // Offline: the next round retries the same query.
+      }
+    },
+    [runBackfill],
+  );
+
+  /**
+   * Publishes the decision for one wrap — confirmed, not submitted. The
+   * receipt is what every other device consults before offering the wrap, so
+   * "done" is only true when the read-back shows it (round-30 rule); the
+   * local answer stands either way and the outbox covers the rest.
+   */
+  const publishDecisionReceipt = useCallback(
+    async (invite: CalendarInvite, decision: 'accepted' | 'declined'): Promise<boolean> => {
+      const nip44 = user?.signer?.nip44;
+      if (!user || !nip44 || !nostr) return false;
+      const hash = await receiptKeyOf(invite.id).catch(() => null);
+      if (!hash) return false;
+      // One publish per wrap per session: the two sync effects and a user
+      // click can race, and the address would only overwrite — but the event
+      // ids and the debug log would lie about duplicates.
+      if (receiptPublished.current.has(hash)) return true;
+      receiptPublished.current.add(hash);
+      const content = await nip44
+        .encrypt(
+          user.pubkey,
+          receiptPayload({ decision, calendar: invite.calendarId, wrap: invite.id, decidedAt: Date.now() }),
+        )
+        .catch(() => null);
+      if (!content) return false;
+      const result = await publishReceiptConfirmed(receiptDraft(hash, content), {
+        publish: publishDraft,
+        fetchAddress: () =>
+          nostr
+            .query([
+              { kinds: [RECEIPT_KIND], authors: [user.pubkey], '#d': [`${RECEIPT_D_PREFIX}${hash}`], limit: 5 },
+            ] as never)
+            .catch(() => []),
+      });
+      // Unconfirmed means the next round (or session) owes the relays another
+      // try — the outbox carries the draft either way.
+      if (!result.confirmed) receiptPublished.current.delete(hash);
+      postDebug({
+        step: 'invite-receipt',
+        phase: result.confirmed ? 'confirmed' : 'unconfirmed',
+        decision,
+        calendar: invite.calendarId.slice(0, 8),
+      });
+      return result.confirmed;
+    },
+    [user, nostr],
+  );
+
+  /**
    * Reads the whole gift-wrap mailbox: missed invitations, role changes and
    * rotated keys.
    *
@@ -701,8 +801,50 @@ export function useDaybook(): Daybook {
 
       const local = (await db.loadCalendars()).map(normalizeCalendar);
       const knownInvites = new Map((await db.loadInvites()).map((i) => [i.id, i]));
+
+      // Decisions taken on ANY device govern every device. The receipts are
+      // read back before a single wrap is offered: declined suppresses the
+      // offer for good, accepted adopts the calendar without a dialog.
+      const receipts = await fetchReceipts(nostr as never, user.pubkey, {
+        signal,
+        decrypt: (ciphertext) => user.signer.nip44!.decrypt(user.pubkey, ciphertext),
+      }).catch(() => new Map<string, ReceiptRecord>());
+
+      /** Accepted receipt for ANY wrap of this calendar (the freshest key comes from the newest wrap). */
+      const acceptedFor = async (calendarId: string): Promise<boolean> => {
+        for (const other of round.invites) {
+          if (other.calendarId !== calendarId) continue;
+          const receipt = receipts.get(await receiptKeyOf(other.id));
+          if (receipt?.decision === 'accepted') return true;
+        }
+        return false;
+      };
+
+      // Dead invitations: a wrap outlives its calendar. Offered invites and
+      // known pending ones are checked against the owner's live kind 31924.
+      const livenessWanted = new Map<string, Set<string>>();
+      const wantLiveness = (sender: string, calendarId: string) => {
+        const set = livenessWanted.get(sender) ?? new Set<string>();
+        set.add(calendarId);
+        livenessWanted.set(sender, set);
+      };
+      for (const invite of newest.values()) {
+        if (!local.some((c) => c.id === invite.calendarId)) wantLiveness(invite.sender, invite.calendarId);
+      }
+      for (const invite of knownInvites.values()) {
+        if (!invite.declined && !local.some((c) => c.id === invite.calendarId)) wantLiveness(invite.sender, invite.calendarId);
+      }
+      const liveness = new Map<string, 'live' | 'dead'>();
+      for (const [sender, ids] of livenessWanted) {
+        const found = await fetchCalendarLiveness(nostr as never, sender, [...ids], signal);
+        for (const [calendarId, state] of found) liveness.set(`${sender}:${calendarId}`, state);
+      }
+
       let added = 0;
       let rotated = 0;
+      let adopted = 0;
+      let suppressed = 0;
+      let stale = 0;
 
       for (const invite of newest.values()) {
         const own = local.find((c) => c.id === invite.calendarId);
@@ -736,10 +878,55 @@ export function useDaybook(): Daybook {
           }
           continue;
         }
-        if (knownInvites.has(invite.id)) continue;
+
+        const receipt = receipts.get(await receiptKeyOf(invite.id));
+        if (receipt?.decision === 'declined') {
+          // Answered elsewhere: never offer it again, on any device.
+          const known = knownInvites.get(invite.id);
+          if (known && !known.declined) await db.saveInvite({ ...known, declined: true });
+          suppressed += 1;
+          continue;
+        }
+        if (await acceptedFor(invite.calendarId)) {
+          // Accepted elsewhere: the calendar belongs here, without a dialog.
+          await adoptReceivedInvite(invite, signal);
+          const adoptedCalendar = (await db.loadCalendars())
+            .map(normalizeCalendar)
+            .find((c) => c.id === invite.calendarId);
+          if (adoptedCalendar) local.push(adoptedCalendar);
+          adopted += 1;
+          continue;
+        }
+
+        const state = liveness.get(`${invite.sender}:${invite.calendarId}`) ?? 'live';
+        const known = knownInvites.get(invite.id);
+        if (known) {
+          // The calendar behind a pending invite can die (or come back) while
+          // it waits — keep the flag current instead of freezing it.
+          const isStale = state === 'dead';
+          if ((known.stale ?? false) !== isStale) await db.saveInvite({ ...known, stale: isStale });
+          if (isStale) stale += 1;
+          continue;
+        }
+        if (state === 'dead') {
+          await db.saveInvite({ ...invite, stale: true });
+          knownInvites.set(invite.id, { ...invite, stale: true });
+          stale += 1;
+          postDebug({ step: 'wrap-backfill', phase: 'stale', calendar: invite.calendarId.slice(0, 8) });
+          continue;
+        }
         await db.saveInvite(invite);
         knownInvites.set(invite.id, invite);
         added += 1;
+      }
+
+      // Migration: declines that predate receipts get theirs published now, so
+      // the answer finally leaves the device it was given on.
+      let migrated = 0;
+      for (const invite of knownInvites.values()) {
+        if (!invite.declined) continue;
+        if (receipts.has(await receiptKeyOf(invite.id))) continue;
+        if (await publishDecisionReceipt(invite, 'declined')) migrated += 1;
       }
 
       // A reset message: the owner republished the calendar from scratch, so
@@ -777,14 +964,24 @@ export function useDaybook(): Daybook {
         await db.saveCalendar(merged);
       }
 
-      if (added > 0 || rotated > 0) {
-        postDebug({ step: 'wrap-backfill', phase: 'applied', invites: added, rotations: rotated });
+      if (added > 0 || rotated > 0 || adopted > 0 || suppressed > 0 || stale > 0 || migrated > 0) {
+        postDebug({
+          step: 'wrap-backfill',
+          phase: 'applied',
+          invites: added,
+          rotations: rotated,
+          adopted,
+          suppressed,
+          stale,
+          receipts: receipts.size,
+          migrated,
+        });
       }
       setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
-      setInvites((await db.loadInvites()).filter((i) => !i.declined));
+      setInvites((await db.loadInvites()).filter((i) => !i.declined && !i.stale));
       if (rotated > 0 || resets > 0) setManualEvents(await db.loadManualEvents());
     },
-    [user, nostr, runBackfill],
+    [user, nostr, runBackfill, adoptReceivedInvite, publishDecisionReceipt],
   );
 
   /** Publishes one manual entry; remembers the event id for later deletes. */
@@ -1415,39 +1612,12 @@ export function useDaybook(): Daybook {
     [calendars],
   );
 
-  /** Adopts an invited calendar locally and acks it back to the owner. */
+  /** Adopts an invited calendar locally, acks it back — and receipts the decision for the other devices. */
   const acceptInvite = useCallback(
     (invite: CalendarInvite) => {
       if (!user || !nostr) return;
       void (async () => {
-        const now = Date.now();
-        const existing = calendars.find((c) => c.id === invite.calendarId);
-        const calendar: Calendar = normalizeCalendar({
-          ...(existing ?? newCalendar(invite.calendarName, nextCalendarColor(calendars), now)),
-          id: invite.calendarId,
-          name: invite.calendarName || existing?.name || 'Geteilter Kalender',
-          key: invite.key,
-          role: invite.role,
-          sharedFrom: invite.sender,
-          visible: existing?.visible ?? true,
-          inviteAt: invite.createdAt,
-          updatedAt: now,
-        });
-        await db.saveCalendar(calendar);
-        setCalendars((prev) =>
-          sortCalendars(existing ? prev.map((c) => (c.id === calendar.id ? calendar : c)) : [...prev, calendar]),
-        );
-        await db.deleteInvite(invite.id);
-        setInvites((prev) => prev.filter((i) => i.id !== invite.id));
-
-        // Everything that was published before the invitation is only reachable
-        // now that we hold the calendar key: read the history in right away.
-        try {
-          const filled = await runBackfill(calendar);
-          if (filled.length > 0) setManualEvents(await db.loadManualEvents());
-        } catch {
-          // Offline: the next round retries the same query.
-        }
+        await adoptReceivedInvite(invite);
 
         const signer = wrapSigner();
         if (signer) {
@@ -1459,17 +1629,28 @@ export function useDaybook(): Daybook {
           }).catch(() => null);
           if (ack) await publishSigned(ack);
         }
+
+        // The decision is account-wide: no other device asks again, it just
+        // finds the calendar.
+        await publishDecisionReceipt(invite, 'accepted');
       })();
     },
     // `wrapSigner` only reads the current signer through `user`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [calendars, nostr, user],
+    [adoptReceivedInvite, publishDecisionReceipt, nostr, user],
   );
 
-  const declineInvite = useCallback((invite: CalendarInvite) => {
-    setInvites((prev) => prev.filter((i) => i.id !== invite.id));
-    db.saveInvite({ ...invite, declined: true }).catch(() => undefined);
-  }, []);
+  const declineInvite = useCallback(
+    (invite: CalendarInvite) => {
+      setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+      const declinedInvite: CalendarInvite = { ...invite, declined: true };
+      db.saveInvite(declinedInvite).catch(() => undefined);
+      // Same rule as accepting: the answer goes to the relays (confirmed), so
+      // a fresh login or another device never offers this wrap again.
+      void publishDecisionReceipt(declinedInvite, 'declined');
+    },
+    [publishDecisionReceipt],
+  );
 
   const toggleCalendarVisible = useCallback(
     (id: string) => {

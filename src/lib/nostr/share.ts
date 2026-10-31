@@ -104,6 +104,75 @@ export async function receiveWraps(
   return { invites, acks, resets, found: wraps.length, opened: invites.length + acks.length + resets.length };
 }
 
+export type CalendarLiveness = 'live' | 'dead';
+
+/**
+ * Are the owner's calendars still there for these ids?
+ *
+ * An invitation whose calendar address resolves to no live kind 31924 is dead
+ * — the owner deleted the calendar or replaced it (a wrap outlives its
+ * calendar in every mailbox). Dead MUST be a fact, not a guess:
+ *
+ * * a relay that misses a kind 5 keeps serving the 31924 — so an owner
+ *   deletion (kind 5 with `a` = `31924:<owner>:<id>`) newer than the newest
+ *   31924 counts as deleted too;
+ * * the reset flow deletes and then republishes the calendar under the same
+ *   address, so a deletion OLDER than the newest 31924 is ignored;
+ * * a failed query answers 'live' — a flaky relay never hides a real invite.
+ */
+export async function fetchCalendarLiveness(
+  nostr: NPool,
+  sender: string,
+  calendarIds: string[],
+  signal?: AbortSignal,
+): Promise<Map<string, CalendarLiveness>> {
+  if (calendarIds.length === 0) return new Map();
+  let batch: NostrEvent[];
+  try {
+    batch = await nostr.query(
+      [
+        { kinds: [CALENDAR_KIND], authors: [sender], '#d': calendarIds, limit: 500 },
+        // The owner's deletions in one broad read (the `a` tag of a calendar
+        // deletion carries the calendar address, an event deletion carries
+        // event addresses — matched locally below for the wanted ids only).
+        { kinds: [DELETION_KIND], authors: [sender], limit: 500 },
+      ],
+      { signal },
+    );
+  } catch {
+    return new Map(calendarIds.map((id) => [id, 'live']));
+  }
+
+  const newestCalendar = new Map<string, number>();
+  const deletedAt = new Map<string, number>();
+  for (const ev of batch) {
+    if (ev.kind === CALENDAR_KIND) {
+      const d = ev.tags.find(([n]) => n === 'd')?.[1];
+      if (!d || !calendarIds.includes(d)) continue;
+      if ((newestCalendar.get(d) ?? 0) < ev.created_at) newestCalendar.set(d, ev.created_at);
+      continue;
+    }
+    if (ev.kind !== DELETION_KIND) continue;
+    for (const [name, value] of ev.tags) {
+      if (name !== 'a') continue;
+      const [kind, author, ...rest] = value.split(':');
+      if (kind !== String(CALENDAR_KIND) || author !== sender) continue;
+      const d = rest.join(':');
+      if (!calendarIds.includes(d)) continue;
+      if ((deletedAt.get(d) ?? 0) < ev.created_at) deletedAt.set(d, ev.created_at);
+    }
+  }
+
+  return new Map(
+    calendarIds.map((id) => {
+      const calendar = newestCalendar.get(id);
+      if (calendar === undefined) return [id, 'dead'];
+      if ((deletedAt.get(id) ?? 0) > calendar) return [id, 'dead'];
+      return [id, 'live'];
+    }),
+  );
+}
+
 export interface SharedDataOptions {
   signal?: AbortSignal;
   /** Calendars this device follows because somebody shared them with us. */

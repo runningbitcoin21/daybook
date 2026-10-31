@@ -3,15 +3,16 @@
 // removing somebody rotates the key. The relay is a fake pool, the signer a
 // real local nsec so wraps/decryption are genuine.
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type EventTemplate } from 'nostr-tools';
 import type { NostrEvent } from '@nostrify/nostrify';
 import * as db from '@/lib/db';
-import { DEFAULT_CALENDAR_ID } from '@/lib/calendars';
+import { DEFAULT_CALENDAR_ID, normalizeCalendar } from '@/lib/calendars';
 import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
-import { CALENDAR_KIND, EVENT_DATE_KIND } from '@/lib/nostr/nip52';
+import { CALENDAR_KIND, EVENT_DATE_KIND, calendarToNip52, eventToNip52 } from '@/lib/nostr/nip52';
 import { generateCalendarKey } from '@/lib/nostr/nip44';
-import type { Calendar, InviteMessage } from '@/lib/types';
+import { receiptTiming } from '@/lib/nostr/receipts';
+import type { Calendar, InviteMessage, ManualEvent } from '@/lib/types';
 
 const GUEST_SK = generateSecretKey();
 const GUEST = getPublicKey(GUEST_SK);
@@ -35,12 +36,29 @@ const wraps: NostrEvent[] = [];
 const relayEvents: NostrEvent[] = [];
 const published: NostrEvent[] = [];
 
+interface Filter {
+  kinds?: number[];
+  authors?: string[];
+  limit?: number;
+  [tag: string]: string[] | number[] | number | undefined;
+}
+
+/** Tag filter match — an `authors`-filtered query must not see owner events. */
+function matches(event: NostrEvent, filter: Filter): boolean {
+  if (filter.kinds && !filter.kinds.includes(event.kind)) return false;
+  if (filter.authors && !filter.authors.includes(event.pubkey)) return false;
+  for (const [name, value] of Object.entries(filter)) {
+    if (!name.startsWith('#') || !Array.isArray(value)) continue;
+    const tag = name.slice(1);
+    if (!event.tags.some(([n, v]) => n === tag && (value as string[]).includes(v))) return false;
+  }
+  return true;
+}
+
 const pool = {
-  query: vi.fn(async (filters: { kinds?: number[] }[]) => {
-    const kinds = filters.flatMap((f) => f.kinds ?? []);
-    if (kinds.includes(1059)) return wraps.filter((w) => w.tags.some(([n, v]) => n === 'p' && v === GUEST));
-    return relayEvents.filter((e) => kinds.includes(e.kind));
-  }),
+  query: vi.fn(async (filters: Filter[]) =>
+    [...wraps, ...relayEvents].filter((e) => filters.some((f) => matches(e, f))),
+  ),
   event: vi.fn(async (event: NostrEvent) => {
     published.push(event);
   }),
@@ -64,6 +82,26 @@ const { useDaybook } = await import('./useDaybook');
 const { useSyncEngine } = await import('./useSyncEngine');
 
 const KEY = generateCalendarKey();
+
+/** An entry a member published with the calendar key (shape v4, encrypted).
+ *  The `a` tag names the calendar owner's address, whoever signed the row. */
+function memberEvent(calendarId: string, owner: string, id: string, title: string, date: string, sk: Uint8Array, key: string = KEY): NostrEvent {
+  const row: ManualEvent = {
+    id,
+    calendarId,
+    title,
+    date,
+    startTime: null,
+    endTime: null,
+    allDay: true,
+    category: '',
+    location: '',
+    notes: '',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  return finalizeEvent({ ...eventToNip52(row, key, owner, 'UTC', calendarId), created_at: Math.floor(Date.now() / 1000) }, sk);
+}
 
 function receivedCalendar(over: Partial<Calendar> = {}): Calendar {
   return {
@@ -91,6 +129,31 @@ async function inviteToGuest(role: 'read' | 'write', key = KEY, calendarId = 'ca
     key,
     role,
   };
+  // An offerable invitation always has the owner's live kind 31924 behind it —
+  // without one the invite is dead and (correctly) never offered.
+  relayEvents.push(
+    finalizeEvent(
+      {
+        ...calendarToNip52(
+          normalizeCalendar({
+            id: calendarId,
+            name: 'Geteilter Plan',
+            color: 'blau',
+            shared: true,
+            sharedWith: [{ pubkey: GUEST, role }],
+            visible: true,
+            createdAt: 1,
+            updatedAt: 1,
+            key,
+          }),
+          key,
+          OWNER,
+        ),
+        created_at: 1_699_999_900,
+      },
+      OWNER_SK,
+    ),
+  );
   const wrap = await buildInviteWrap(signerFrom(OWNER_SK), GUEST, message);
   wraps.push(wrap);
   return wrap;
@@ -103,6 +166,17 @@ async function ready() {
   await waitFor(() => expect(hook.result.current.sync.status).not.toBe('local'));
   return hook;
 }
+
+beforeAll(() => {
+  // The receipt confirms against this fake pool only by accident; the backoff
+  // would only slow the suite. The retry pattern itself is covered in
+  // lib/nostr/receipts.test.ts.
+  receiptTiming.attempts = 1;
+  receiptTiming.verifyRounds = 1;
+  receiptTiming.verifyDelayMs = 0;
+  receiptTiming.retryBaseMs = 0;
+  receiptTiming.retryMaxMs = 0;
+});
 
 beforeEach(() => {
   wraps.length = 0;
@@ -192,25 +266,11 @@ describe('rights of a received calendar', () => {
 
   it('shows the entries of a shared calendar, including a series', async () => {
     await db.saveCalendar(receivedCalendar({ role: 'write' }));
-    // Two occurrences of one series, as a second writer would publish them.
-    for (const [id, start] of [['ser-1', '2026-11-02'], ['ser-2', '2026-11-03']] as const) {
-      relayEvents.push(
-        finalizeEvent(
-          {
-            kind: EVENT_DATE_KIND,
-            created_at: Math.floor(Date.now() / 1000),
-            tags: [
-              ['d', id],
-              ['start', start],
-              ['title', 'Wochenlauf'],
-              ['a', `${CALENDAR_KIND}:${OWNER}:cal-freund`],
-            ],
-            content: '',
-          },
-          OWNER_SK,
-        ),
-      );
-    }
+    // Two occurrences of one series, published with the calendar key.
+    relayEvents.push(
+      memberEvent('cal-freund', OWNER, 'ser-1', 'Wochenlauf', '2026-11-02', OWNER_SK),
+      memberEvent('cal-freund', OWNER, 'ser-2', 'Wochenlauf', '2026-11-03', OWNER_SK),
+    );
 
     const { result } = await ready();
     await waitFor(() =>
@@ -229,43 +289,15 @@ describe('rights of a received calendar', () => {
       id: 'cal-eigen',
       sharedWith: [{ pubkey: FRIEND, role: 'write', status: 'accepted' }],
     });
-    relayEvents.push(
-      finalizeEvent(
-        {
-          kind: EVENT_DATE_KIND,
-          created_at: Math.floor(Date.now() / 1000),
-          tags: [
-            ['d', 'gast-1'],
-            ['start', '2026-11-04'],
-            ['title', 'Von der Freundin'],
-            ['a', `${CALENDAR_KIND}:${GUEST}:cal-eigen`],
-          ],
-          content: '',
-        },
-        FRIEND_SK,
-      ),
-    );
+    relayEvents.push(memberEvent('cal-eigen', GUEST, 'gast-1', 'Von der Freundin', '2026-11-04', FRIEND_SK));
 
     const { result } = await ready();
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(result.current.d.calendar.events.filter((e) => e.title === 'Von der Freundin')).toHaveLength(1);
-    // A stranger cannot smuggle an entry into it.
-    relayEvents.push(
-      finalizeEvent(
-        {
-          kind: EVENT_DATE_KIND,
-          created_at: Math.floor(Date.now() / 1000),
-          tags: [
-            ['d', 'fremd-1'],
-            ['start', '2026-11-05'],
-            ['title', 'Fremd'],
-            ['a', `${CALENDAR_KIND}:${GUEST}:cal-eigen`],
-          ],
-          content: '',
-        },
-        generateSecretKey(),
-      ),
-    );
+    // A stranger cannot smuggle an entry into it: without the calendar key
+    // their row is ciphertext garbage and never a row.
+    const strangerKey = generateCalendarKey();
+    relayEvents.push(memberEvent('cal-eigen', GUEST, 'fremd-1', 'Fremd', '2026-11-05', generateSecretKey(), strangerKey));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 200));
     });

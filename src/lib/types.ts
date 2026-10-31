@@ -215,6 +215,11 @@ export interface CalendarInvite {
   createdAt: number;
   /** Declined invites stay stored, so the same wrap never re-appears. */
   declined?: boolean;
+  /**
+   * The owner's calendar no longer resolves to a live kind 31924 (deleted or
+   * replaced). Dead invites stay stored but are never offered.
+   */
+  stale?: boolean;
 }
 
 /** A "republish the calendar" run that has not finished yet.

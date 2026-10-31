@@ -13,13 +13,14 @@
 // * events that do not open are reported as `decrypt-error` with a count, and
 //   they do not stop the other calendars from being filled.
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type EventTemplate } from 'nostr-tools';
 import type { NostrEvent } from '@nostrify/nostrify';
 import * as db from '@/lib/db';
 import { normalizeCalendar } from '@/lib/calendars';
-import { eventToNip52 } from '@/lib/nostr/nip52';
+import { calendarToNip52, eventToNip52 } from '@/lib/nostr/nip52';
 import { generateCalendarKey } from '@/lib/nostr/nip44';
+import { receiptTiming } from '@/lib/nostr/receipts';
 import type { Calendar, ManualEvent, ShareRole } from '@/lib/types';
 
 const OWNER_SK = generateSecretKey();
@@ -172,12 +173,42 @@ async function seedReceived(calendarId: string, key: string, inviteAt?: number):
   await db.saveCalendar(calendar);
 }
 
+/**
+ * The owner's live kind 31924 for a calendar id. An offerable invitation
+ * always has one on the relays — without it the invite is dead and hidden.
+ */
+function ownerCalendar(calendarId: string, createdAt: number): NostrEvent {
+  const calendar: Calendar = normalizeCalendar({
+    id: calendarId,
+    name: 'Geteilter Plan',
+    color: 'blau',
+    shared: true,
+    sharedWith: [{ pubkey: GUEST, role: 'read' }],
+    visible: true,
+    createdAt: 1,
+    updatedAt: 1,
+    key: NEW_KEY,
+  });
+  return finalizeEvent({ ...calendarToNip52(calendar, NEW_KEY, OWNER), created_at: createdAt }, OWNER_SK);
+}
+
 async function ready() {
   const hook = renderHook(() => ({ d: useDaybook(), sync: useSyncEngine() }));
   await waitFor(() => expect(hook.result.current.d.ready).toBe(true));
   await waitFor(() => expect(hook.result.current.sync.status).not.toBe('local'));
   return hook;
 }
+
+beforeAll(() => {
+  // No real delays for the confirmed receipt publish — this pool stores
+  // immediately, so the read-back confirms on the spot. The retry pattern
+  // itself is covered in lib/nostr/receipts.test.ts.
+  receiptTiming.attempts = 2;
+  receiptTiming.verifyRounds = 2;
+  receiptTiming.verifyDelayMs = 0;
+  receiptTiming.retryBaseMs = 0;
+  receiptTiming.retryMaxMs = 0;
+});
 
 beforeEach(() => {
   wraps.length = 0;
@@ -195,6 +226,7 @@ afterEach(async () => {
 describe('missed invitations', () => {
   it('offers an invitation that was published while the device was away', async () => {
     // The wrap is already on the relay before this device ever starts.
+    relayEvents.push(ownerCalendar('cal-verpasst', 1_699_999_900));
     wraps.push(await wrapInvite('cal-verpasst', NEW_KEY, 1_700_000_000));
 
     const hook = await ready();
@@ -210,6 +242,7 @@ describe('missed invitations', () => {
   });
 
   it('keeps a declined invitation declined when the mailbox is read again', async () => {
+    relayEvents.push(ownerCalendar('cal-verpasst', 1_699_999_900));
     wraps.push(await wrapInvite('cal-verpasst', NEW_KEY, 1_700_000_000));
     const first = await ready();
     await waitFor(() => expect(first.result.current.d.invites).toHaveLength(1));
