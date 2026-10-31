@@ -160,8 +160,9 @@ it('hides and restores the events of a switched-off calendar in the week view', 
   fireEvent.click(within(list()).getByRole('button', { name: 'Arbeit ausblenden' }));
   await waitFor(() => expect(screen.queryByText('Meeting')).toBeNull());
   expect(row('Arbeit')).toHaveAttribute('data-visible', 'false');
-  // The counter follows the visibility.
-  await waitFor(() => expect(row('Arbeit').textContent).toContain('0'));
+  // The counter is the calendar's stored stock — it does not follow the
+  // visibility (round 29: one meaning for the number on every device).
+  expect(row('Arbeit').textContent).toContain('1');
 
   fireEvent.click(within(list()).getByRole('button', { name: 'Arbeit einblenden' }));
   await waitFor(() => expect(within(screen.getByLabelText('Kalender')).getByText('Meeting')).toBeInTheDocument());

@@ -55,6 +55,12 @@ export const WrappedInviteSchema = z.discriminatedUnion('type', [
     calendarId: z.string().min(1),
     role: z.enum(['read', 'write']),
   }),
+  z.object({
+    v: z.literal(1),
+    type: z.literal('reset'),
+    calendarId: z.string().min(1),
+    resetAt: z.number(),
+  }),
 ]);
 
 export interface UnwrappedInvite {

@@ -35,6 +35,7 @@ import { publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/pu
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import * as taskSync from '@/lib/nostr/tasks';
 import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
+import { collectCalendarEvents, wipeCalendarEvents } from '@/lib/nostr/reset';
 import { addressOf, baseRows, identityOf, isOverrideRow, uidOf } from '@/lib/base-events';
 import { postDebug } from '@/lib/debugLog';
 import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
@@ -112,10 +113,20 @@ export interface BackfillReport {
   error?: string;
 }
 
+/** Progress of a "republish the calendar" run, shown next to the calendar. */
+export interface ResetReport {
+  phase: 'query' | 'wipe' | 'publish' | 'done' | 'error';
+  count: number;
+  at: number;
+  error?: string;
+}
+
 export interface Daybook {
   ready: boolean;
   /** Per calendar: what the last history backfill did (visible to the user). */
   backfillReports: Record<string, BackfillReport>;
+  /** Per calendar: how the last "neu veröffentlichen" run went. */
+  resetReports: Record<string, ResetReport>;
   tasks: Task[];
   sources: IcsSource[];
   manualEvents: ManualEvent[];
@@ -168,6 +179,11 @@ export interface Daybook {
   declineInvite: (invite: CalendarInvite) => void;
   /** Whether we may write into the calendar (read-only shares may not). */
   canWrite: (calendarId: string) => boolean;
+  /**
+   * Owner-side hard reset: deletes every published event of the calendar, then
+   * publishes the local stock once, fresh, and tells the participants.
+   */
+  resetCalendar: (id: string) => Promise<void>;
 }
 
 /**
@@ -235,6 +251,7 @@ export function useDaybook(): Daybook {
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [invites, setInvites] = useState<CalendarInvite[]>([]);
   const [backfillReports, setBackfillReports] = useState<Record<string, BackfillReport>>({});
+  const [resetReports, setResetReports] = useState<Record<string, ResetReport>>({});
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -690,6 +707,28 @@ export function useDaybook(): Daybook {
         added += 1;
       }
 
+      // A reset message: the owner republished the calendar from scratch, so
+      // every cached copy of it here is stale. Drop them, keep the own edits
+      // (they live in the overrides, not in the rows) and read the clean set.
+      let resets = 0;
+      for (const notice of round.resets ?? []) {
+        const own = local.find((c) => c.id === notice.calendarId);
+        if (!own || !isReceivedCalendar(own) || own.sharedFrom !== notice.sender) continue;
+        if ((own.resetAt ?? 0) >= notice.resetAt) continue;
+        const merged = normalizeCalendar({ ...own, resetAt: notice.resetAt, updatedAt: Date.now() });
+        await db.saveCalendar(merged);
+        for (const row of (await db.loadManualEvents()).filter((r) => r.calendarId === own.id)) {
+          await db.deleteManualEvent(row.id);
+        }
+        resets += 1;
+        postDebug({ step: 'wrap-backfill', phase: 'reset', calendar: own.id.slice(0, 8) });
+        try {
+          await runBackfill(merged, signal);
+        } catch {
+          // Offline: the next round reads the clean set.
+        }
+      }
+
       for (const ack of round.acks) {
         const own = local.find(
           (c) => c.id === ack.calendarId && c.sharedWith.some((s) => s.pubkey === ack.sender && s.status !== 'accepted'),
@@ -708,7 +747,7 @@ export function useDaybook(): Daybook {
       }
       setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
       setInvites((await db.loadInvites()).filter((i) => !i.declined));
-      if (rotated > 0) setManualEvents(await db.loadManualEvents());
+      if (rotated > 0 || resets > 0) setManualEvents(await db.loadManualEvents());
     },
     [user, nostr, runBackfill],
   );
@@ -1211,6 +1250,22 @@ export function useDaybook(): Daybook {
   );
 
   /**
+   * Tells every participant that the calendar was republished from scratch.
+   * Without this message their cache keeps the copies the reset deleted, and
+   * the counters stay apart; the message makes them drop and re-read.
+   */
+  const sendResetNotice = useCallback(async (calendar: Calendar, resetAt: number) => {
+    const signer = wrapSigner();
+    if (!signer) return;
+    for (const share of calendar.sharedWith) {
+      const message: InviteMessage = { v: 1, type: 'reset', calendarId: calendar.id, resetAt };
+      const wrap = await buildInviteWrap(signer, share.pubkey, message).catch(() => null);
+      if (wrap) await publishSigned(wrap);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  /**
    * Adds a person or changes their role: the current key goes out as a gift
    * wrap and the 31924 event is updated so the `p` tags match.
    */
@@ -1581,6 +1636,49 @@ export function useDaybook(): Daybook {
     );
   }, []);
 
+  /**
+   * "Kalender sauber neu veröffentlichen" — the owner-side reset.
+   *
+   * Deletes every published event of the calendar (all known addresses, paged to
+   * the end), drops the local copies, publishes the local stock once as the
+   * base set and tells the participants. Local edits and tombstones stay. Runs
+   * are idempotent: the same stock produces the same addresses and numbers.
+   */
+  const resetCalendar = useCallback(
+    async (id: string) => {
+      const calendar = (await db.loadCalendars()).map(normalizeCalendar).find((c) => c.id === id);
+      if (!calendar || !user || !nostr) return;
+      if (isReceivedCalendar(calendar)) return;
+      const report = (step: Omit<ResetReport, 'at'>) => {
+        setResetReports((prev) => ({ ...prev, [id]: { ...step, at: Date.now() } }));
+        postDebug({ step: 'reset', calendar: id.slice(0, 8), phase: step.phase, count: step.count });
+      };
+      try {
+        const key = isValidCalendarKey(calendar.key) ? calendar.key : await ensureCalendarKey(id);
+        if (!key) throw new Error('kein Kalenderschlüssel');
+        const deps = { owner: user.pubkey, key, publish: publishDraft };
+        report({ phase: 'query', count: 0 });
+        const events = await collectCalendarEvents(nostr as never, calendar, deps);
+        report({ phase: 'wipe', count: events.length });
+        await wipeCalendarEvents(nostr as never, events, calendar, deps);
+        // Local copies of the calendar go too — the stock below is rebuilt from
+        // the sources. Occurrence edits and tombstones live apart and stay.
+        for (const row of (await db.loadManualEvents()).filter((r) => r.calendarId === id)) {
+          await db.deleteManualEvent(row.id);
+        }
+        setManualEvents(await db.loadManualEvents());
+        report({ phase: 'publish', count: 0 });
+        await publishCalendarHistory(calendar, sources, overrides);
+        const resetAt = Math.floor(Date.now() / 1000);
+        await sendResetNotice(calendar, resetAt);
+        report({ phase: 'done', count: events.length });
+      } catch (error) {
+        report({ phase: 'error', count: 0, error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+    [user, nostr, sources, overrides, ensureCalendarKey, publishCalendarHistory, sendResetNotice],
+  );
+
   // Hidden calendars are filtered here, once: every view, counter, dot and
   // reminder-like list works off this single derived result.
   const calendar = useMemo(() => {
@@ -1591,6 +1689,7 @@ export function useDaybook(): Daybook {
   return {
     ready,
     backfillReports,
+    resetReports,
     tasks,
     sources,
     manualEvents,
@@ -1624,5 +1723,6 @@ export function useDaybook(): Daybook {
     acceptInvite,
     declineInvite,
     canWrite,
+    resetCalendar,
   };
 }

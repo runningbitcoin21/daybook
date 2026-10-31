@@ -233,6 +233,17 @@ export type InviteMessage =
       type: 'ack';
       calendarId: string;
       role: ShareRole;
+    }
+  | {
+      /**
+       * The owner republished the calendar from scratch: the receiver drops its
+       * cached copies of it (its own edits stay) and reads the clean set again.
+       * `resetAt` makes the message idempotent and ordered.
+       */
+      v: 1;
+      type: 'reset';
+      calendarId: string;
+      resetAt: number;
     };
 
 /**
@@ -288,6 +299,8 @@ export interface Calendar {
    * key back after a rotation.
    */
   inviteAt?: number;
+  /** Newest reset-message stamp applied here (only on received calendars). */
+  resetAt?: number;
 }
 
 export function newId(): string {

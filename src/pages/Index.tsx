@@ -27,6 +27,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAppContext } from '@/hooks/useAppContext';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
+import { baseEventCounts } from '@/lib/base-events';
 import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
 import { draftFromManualEvent, draftFromOccurrence, type EventDraft } from '@/lib/event-draft';
 import { monthOf, shiftMonth, todayISO } from '@/lib/date';
@@ -100,11 +101,12 @@ const Index = () => {
   const [calendarDialogOpen, setCalendarDialogOpen] = useState(false);
   const [calendarDialogEntry, setCalendarDialogEntry] = useState<Calendar | null>(null);
 
-  /** Events per calendar — the counter next to each list row. */
-  const eventCounts: Record<string, number> = {};
-  for (const event of daybook.calendar.events) {
-    eventCounts[event.calendarId] = (eventCounts[event.calendarId] ?? 0) + 1;
-  }
+  /**
+   * Counter next to each list row: the stored BASE events of the calendar (a
+   * series counts once, its occurrences do not). Same function on every device,
+   * independent of the visible window — see lib/base-events and NIP.md.
+   */
+  const eventCounts = baseEventCounts(daybook.sources, daybook.manualEvents, daybook.eventOverrides);
 
   const openNewCalendar = () => {
     setCalendarDialogEntry(null);
@@ -591,6 +593,8 @@ const Index = () => {
           onSave={handleSaveCalendar}
           onRemove={daybook.removeCalendar}
           onShare={openShareCalendar}
+          onReset={(calendar) => void daybook.resetCalendar(calendar.id)}
+          resetReport={calendarDialogEntry ? daybook.resetReports[calendarDialogEntry.id] : undefined}
         />
       ) : null}
 

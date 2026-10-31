@@ -1,7 +1,7 @@
 // Create / edit a calendar: name, colour, and the (read-only) share state with
 // its "Teilen" entry. The calendar list itself lives in CalendarList.
 import { useState } from 'react';
-import { Share2 } from 'lucide-react';
+import { RefreshCw, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -17,6 +17,7 @@ import { Switch } from '@/components/ui/switch';
 import { CALENDAR_COLORS, calendarColor } from '@/lib/calendar-color';
 import { DEFAULT_CALENDAR_ID } from '@/lib/calendars';
 import type { Calendar } from '@/lib/types';
+import type { ResetReport } from '@/hooks/useDaybook';
 import { cn } from '@/lib/utils';
 
 export interface CalendarDraft {
@@ -35,6 +36,13 @@ export interface CalendarDialogProps {
   onRemove: (id: string) => void;
   /** Opens the share dialog for this (already saved) calendar. */
   onShare: (calendar: Calendar) => void;
+  /**
+   * Republish the calendar from scratch (owner side). Only offered for own
+   * calendars; the button asks for a confirmation first.
+   */
+  onReset?: (calendar: Calendar) => void;
+  /** Running reset of this calendar, if any. */
+  resetReport?: ResetReport;
 }
 
 export function CalendarDialog({
@@ -45,11 +53,17 @@ export function CalendarDialog({
   onSave,
   onRemove,
   onShare,
+  onReset,
+  resetReport,
 }: CalendarDialogProps) {
   const [draft, setDraft] = useState<CalendarDraft>(() => ({
     name: calendar?.name ?? '',
     color: calendar?.color ?? defaultColor,
   }));
+  // Two-step confirmation: the reset deletes published data, so a wrong tap
+  // must not start it.
+  const [confirmReset, setConfirmReset] = useState(false);
+  const resetting = resetReport?.phase !== undefined && !['done', 'error'].includes(resetReport.phase);
 
   const patch = (partial: Partial<CalendarDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
 
@@ -147,6 +161,67 @@ export function CalendarDialog({
               <Share2 className="size-4" aria-hidden="true" />
               Teilen
             </Button>
+          ) : null}
+
+          {calendar && onReset && !calendar.sharedFrom ? (
+            <div className="grid gap-2 rounded-lg border border-border/70 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Kalender neu veröffentlichen</p>
+                <p className="text-xs text-muted-foreground">
+                  Löscht alle veröffentlichten Termine dieses Kalenders auf den Relays und lädt den
+                  lokalen Bestand einmal frisch hoch. Eigene Bearbeitungen bleiben. Hilft, wenn
+                  Geräte verschiedene Zahlen zeigen.
+                </p>
+              </div>
+              {confirmReset ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    disabled={resetting}
+                    onClick={() => {
+                      setConfirmReset(false);
+                      onReset(calendar);
+                    }}
+                    data-testid="reset-confirm"
+                  >
+                    <RefreshCw className={cn('size-4', resetting && 'animate-spin')} aria-hidden="true" />
+                    Ja, neu veröffentlichen
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmReset(false)}>
+                    Abbrechen
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="justify-start"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(true)}
+                  data-testid="reset-start"
+                >
+                  <RefreshCw className={cn('size-4', resetting && 'animate-spin')} aria-hidden="true" />
+                  {resetting ? 'Läuft …' : 'Neu veröffentlichen'}
+                </Button>
+              )}
+              {resetReport ? (
+                <p
+                  data-testid="reset-report"
+                  data-phase={resetReport.phase}
+                  className={cn('text-xs', resetReport.phase === 'error' ? 'text-destructive' : 'text-muted-foreground')}
+                >
+                  {resetReport.phase === 'query'
+                    ? 'Sammle veröffentlichte Termine …'
+                    : resetReport.phase === 'wipe'
+                      ? `${resetReport.count} Termine gelöscht, lade neu hoch …`
+                      : resetReport.phase === 'publish'
+                        ? 'Lade den Bestand neu hoch …'
+                        : resetReport.phase === 'done'
+                          ? `Fertig — ${resetReport.count} alte Termine ersetzt.`
+                          : `Fehlgeschlagen: ${resetReport.error ?? 'unbekannter Fehler'}`}
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </div>
 

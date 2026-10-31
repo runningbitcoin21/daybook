@@ -24,9 +24,16 @@ export interface Ack {
   sender: string;
 }
 
+export interface ResetNotice {
+  calendarId: string;
+  resetAt: number;
+  sender: string;
+}
+
 export interface WrapRound {
   invites: CalendarInvite[];
   acks: Ack[];
+  resets: ResetNotice[];
   /** Wraps found on the relays (readable or not). */
   found: number;
   /** Wraps that really unwrapped into a known payload. */
@@ -62,6 +69,7 @@ export async function receiveWraps(
   const wrapSigner = asWrapSigner(signer);
   const invites: CalendarInvite[] = [];
   const acks: Ack[] = [];
+  const resets: ResetNotice[] = [];
 
   for (const wrap of wraps) {
     const opened = await unwrapWrap(wrapSigner, ownPubkey, wrap);
@@ -70,6 +78,10 @@ export async function receiveWraps(
 
     if (message.type === 'ack') {
       acks.push({ calendarId: message.calendarId, role: message.role, sender });
+      continue;
+    }
+    if (message.type === 'reset') {
+      resets.push({ calendarId: message.calendarId, resetAt: message.resetAt, sender });
       continue;
     }
 
@@ -87,7 +99,8 @@ export async function receiveWraps(
   // Newest first: an applier that keeps one wrap per calendar then always sees
   // the freshest key first and never reverts to a stale one.
   invites.sort((a, b) => b.createdAt - a.createdAt);
-  return { invites, acks, found: wraps.length, opened: invites.length + acks.length };
+  resets.sort((a, b) => b.resetAt - a.resetAt);
+  return { invites, acks, resets, found: wraps.length, opened: invites.length + acks.length + resets.length };
 }
 
 export interface SharedDataOptions {
