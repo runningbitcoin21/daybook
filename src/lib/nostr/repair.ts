@@ -130,7 +130,9 @@ export async function repairCalendar(
 
     // A published copy of an occurrence that no longer exists (the series was
     // re-anchored, the occurrence was deleted): every version of it goes.
-    if (opts.derived && identity.includes('#') && !opts.derived.has(identity)) {
+    // Only occurrence-override rows are purged as a whole (identity carries
+    // `uid!occurrence`); a basis row is one entry and only ever superseded.
+    if (opts.derived && identity.includes('!') && !opts.derived.has(identity)) {
       const toDelete = versions
         .filter((ev) => now - ev.created_at * 1000 > grace)
         .map((ev): Version => {

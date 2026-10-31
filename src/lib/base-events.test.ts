@@ -5,7 +5,7 @@
 // entfaltete Vorkommen im Ausbreitungsfenster, der Empfänger die zufällig
 // angekommenen Zeilen. Deshalb: eine Definition, eine Funktion, zwei Seiten.
 import { describe, expect, it } from 'vitest';
-import { addressOf, baseEventCounts, baseRows, countKey, isOverrideRow } from './base-events';
+import { addressOf, baseEventCounts, baseRows, countKey, identityOf, isOverrideRow, uidOf } from './base-events';
 import type { EventOverride, IcsSource } from './types';
 
 function ics(uid: string, start: string, rrule?: string, summary = 'Termin'): string {
@@ -51,7 +51,9 @@ describe('base rows', () => {
     const rows = baseRows([source('s', ics('geb-1@x', '2025-03-08', YEARLY))], 'cal-1', [], 5000);
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe('geb-1@x');
-    expect(addressOf(rows[0])).toBe('geb-1@x#2025-03-08');
+    expect(addressOf(rows[0])).toBe('cal-1|geb-1@x#2025-03-08');
+    expect(identityOf(rows[0])).toBe('cal-1|geb-1@x#2025-03-08');
+    expect(uidOf(rows[0].id)).toBe('geb-1@x');
     expect(rows[0].rule).toBe('FREQ=YEARLY');
     expect(rows[0].exdates).toBeUndefined();
   });
@@ -90,7 +92,8 @@ describe('base rows', () => {
     expect(rows).toHaveLength(2);
     const edit = rows.find((r) => r.recid);
     expect(edit?.id).toBe('serie@x#2026-01-06');
-    expect(addressOf(edit!)).toBe('serie@x!2026-01-06#2026-01-09');
+    expect(identityOf(edit!)).toBe('cal-1|serie@x!2026-01-06');
+    expect(addressOf(edit!)).toBe('cal-1|serie@x!2026-01-06#2026-01-09');
     expect(edit?.title).toBe('Umzug');
     expect(isOverrideRow(edit!)).toBe(true);
     expect(isOverrideRow(rows[0])).toBe(false);
@@ -108,7 +111,7 @@ describe('base rows', () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe('serie@x');
-    expect(addressOf(rows[0])).toBe('serie@x#2026-10-01');
+    expect(addressOf(rows[0])).toBe('cal-1|serie@x#2026-10-01');
   });
 });
 

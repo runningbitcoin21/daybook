@@ -587,13 +587,18 @@ export function useDaybook(): Daybook {
         const stored: ManualEvent = {
           ...row,
           id: identity,
-          logicalId: identity,
+          // The logical id is what the other side collapses by: the identity
+          // itself for a basis row (it carries the calendar), the occurrence
+          // key for an edit row (it must match the rendered occurrence).
+          logicalId: row.recid ? `${uidOf(row.id)}#${row.recid}` : identity,
           updatedAt: sameContent ? previous.updatedAt : row.updatedAt,
           privacy: 2,
           nostrD: address,
         };
         await db.saveManualEvent(stored);
-        const result = await publishDraft(eventToNip52(row, key, owner, undefined, calendarAddressId, address));
+        const result = await publishDraft(
+          eventToNip52({ ...row, id: identity, logicalId: stored.logicalId }, key, owner, undefined, calendarAddressId, address),
+        );
         if (result.eventId) await db.saveManualEvent({ ...stored, nostrId: result.eventId });
         if (previous && previous.id !== identity) await db.deleteManualEvent(previous.id);
         // The address moved: the old version is an orphan from now on.
@@ -1669,6 +1674,14 @@ export function useDaybook(): Daybook {
         setManualEvents(await db.loadManualEvents());
         report({ phase: 'publish', count: 0 });
         await publishCalendarHistory(calendar, sources, overrides);
+        // Second pass: whatever is still on the relays and does not belong to
+        // the fresh stock (a leftover that was re-published in between) goes.
+        const stock = new Set(baseRows(sources, id, overrides).map(addressOf));
+        const leftover = (await collectCalendarEvents(nostr as never, calendar, deps)).filter((ev) => {
+          const d = ev.tags.find(([n]) => n === 'd')?.[1];
+          return !d || !stock.has(d);
+        });
+        if (leftover.length > 0) await wipeCalendarEvents(nostr as never, leftover, calendar, deps);
         const resetAt = Math.floor(Date.now() / 1000);
         await sendResetNotice(calendar, resetAt);
         report({ phase: 'done', count: events.length });

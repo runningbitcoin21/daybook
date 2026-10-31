@@ -236,9 +236,11 @@ export function parseNip52(
 
   const now = Date.now();
   const rec = payload.v === RECORD_VERSION && typeof payload.rec === 'string' && payload.rec ? payload.rec : undefined;
-  // `rec` carries `<uid>#<original start>` on an occurrence override; the part
-  // after `#` is the occurrence it replaces.
-  const recid = rec && rec.includes('#') ? rec.slice(rec.indexOf('#') + 1) : undefined;
+  // An override row carries `<uid>#<original start>` as `rec` while its `d` is
+  // the (moved) address — only then is the part after `#` a recurrence id. A
+  // basis row's `rec` IS its address.
+  const override = Boolean(rec) && rec !== id;
+  const recid = override && rec && rec.includes('#') ? rec.slice(rec.indexOf('#') + 1) : undefined;
   return {
     id,
     ...(rec && rec !== id ? { logicalId: rec } : {}),

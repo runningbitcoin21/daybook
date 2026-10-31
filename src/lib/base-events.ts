@@ -25,21 +25,48 @@ import type { EventOverride, IcsSource, ManualEvent } from './types';
  * bleibt beim Verschieben gleich, die Adresse nicht. Der Speicher hält die
  * Identität, die Relays die Adresse.
  */
-export function addressOf(row: { id: string; date: string; startTime: string | null; allDay: boolean; recid?: string }): string {
+export function addressOf(row: {
+  id: string;
+  date: string;
+  startTime: string | null;
+  allDay: boolean;
+  recid?: string;
+  calendarId?: string;
+}): string {
   const uid = uidOf(row.id);
   const start = row.allDay || !row.startTime ? row.date : `${row.date}T${row.startTime}`;
-  return row.recid ? `${uid}!${row.recid}#${start}` : `${uid}#${start}`;
+  const prefix = row.calendarId ? `${row.calendarId}|` : '';
+  return row.recid ? `${prefix}${uid}!${row.recid}#${start}` : `${prefix}${uid}#${start}`;
 }
 
-/** Speicher-Identität einer Zeile: UID, bei Überschreibungen `UID#Vorkommen`. */
-export function identityOf(row: { id: string; recid?: string; logicalId?: string }): string {
-  return row.recid ? (row.logicalId ?? row.id) : uidOf(row.id);
+/**
+ * Speicher-Identität einer Zeile: die Adresse des Basis-Events, bei
+ * Überschreibungen `UID!Vorkommen` (nie mit der Adresse verwechselbar). Sie
+ * bleibt beim Verschieben einer Überschreibung gleich.
+ */
+export function identityOf(row: {
+  id: string;
+  date: string;
+  startTime: string | null;
+  allDay: boolean;
+  recid?: string;
+  logicalId?: string;
+  calendarId?: string;
+}): string {
+  const prefix = row.calendarId ? `${row.calendarId}|` : '';
+  return row.recid ? `${prefix}${uidOf(row.id)}!${row.recid}` : addressOf(row);
 }
 
-/** UID-Teil einer Adresse (`uid#start` → `uid`, `uid!occ#start` → `uid`). */
+/**
+ * UID-Teil einer Adresse. Adressen tragen den Kalender vorne
+ * (`<calendarId>|<uid>#<start>`), weil dieselbe UID samt Start in zwei
+ * Kalendern liegen kann; hier bleibt nur die UID übrig.
+ */
 export function uidOf(address: string): string {
-  const hash = address.indexOf('#');
-  const head = hash >= 0 ? address.slice(0, hash) : address;
+  const bar = address.indexOf('|');
+  const rest = bar >= 0 ? address.slice(bar + 1) : address;
+  const hash = rest.indexOf('#');
+  const head = hash >= 0 ? rest.slice(0, hash) : rest;
   const bang = head.indexOf('!');
   return bang >= 0 ? head.slice(0, bang) : head;
 }
@@ -106,32 +133,38 @@ export function baseRows(
     .filter((source) => !calendarId || (source.calendarId ?? '') === calendarId)
     .map((source) => ({ source, calendarId: source.calendarId ?? calendarId, events: parseIcs(source.raw).events }));
 
-  // Dieselbe UID kann in mehreren Uploads liegen; die Ansicht entfaltet nur
-  // den neuesten, also gilt er auch hier.
+  // Dieselbe UID kann in mehreren Uploads DESSELBEN Kalenders liegen; die
+  // Ansicht entfaltet nur den neuesten, also gilt er auch hier. Dieselbe UID in
+  // zwei verschiedenen Kalendern bleibt zweimal erhalten.
   const winnerOf = new Map<string, IcsSource>();
-  for (const { source, events } of parsedBySource) {
+  for (const { source, calendarId: sourceCalendar, events } of parsedBySource) {
     for (const ev of events) {
       if (ev.uid.startsWith('generated-')) continue;
-      const prev = winnerOf.get(ev.uid);
-      if (!prev || prev.uploadedAt <= source.uploadedAt) winnerOf.set(ev.uid, source);
+      const key = `${sourceCalendar}:${ev.uid}`;
+      const prev = winnerOf.get(key);
+      if (!prev || prev.uploadedAt <= source.uploadedAt) winnerOf.set(key, source);
     }
   }
 
   const byKey = new Map(overrides.map((o) => [o.key, o]));
   const rows: ManualEvent[] = [];
+  // The same UID can sit in two different calendars (two exports of the same
+  // source family) — the dedupe therefore keys on calendar + identity.
   const seen = new Set<string>();
 
   for (const { source, calendarId: sourceCalendar, events } of parsedBySource) {
-    const kept = events.filter((ev) => ev.uid.startsWith('generated-') || winnerOf.get(ev.uid) === source);
+    const kept = events.filter(
+      (ev) => ev.uid.startsWith('generated-') || winnerOf.get(`${sourceCalendar}:${ev.uid}`) === source,
+    );
 
     for (const master of kept.filter((ev) => !ev.recurrenceId && !ev.cancelled)) {
-      if (seen.has(master.uid)) continue;
-      seen.add(master.uid);
+      if (seen.has(`${sourceCalendar}:${master.uid}`)) continue;
+      seen.add(`${sourceCalendar}:${master.uid}`);
 
       // Gelöschte Vorkommen: bei einer Serie als Ausschluss, beim Einzeltermin
       // verschwindet er ganz.
       const excluded = [...master.exdates];
-      for (const [key, override] of byKey) {
+      for (const override of byKey.values()) {
         if (!override.deletedAt || override.uid !== master.uid) continue;
         excluded.push(override.occurrence);
       }
@@ -151,8 +184,8 @@ export function baseRows(
     for (const edit of kept.filter((ev) => ev.recurrenceId && !ev.cancelled)) {
       const occurrence = edit.recurrenceId as string;
       const identity = `${edit.uid}#${occurrence}`;
-      if (seen.has(identity)) continue;
-      seen.add(identity);
+      if (seen.has(`${sourceCalendar}:${identity}`)) continue;
+      seen.add(`${sourceCalendar}:${identity}`);
       rows.push(rowOf(edit, sourceCalendar, identity, identity, now, { recid: occurrence }));
     }
   }
@@ -162,8 +195,8 @@ export function baseRows(
   for (const override of overrides) {
     if (override.calendarId !== calendarId || override.deletedAt || !override.editedAt) continue;
     const identity = `${override.uid}#${override.occurrence}`;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
+    if (seen.has(`${override.calendarId}:${identity}`)) continue;
+    seen.add(`${override.calendarId}:${identity}`);
     const allDay = override.allDay;
     const timed = !allDay;
     rows.push({

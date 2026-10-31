@@ -21,7 +21,6 @@ import { ownerAddressIds } from '../calendars';
 import { tryDecryptWithKey } from './nip44';
 import {
   CALENDAR_KIND,
-  DELETION_KIND,
   EVENT_DATE_KIND,
   EVENT_TIME_KIND,
   deletionTemplate,

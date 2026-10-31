@@ -224,8 +224,7 @@ export function buildCalendar(
  * so a received series renders exactly like an imported one.
  */
 export function expandStoredSeries(row: ManualEvent, range: { from: string; to: string }): CalEvent[] {
-  const hash = row.id.indexOf('#');
-  const uid = hash >= 0 ? row.id.slice(0, hash) : row.id;
+  const uid = uidOf(row.id);
   const timed = !row.allDay && row.startTime !== null;
   const ev: ParsedEvent = {
     uid,

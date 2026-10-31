@@ -275,7 +275,9 @@ describe('relay orphans of a changed occurrence', () => {
     const movedEvent = published().find((e) => e.tags.some(([n, v]) => n === 'd' && v.endsWith(moved)));
     expect(movedEvent).toBeDefined();
     // The series itself keeps its address — exactly one basis row for it.
-    expect(published().filter((e) => e.tags.some(([n, v]) => n === 'd' && v === `geb-1@tunia#${BIRTHDAY}`))).toHaveLength(1);
+    expect(
+      published().filter((e) => e.tags.some(([n, v]) => n === 'd' && v.endsWith(`geb-1@tunia#${BIRTHDAY}`))),
+    ).toHaveLength(1);
 
     await seedGuest(calendar);
     const seen = await guestSees(calendar.id);

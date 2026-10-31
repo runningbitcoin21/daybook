@@ -35,19 +35,21 @@ export function normalizeCalendar(calendar: Calendar): Calendar {
     const parsed = CalendarShareSchema.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
   });
-  const ownerIds = calendar.sharedFrom
-    ? [...new Set([...(Array.isArray(calendar.ownerIds) ? calendar.ownerIds : []), calendar.id])]
-    : calendar.ownerIds;
+  // Every calendar knows the addresses it was published under, newest last —
+  // a received one follows the owner's, an own one keeps its earlier ids so a
+  // reset still finds the old versions.
+  const ownerIds = [...new Set([...(Array.isArray(calendar.ownerIds) ? calendar.ownerIds : []), calendar.id])];
   return { ...calendar, sharedWith, shared: sharedWith.length > 0, ownerIds };
 }
 
 /**
- * Address ids of a calendar as its OWNER publishes them (newest last). For an
- * own calendar that is its id; for a received one every id the owner has used.
+ * Address ids of a calendar as its OWNER publishes them (newest last): every id
+ * the owner has used. The local id always closes the list, so a write goes to
+ * the current address.
  */
 export function ownerAddressIds(calendar: Calendar): string[] {
-  if (!calendar.sharedFrom) return [calendar.id];
-  return calendar.ownerIds && calendar.ownerIds.length > 0 ? calendar.ownerIds : [calendar.id];
+  const ids = Array.isArray(calendar.ownerIds) ? calendar.ownerIds : [];
+  return ids.length > 0 ? ids : [calendar.id];
 }
 
 /** The address id a write goes to: always the owner's current one. */
