@@ -314,6 +314,10 @@ describe('republish a calendar from scratch', () => {
 
     const guestEvents = await db.loadManualEvents();
     const guestCounts = baseEventCounts([], guestEvents, []);
+    // One row per identity: a second row under the same logical id would
+    // collapse on the other device and shrink its counter behind our back.
+    const logical = ownerEvents.map((r) => r.logicalId ?? r.id);
+    expect(new Set(logical).size).toBe(logical.length);
     for (const calendar of ownerCalendars) {
       expect(guestCounts[calendar.id] ?? 0).toBe(ownerCounts[calendar.id] ?? 0);
     }

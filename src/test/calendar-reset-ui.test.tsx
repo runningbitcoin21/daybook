@@ -2,7 +2,7 @@
 // asks once more before it touches published data, and reports what it did. A
 // received calendar never offers it (the owner runs it there).
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CalendarDialog } from '@/components/daybook/CalendarDialog';
 import type { Calendar } from '@/lib/types';
 
@@ -61,9 +61,26 @@ describe('republish button in the calendar sheet', () => {
     expect(onReset.mock.calls[0][0]).toMatchObject({ id: 'cal-arbeit' });
   });
 
-  it('reports the run', () => {
-    setup(own, { resetReport: { phase: 'wipe', count: 96, at: 1 } });
+  it('reports the run and its progress', () => {
+    setup(own, { resetReport: { phase: 'delete-done', count: 96, at: 1, total: 304 } });
     expect(screen.getByTestId('reset-report')).toHaveTextContent('96 Termine gelöscht');
+    cleanup();
+    // The publish phase names the numbers — "Fertig" must not appear yet.
+    setup(own, { resetReport: { phase: 'publish-progress', count: 120, at: 1, total: 304 } });
+    expect(screen.getByTestId('reset-report')).toHaveTextContent('120 von 304 bestätigt');
+    expect(screen.getByTestId('reset-report')).not.toHaveTextContent('Fertig');
+  });
+
+  it('only says Fertig when every row is confirmed', () => {
+    setup(own, { resetReport: { phase: 'publish-done', count: 304, at: 1, total: 304 } });
+    expect(screen.getByTestId('reset-report')).toHaveTextContent('Fertig');
+  });
+
+  it('names an incomplete run and keeps the button busy-safe', () => {
+    setup(own, { resetReport: { phase: 'error', count: 120, at: 1, total: 304, error: '3 von 304 Terminen nicht bestätigt' } });
+    expect(screen.getByTestId('reset-report')).toHaveTextContent('Nicht vollständig');
+    expect(screen.getByTestId('reset-report')).toHaveTextContent('3 von 304');
+    expect(screen.getByTestId('reset-start')).toHaveTextContent('Neu veröffentlichen');
   });
 
   it('is not offered on a received calendar', () => {
