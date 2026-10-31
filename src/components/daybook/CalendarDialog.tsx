@@ -187,7 +187,12 @@ export function CalendarDialog({
                     <RefreshCw className={cn('size-4', resetting && 'animate-spin')} aria-hidden="true" />
                     Ja, neu veröffentlichen
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmReset(false)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setConfirmReset(false)}
+                    data-testid="reset-cancel"
+                  >
                     Abbrechen
                   </Button>
                 </div>
