@@ -7,6 +7,7 @@ import * as db from '../db';
 
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { isValidCalendarKey } from './nip44';
+import { ownerAddressIds } from '../calendars';
 
 export interface SubscribeOptions {
   signal?: AbortSignal;
@@ -79,15 +80,25 @@ export async function fetchOwnData(
 
   const stored: ManualEvent[] = [];
   const existing = new Map((await db.loadManualEvents()).map((e) => [e.id, e]));
+  // The `a` tag carries the address id the owner published under, which is NOT
+  // the local calendar id once an address has moved. Resolving through the
+  // `ownerIds` keeps the row (and the counter) on its calendar.
+  const localCalendars = await db.loadCalendars();
+  const calendarFor = (addressId: string | undefined): Calendar | undefined =>
+    addressId
+      ? localCalendars.find((c) => c.id === addressId || ownerAddressIds(c).includes(addressId))
+      : undefined;
   for (const ev of batch) {
     if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
     if (hasDeletion(batch, ev)) continue;
     const id = tagValue(ev, 'd');
     if (!id) continue;
     const calendarRef = tagValue(ev, 'a');
-    const calendarId = calendarRef?.split(':')[2];
+    const addressId = calendarRef?.split(':')[2];
+    const calendar = calendarFor(addressId);
+    const calendarId = calendar?.id ?? addressId;
     const key = calendarId ? (keys.get(calendarId) ?? opts.keyFor(calendarId)) : undefined;
-    const row = parseNip52(ev, key);
+    const row = parseNip52(ev, key, calendarId);
     if (!row) continue;
     // One row per logical occurrence: an edited entry sits on the relays under
     // a new `d` while the old version may survive — both must not add up.
