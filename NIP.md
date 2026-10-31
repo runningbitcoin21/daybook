@@ -295,6 +295,10 @@ deshalb erst richtig, wenn der Bestand wirklich auf den Relays steht:
   der Job bleibt gespeichert (`resetJobs`). Der nächste App-Start setzt ihn fort
   — ohne zweiten Löschdurchgang, idempotent über dieselben Adressen. Erst nach
   allem wird der Job gelöscht und der Reset-Wrap geschickt.
+- Gelöscht wird ebenfalls zurückgeprüft: ein kind 5 gilt erst als angekommen,
+  wenn das Event beim nächsten Lesen weg ist; sonst geht der Batch erneut raus
+  (bis zu drei Runden). Nicht-Bestand unter der Adresse wird am Ende in bis zu
+  drei Runden nachgeräumt.
 - Telemetrie je Kalender an `/debug-log`: `delete-start`, `delete-done(N)`,
   `publish-start(M)`, `publish-progress(i/M)`, `publish-done`, `error`.
 
