@@ -238,8 +238,9 @@ describe('reset under a slow relay', () => {
     const stored = (await db.loadManualEvents()).filter((r) => r.calendarId === calendar.id);
     expect(stored).toHaveLength(5);
     expect(baseEventCounts([], await db.loadManualEvents(), [])[calendar.id]).toBe(5);
-    // No job left over: the run is finished, not merely parked.
+    // No job and no outbox copy left: the run is finished, not merely parked.
     expect(await db.loadResetJobs()).toHaveLength(0);
+    expect(await db.loadOutbox()).toHaveLength(0);
     expect(hook.result.current.d.resetReports[calendar.id].phase).toBe('publish-done');
 
     // The run is visible in the telemetry, step by step.

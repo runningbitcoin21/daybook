@@ -130,6 +130,17 @@ export class Outbox {
     }
   }
 
+  /** Removes every entry the predicate matches (returns how many went). */
+  async dropWhere(predicate: (entry: OutboxEntry) => boolean): Promise<number> {
+    let dropped = 0;
+    for (const entry of await this.store.load()) {
+      if (!predicate(entry)) continue;
+      await this.store.remove(entry.id);
+      dropped += 1;
+    }
+    return dropped;
+  }
+
   /** Next due time, or null when the queue is empty. */
   nextAttemptAt(entries: OutboxEntry[]): number | null {
     if (entries.length === 0) return null;

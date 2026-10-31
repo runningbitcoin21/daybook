@@ -31,7 +31,7 @@ import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, calendarToNip52, deletionTemplate, eventToNip52 } from '@/lib/nostr/nip52';
 import { repairCalendar } from '@/lib/nostr/repair';
 import { runShapeMigration } from '@/lib/nostr/migrate';
-import { publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/publish';
+import { dropQueuedFor, publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/publish';
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import * as taskSync from '@/lib/nostr/tasks';
 import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
@@ -1782,6 +1782,8 @@ export function useDaybook(): Daybook {
         return !d || !stockAddresses.has(d);
       });
       if (leftover.length > 0) await wipeCalendarEvents(nostr as never, leftover, calendar, deps);
+      // Anything the outbox still holds for these addresses is already out.
+      await dropQueuedFor(stockAddresses);
       await sendResetNotice(calendar, Math.floor(Date.now() / 1000));
       await db.deleteResetJob(id);
       report({ phase: 'publish-done', count: stock.length, total: stock.length });

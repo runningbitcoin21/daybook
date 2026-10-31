@@ -99,6 +99,23 @@ export async function publishSigned(event: NostrEvent): Promise<PublishResult> {
   }
 }
 
+/**
+ * Drops queued drafts for the given relay addresses.
+ *
+ * A reset retries a rejected publish itself; the copy `publishDraft` parked in
+ * the outbox is then dead weight and would keep the "waiting for connection"
+ * status alive for minutes after the run finished.
+ */
+export async function dropQueuedFor(addresses: Set<string>): Promise<number> {
+  if (addresses.size === 0) return 0;
+  const dropped = await outboxInstance().dropWhere((entry) => {
+    const d = entry.tags.find(([name]) => name === 'd')?.[1];
+    return Boolean(d && addresses.has(d) && (entry.kind === 31922 || entry.kind === 31923));
+  });
+  if (dropped > 0) notify();
+  return dropped;
+}
+
 /** Retries everything currently due. Returns null while logged out. */
 export async function flushOutbox(): Promise<FlushResult | null> {
   if (!sender) return null;
