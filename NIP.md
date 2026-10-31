@@ -292,8 +292,13 @@ oben). `v: 4` ergänzt drei optionale Felder:
   fehlt bei Einzelterminen.
 - `exdates` — Startwerte (`YYYY-MM-DD` oder Wandzeit), die die Regel auslässt
   (EXDATE des Imports und lokale Tombstones).
-- `recid` — Originalstart des Vorkommens, das diese Zeile ersetzt. Gesetzt =
-  die Zeile ist eine Vorkommens-Überschreibung und zählt nicht als Basis-Event.
+- Eine **Vorkommens-Überschreibung** erkennt der Leser daran, dass `rec`
+  (`<uid>#<Originalstart>`) von ihrem `d` abweicht: `d` ist die verschobene
+  Adresse, `rec` die Identität des ersetzten Vorkommens. Solche Zeilen zählen
+  nicht als Basis-Event.
+- Das `d`-Tag trägt vorne die Kalender-ID (`<calendarId>|<uid>#<start>`), weil
+  dieselbe UID samt Start in zwei Kalendern liegen kann und Adressen sonst
+  kollidieren.
 
 `v: 3`, `v: 2` und `v: 1` bleiben lesbar; fehlt `rule`, ist es ein Einzeltermin.
 
