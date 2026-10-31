@@ -83,6 +83,17 @@ export interface ManualEvent {
    * is still waiting for the one-time migration.
    */
   privacy?: 2;
+  /**
+   * RRULE of the series this row stands for (without the `RRULE:` prefix).
+   * A series is ONE stored row: the views expand it over their window, the
+   * relays carry it as one event. Absent on single entries.
+   */
+  rule?: string;
+  /**
+   * Occurrence starts the rule leaves out (import EXDATEs plus local
+   * tombstones). Only meaningful together with `rule`.
+   */
+  exdates?: string[];
 }
 
 /**

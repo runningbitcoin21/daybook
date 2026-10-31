@@ -244,3 +244,36 @@ describe('deletion template', () => {
     expect(draft.tags).toEqual([['e', 'a'], ['e', 'b']]);
   });
 });
+
+describe('series shape (v4)', () => {
+  it('trägt Regel und Ausschlüsse verschlüsselt und liest sie zurück', () => {
+    const row = manualEvent({
+      id: 'geb-1@x#2025-03-08',
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      date: '2025-03-08',
+      rule: 'FREQ=YEARLY',
+      exdates: ['2027-03-08'],
+    });
+    const draft = eventToNip52(row, KEY, PUBKEY);
+    // Nichts von der Regel steht lesbar in den Tags.
+    expect(draft.tags.some(([, v]) => v.includes('FREQ'))).toBe(false);
+    const back = parseNip52(asEvent(draft), KEY);
+    expect(back?.rule).toBe('FREQ=YEARLY');
+    expect(back?.exdates).toEqual(['2027-03-08']);
+    expect(back?.id).toBe('geb-1@x#2025-03-08');
+  });
+
+  it('lässt einen Einzeltermin ohne Regel', () => {
+    const back = parseNip52(asEvent(eventToNip52(manualEvent(), KEY, PUBKEY)), KEY);
+    expect(back?.rule).toBeUndefined();
+  });
+
+  it('hält die logische Identität einer Überschreibungszeile getrennt von ihrer Adresse', () => {
+    const row = manualEvent({ id: 'serie@x!2026-01-06#2026-01-09', logicalId: 'serie@x#2026-01-06' });
+    const back = parseNip52(asEvent(eventToNip52(row, KEY, PUBKEY)), KEY);
+    expect(back?.id).toBe('serie@x!2026-01-06#2026-01-09');
+    expect(back?.logicalId).toBe('serie@x#2026-01-06');
+  });
+});

@@ -40,10 +40,16 @@ export const CLIENT_VALUE = 'daybook';
 export const PRIVACY_SHAPE = 2;
 
 /**
- * Body version that also carries the logical record id (`rec`). Version 2
- * bodies stay readable; the field is simply missing there.
+ * Body version that also carries the logical record id (`rec`) and — from
+ * version 4 — the series rule (`rule`, `exdates`). Older bodies stay readable;
+ * their fields are simply missing.
+ *
+ * Version 4 turns a series into ONE event: an imported VEVENT is published at
+ * `<uid>#<start>` with its RRULE instead of one event per occurrence, so the
+ * stored set on both sides is the base set and the counter can be the same
+ * number everywhere (see NIP.md, „Zählregel“).
  */
-export const RECORD_VERSION = 3;
+export const RECORD_VERSION = 4;
 
 /** Unsigned event body, packaged for the signer. */
 export interface EventDraft {
@@ -76,6 +82,10 @@ interface EventPayload {
   end?: string;
   /** IANA zone the wall time was written in; only on timed entries. */
   tzid?: string;
+  /** RRULE of the series (without the `RRULE:` prefix). */
+  rule?: string;
+  /** Occurrence starts the rule leaves out. */
+  exdates?: string[];
 }
 
 /** Shape of the encrypted calendar body (`v: 1` carries only the name). */
@@ -132,6 +142,9 @@ export function eventToNip52(
     start: event.date,
     end: addDays(event.date, 1),
   };
+
+  if (event.rule) payload.rule = event.rule;
+  if (event.exdates && event.exdates.length > 0) payload.exdates = event.exdates;
 
   if (!event.allDay) {
     const startTime = event.startTime ?? '00:00';
@@ -236,6 +249,10 @@ export function parseNip52(
     createdAt: now,
     updatedAt: now,
     ...(shape2 ? { privacy: PRIVACY_SHAPE } : {}),
+    ...(typeof payload.rule === 'string' && payload.rule ? { rule: payload.rule } : {}),
+    ...(Array.isArray(payload.exdates) && payload.exdates.length > 0
+      ? { exdates: payload.exdates.filter((d): d is string => typeof d === 'string') }
+      : {}),
   };
 }
 

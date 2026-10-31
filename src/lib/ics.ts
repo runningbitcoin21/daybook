@@ -87,7 +87,7 @@ export interface ExpandRange {
 }
 
 const WEEKDAY_CODES: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
-const WEEKDAY_NAMES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const WEEKDAY_NAMES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 const MAX_ITERATIONS = 20000;
 const MAX_OCCURRENCES = 1000;
 
@@ -211,7 +211,7 @@ function parseDurationMinutes(value: string): number | null {
   return (sign === '-' ? -1 : 1) * minutes;
 }
 
-function parseRrule(value: string, warnings: string[]): ParsedRrule | null {
+export function parseRrule(value: string, warnings: string[]): ParsedRrule | null {
   let freq: ParsedRrule['freq'] | null = null;
   let interval = 1;
   let count: number | null = null;
@@ -255,6 +255,26 @@ function parseRrule(value: string, warnings: string[]): ParsedRrule | null {
     return null;
   }
   return { freq, interval, count, until, byday };
+}
+
+const WEEKDAY_NAMES_ALT = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/** RRULE-Wert einer Regel (ohne `RRULE:`) — die Gegenrichtung zu parseRrule. */
+export function serializeRrule(r: ParsedRrule): string {
+  const parts = [`FREQ=${r.freq}`];
+  if (r.interval > 1) parts.push(`INTERVAL=${r.interval}`);
+  if (r.count !== null) parts.push(`COUNT=${r.count}`);
+  if (r.until) parts.push(`UNTIL=${r.until.slice(0, 10).replace(/-/g, '')}`);
+  if (r.byday.length > 0) {
+    parts.push(`BYDAY=${r.byday.map((b) => `${b.ordinal ?? ''}${WEEKDAY_NAMES_ALT[b.day]}`).join(',')}`);
+  }
+  return parts.join(';');
+}
+
+/** Gespeicherter RRULE-Wert zurück in eine Regel; null, wenn unbrauchbar. */
+export function parseStoredRrule(value: string | undefined): ParsedRrule | null {
+  if (!value) return null;
+  return parseRrule(value, []);
 }
 
 function trySetStart(ev: ParsedEvent, value: string, params: Record<string, string>, warnings: string[]): void {
