@@ -459,3 +459,64 @@ describe('manual events merge into the derived calendar', () => {
     expect(buildCalendar([], [manual]).events).toEqual([]);
   });
 });
+
+describe('received series rows (one stored row per series)', () => {
+  function seriesRow(over: Partial<ManualEvent> = {}): ManualEvent {
+    const anchor = addDays(todayISO(), -30);
+    return {
+      id: `serie@x#${anchor}`,
+      logicalId: `serie@x#${anchor}`,
+      calendarId: 'cal-privat',
+      title: 'Stammtisch',
+      date: anchor,
+      startTime: '19:00',
+      endTime: '21:00',
+      allDay: false,
+      category: '',
+      location: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+      rule: 'FREQ=WEEKLY;INTERVAL=1;BYDAY=TH',
+      ...over,
+    };
+  }
+
+  it('entfaltet eine empfangene Serie im Fenster, obwohl der Anker davor liegt', () => {
+    const row = seriesRow();
+    const { events } = buildCalendar([], [row]);
+    expect(events.length).toBeGreaterThan(8);
+    // Every occurrence keeps the series identity as its key prefix.
+    for (const ev of events) expect(ev.key.startsWith('serie@x#')).toBe(true);
+    expect(events.every((e) => e.title === 'Stammtisch')).toBe(true);
+  });
+
+  it('überspringt Ausschlüsse (exdates)', () => {
+    const anchor = addDays(todayISO(), -30);
+    const skipped = addDays(todayISO(), 2);
+    const row = seriesRow({ id: `d@x#${anchor}T19:00`, logicalId: `d@x#${anchor}T19:00`, date: anchor, rule: 'FREQ=DAILY;INTERVAL=1', exdates: [`${skipped}T19:00`] });
+    const { events } = buildCalendar([], [row]);
+    expect(eventsOnDay(events, skipped)).toEqual([]);
+    expect(eventsOnDay(events, addDays(todayISO(), 1)).length).toBe(1);
+  });
+
+  it('legt eine Überschreibungszeile über genau ihr Vorkommen', () => {
+    const anchor = addDays(todayISO(), -7);
+    const target = addDays(todayISO(), 1);
+    const row = seriesRow({ id: `d@x#${anchor}T19:00`, logicalId: `d@x#${anchor}T19:00`, date: anchor, rule: 'FREQ=DAILY;INTERVAL=1' });
+    const edit: ManualEvent = {
+      ...row,
+      id: `d@x!${target}T19:00#${target}T19:00`,
+      logicalId: `d@x#${target}T19:00`,
+      title: 'Ausnahme',
+      date: target,
+    };
+    const { events } = buildCalendar([], [row, edit]);
+    const onDay = eventsOnDay(events, target);
+    expect(onDay).toHaveLength(1);
+    expect(onDay[0].title).toBe('Ausnahme');
+    expect(onDay[0].edited).toBe(true);
+    // The override row itself never renders as a second entry.
+    expect(eventsOnDay(events, addDays(todayISO(), 2))[0].title).toBe('Stammtisch');
+  });
+});

@@ -3,7 +3,7 @@
 import type { Bucket, CalEvent, EventOverride, IcsSource, ManualEvent, Task } from './types';
 import { MANUAL_SOURCE_ID } from './types';
 import { addDays, todayISO } from './date';
-import { expandEvents, parseIcs, type ParsedEvent } from './ics';
+import { expandEvents, parseIcs, parseStoredRrule, type ParsedEvent } from './ics';
 import { DEFAULT_CALENDAR_ID } from './calendars';
 import { nextDue } from './recurrence';
 
@@ -148,12 +148,95 @@ export function buildCalendar(
 
   // Manual entries are appended last: they never compete with ICS UIDs and
   // stay editable in place. Outside the horizon they cannot be reached anyway.
+  //
+  // A row that carries a rule is a whole series (received from another device):
+  // it is expanded here, at render time, so the store holds one row per series.
+  // A row whose logical identity differs from its address replaces exactly that
+  // occurrence; local overrides still win over it.
+  const wireOverrides = new Map<string, ManualEvent>();
   for (const manual of manualEvents) {
-    if (manual.date < from || manual.date > to) continue;
+    const identity = manual.logicalId;
+    if (identity && identity !== manual.id) wireOverrides.set(identity, manual);
+  }
+  for (const manual of manualEvents) {
+    if (manual.logicalId && manual.logicalId !== manual.id) continue;
     if (derivedKeys.has(manual.logicalId ?? manual.id)) continue;
+    if (manual.rule) {
+      // The anchor may sit far outside the window: the rule decides.
+      for (const occurrence of expandStoredSeries(manual, { from, to })) {
+        const local = overrides.get(occurrence.key);
+        if (local?.deletedAt) continue;
+        const wire = wireOverrides.get(occurrence.key);
+        const patch = local
+          ? {
+              title: local.title,
+              location: local.location,
+              notes: local.description,
+              category: local.categories[0] ?? '',
+              calendarId: local.calendarId,
+            }
+          : wire
+            ? {
+                title: wire.title,
+                location: wire.location ?? '',
+                notes: wire.notes,
+                category: wire.category,
+                calendarId: wire.calendarId ?? '',
+              }
+            : null;
+        events.push(
+          patch
+            ? {
+                ...occurrence,
+                title: patch.title,
+                location: patch.location || occurrence.location,
+                description: patch.notes,
+                categories: patch.category ? [patch.category] : occurrence.categories,
+                calendarId: patch.calendarId || occurrence.calendarId,
+                edited: true,
+              }
+            : occurrence,
+        );
+      }
+      continue;
+    }
+    if (manual.date < from || manual.date > to) continue;
     events.push(manualEventToCalEvent(manual));
   }
   return { events: events.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)), warnings };
+}
+
+/**
+ * Expands one stored series row over the window. Same expander as the import,
+ * so a received series renders exactly like an imported one.
+ */
+export function expandStoredSeries(row: ManualEvent, range: { from: string; to: string }): CalEvent[] {
+  const hash = row.id.indexOf('#');
+  const uid = hash >= 0 ? row.id.slice(0, hash) : row.id;
+  const timed = !row.allDay && row.startTime !== null;
+  const ev: ParsedEvent = {
+    uid,
+    title: row.title,
+    start: timed ? `${row.date}T${row.startTime}` : row.date,
+    end: row.allDay ? addDays(row.date, 1) : row.endTime ? `${row.date}T${row.endTime}` : null,
+    allDay: !timed,
+    location: row.location ?? '',
+    description: row.notes,
+    categories: row.category.trim() ? [row.category.trim()] : [],
+    rrule: parseStoredRrule(row.rule),
+    // A date-only exclusion also drops the timed occurrence of that day.
+    exdates: new Set(
+      (row.exdates ?? []).flatMap((d) => (d.includes('T') || !timed ? [d] : [d, `${d}T${row.startTime}`])),
+    ),
+    recurrenceId: null,
+    cancelled: false,
+    sourceId: MANUAL_SOURCE_ID,
+  };
+  return expandEvents([ev], range).map((occurrence) => ({
+    ...occurrence,
+    calendarId: row.calendarId || DEFAULT_CALENDAR_ID,
+    manual: true,
+  }));
 }
 
 export function eventsOnDay(events: CalEvent[], iso: string): CalEvent[] {
