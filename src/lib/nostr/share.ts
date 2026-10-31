@@ -16,6 +16,7 @@ import { isReceivedCalendar, currentOwnerId, ownerAddressIds } from '../calendar
 import { isValidCalendarKey, tryDecryptWithKey } from './nip44';
 import { CALENDAR_KIND, DELETION_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { unwrapWrap, GIFT_WRAP_KIND, type WrapSigner } from './wrap';
+import { uidOf } from '../base-events';
 
 export interface Ack {
   calendarId: string;
@@ -286,8 +287,12 @@ export async function storeSharedEvents(
 
     // Identity is the logical occurrence, never the address: an edited entry
     // was republished under a new `d` while its old version may still sit on a
-    // relay. Both then land on ONE row, the newest wins.
-    const identity = row.logicalId ?? d;
+    // relay. Both then land on ONE row, the newest wins. An edit gets the
+    // store's `<cal>|<uid>!<original start>` id (same as the reset writes), its
+    // payload keeps the `<uid>#<original start>` form.
+    const identity = row.recid && row.logicalId
+      ? `${calendar.id}|${uidOf(row.logicalId)}!${row.recid}`
+      : (row.logicalId ?? d);
     // A deletion of this version's address only kills the row when the same
     // batch holds no other live version of the identity: the owner's clean-up
     // removes a duplicate, not the entry.
@@ -298,7 +303,9 @@ export async function storeSharedEvents(
     const stored: ManualEvent = {
       ...row,
       id: identity,
-      logicalId: identity,
+      // The payload form stays: the view matches an edit onto its occurrence by
+      // `logicalId` (`<uid>#<original start>`), not by the store id.
+      logicalId: row.logicalId ?? identity,
       nostrD: d,
       calendarId: calendar.id,
       createdAt: ev.created_at * 1000,

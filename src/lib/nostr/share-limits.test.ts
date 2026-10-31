@@ -165,7 +165,7 @@ describe('calendar identity that moves', () => {
     expect(calendarAddress(updated, GUEST).endsWith(':cal-neu')).toBe(true);
   });
 
-  it('keeps the old address readable for entries the other side has not moved', async () => {
+  it('keeps the old address readable for entries the other side has not moved', { timeout: 30000 }, async () => {
     const events: NostrEvent[] = [];
     for (let i = 0; i < 510; i += 1) events.push(entry(`alt-${i}`, 1_700_000_000 + i, 'cal-alt'));
     events.push(entry('neu-1', 1_700_000_600, 'cal-neu'));

@@ -40,6 +40,7 @@ import {
   missingFromStock,
   publishStock,
   wipeCalendarEvents,
+  wipeLeftovers,
   type ResetPhase,
 } from '@/lib/nostr/reset';
 import { addressOf, baseRows, identityOf, isOverrideRow, uidOf } from '@/lib/base-events';
@@ -1747,9 +1748,13 @@ export function useDaybook(): Daybook {
         if (old && old.id !== identity) await db.deleteManualEvent(old.id);
       }
       // Rows this calendar no longer has (garbage from older shapes) go too —
-      // after the stock is stored, never before.
+      // after the stock is stored, never before. And a row whose store id is
+      // not its identity (older builds dropped the calendar prefix) is a second
+      // copy of a stock row: the relay keeps one event per address, so the
+      // second copy would make the counter larger than the relay forever.
       for (const row of stored) {
-        if (stockIdentities.has(identityOf(row))) continue;
+        const identity = identityOf(row);
+        if (stockIdentities.has(identity) && row.id === identity) continue;
         await db.deleteManualEvent(row.id);
       }
       setManualEvents(await db.loadManualEvents());
@@ -1777,11 +1782,9 @@ export function useDaybook(): Daybook {
         throw new Error(`${missing.length} von ${stock.length} Terminen nicht bestätigt`);
       }
 
-      const leftover = (await collectCalendarEvents(nostr as never, calendar, deps)).filter((ev) => {
-        const d = ev.tags.find(([n]) => n === 'd')?.[1];
-        return !d || !stockAddresses.has(d);
-      });
-      if (leftover.length > 0) await wipeCalendarEvents(nostr as never, leftover, calendar, deps);
+      // Everything that is not the fresh stock goes (leftovers, versions that
+      // were re-published in between).
+      await wipeLeftovers(nostr as never, calendar, stockAddresses, deps);
       // Anything the outbox still holds for these addresses is already out.
       await dropQueuedFor(stockAddresses);
       await sendResetNotice(calendar, Math.floor(Date.now() / 1000));

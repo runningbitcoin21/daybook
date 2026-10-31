@@ -43,6 +43,8 @@ const PAGE = 500;
 const MAX_PAGES = 40;
 /** Ids per kind-5 event (relays reject megabyte deletions). */
 const DELETE_BATCH = 200;
+/** Rounds of "delete, read back, delete again" until the garbage stays gone. */
+const DELETE_ROUNDS = 3;
 /**
  * Timing of the publish phase. Mutable on purpose: the tests shorten it instead
  * of waiting seconds per row, the app uses the defaults.
@@ -186,18 +188,28 @@ export async function wipeCalendarEvents(
   calendar: Calendar,
   deps: ResetDeps,
 ): Promise<number> {
-  void nostr;
   if (events.length === 0) return 0;
   const addresses = ownerAddressIds(calendar).flatMap((id) => [
     `${EVENT_DATE_KIND}:${deps.owner}:${id}`,
     `${EVENT_TIME_KIND}:${deps.owner}:${id}`,
   ]);
-  for (let i = 0; i < events.length; i += DELETE_BATCH) {
-    const ids = events.slice(i, i + DELETE_BATCH).map((ev) => ev.id);
-    // The addresses ride along once; repeating them per batch is harmless.
-    await deps.publish(deletionTemplate(ids, i === 0 ? addresses : []));
+  const deleted = events.length;
+  let remaining = events;
+  // A deletion is only real when it reached the relays: `pool.event` resolves
+  // as soon as ONE relay took it, so a relay that missed the batch keeps its
+  // copies and the next read shows them again. Read back and repeat.
+  for (let round = 0; round < DELETE_ROUNDS && remaining.length > 0; round += 1) {
+    if (deps.signal?.aborted) break;
+    for (let i = 0; i < remaining.length; i += DELETE_BATCH) {
+      const ids = remaining.slice(i, i + DELETE_BATCH).map((ev) => ev.id);
+      // The addresses ride along once; repeating them per batch is harmless.
+      await deps.publish(deletionTemplate(ids, i === 0 && round === 0 ? addresses : []));
+    }
+    const shown = new Map((await collectCalendarEvents(nostr, calendar, deps)).map((ev) => [ev.id, ev]));
+    remaining = remaining.filter((ev) => shown.has(ev.id));
+    if (remaining.length > 0) await (deps.sleep ?? defaultSleep)(400);
   }
-  return events.length;
+  return deleted;
 }
 
 export interface StockPublishResult {
@@ -257,6 +269,31 @@ export async function publishStock(
 
   const aborted = Boolean(deps.signal?.aborted) || index < rows.length;
   return { confirmed, failed, untouched: Math.max(0, rows.length - index), aborted };
+}
+
+/**
+ * Removes everything of the calendar that is not part of the stock — leftovers
+ * of older shapes, a version that was re-published while the run was going on.
+ * Repeats (and reads back) until the relays hold nothing but the stock.
+ */
+export async function wipeLeftovers(
+  nostr: NPool,
+  calendar: Calendar,
+  stock: Set<string>,
+  deps: ResetDeps,
+): Promise<number> {
+  let removed = 0;
+  for (let round = 0; round < DELETE_ROUNDS; round += 1) {
+    if (deps.signal?.aborted) break;
+    const leftover = (await collectCalendarEvents(nostr, calendar, deps)).filter((ev) => {
+      const d = ev.tags.find(([n]) => n === 'd')?.[1];
+      return !d || !stock.has(d);
+    });
+    if (leftover.length === 0) break;
+    await wipeCalendarEvents(nostr, leftover, calendar, deps);
+    removed += leftover.length;
+  }
+  return removed;
 }
 
 /** `d` values that are actually on the relays under the calendar's addresses. */

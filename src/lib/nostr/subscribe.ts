@@ -8,6 +8,7 @@ import * as db from '../db';
 import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { isValidCalendarKey } from './nip44';
 import { ownerAddressIds } from '../calendars';
+import { uidOf } from '../base-events';
 
 export interface SubscribeOptions {
   signal?: AbortSignal;
@@ -101,8 +102,13 @@ export async function fetchOwnData(
     const row = parseNip52(ev, key, calendarId);
     if (!row) continue;
     // One row per logical occurrence: an edited entry sits on the relays under
-    // a new `d` while the old version may survive — both must not add up.
-    const identity = row.logicalId ?? id;
+    // a new `d` while the old version may survive — both must not add up. The
+    // store id is the identity (`<cal>|<uid>!<original start>` for an edit), so
+    // it stays the same as the one the reset writes; the payload keeps the
+    // `<uid>#<original start>` form in `rec`.
+    const identity = row.recid && row.logicalId
+      ? `${calendarId ? `${calendarId}|` : ''}${uidOf(row.logicalId)}!${row.recid}`
+      : (row.logicalId ?? id);
     const previous = existing.get(identity);
     if (previous && previous.nostrId !== ev.id) {
       if (previous.nostrCreatedAt !== undefined) {
@@ -114,7 +120,9 @@ export async function fetchOwnData(
     const storedRow: ManualEvent = {
       ...row,
       id: identity,
-      logicalId: identity,
+      // The payload form stays: the view matches an edit onto its occurrence by
+      // `logicalId` (`<uid>#<original start>`), not by the store id.
+      logicalId: row.logicalId ?? identity,
       nostrD: id,
       calendarId: calendarId ?? row.calendarId,
       createdAt: ev.created_at * 1000,
