@@ -12,7 +12,7 @@ denen Daybook die Standard-Kinds belegt.
 | 31922 | NIP-52 | ganztägiger Kalendereintrag (datumsbasiert) |
 | 31923 | NIP-52 | zeitbasierter Kalendereintrag (Unix-Sekunden + `start_tzid`) |
 | 31924 | NIP-52 | Kalender (addressable, Container für Termine) |
-| 30078 | NIP-78 | Aufgabe (`d` = `daybook-task:<id>`, Body an die eigene Pubkey verschlüsselt) |
+| 30078 | NIP-78 | Aufgabe (`d` = `daybook-task:<id>`) und Einladungs-Antwort (`d` = `daybook-invite:<sha256(wrap-id)>`), Body jeweils an die eigene Pubkey verschlüsselt |
 | 5 | NIP-09 | Löschung eines Events, einer Kalender- oder Aufgaben-Adresse |
 | 1059 | NIP-59 | Gift Wrap — ab Stufe 3 für Schlüsselverteilung an Freigaben |
 
@@ -129,8 +129,11 @@ rumor (kind 14, unsigniert)  = Einladungs-JSON an den Empfänger
   Seal-Signatur, `rumor.pubkey === seal.pubkey`.
 - Payload: `{ v:1, type:"invite", calendarId, calendarName, key, role }` bzw.
   `{ v:1, type:"ack", calendarId, role }` als Antwort auf eine Annahme.
-- Einladungen werden unter der Wrap-ID abgelegt (idempotent, abgelehnte bleiben
-  als `declined` liegen); erst „Annehmen“ legt den Kalender lokal an.
+- Einladungen werden unter der Wrap-ID abgelegt (idempotent); die Antwort
+  (Annehmen/Ablehnen) liegt seit Runde 33 als Beleg auf den Relays — siehe
+  „Einladungs-Entscheide“. Als `stale` markierte (tote) und beantwortete
+  Einladungen werden nie angeboten; erst „Annehmen“ legt den Kalender lokal
+  an.
 - Rollenwechsel = neuer Wrap mit derselben Kalender-ID. Entfernen = neuer
   Kalenderschlüssel, alle Termine neu verschlüsselt, 31924 ohne `p` der Person.
 - **Das Postfach wird gelesen, nicht nur abonniert.** Ein Wrap erreicht nur ein
@@ -147,6 +150,58 @@ rumor (kind 14, unsigniert)  = Einladungs-JSON an den Empfänger
 - **Manueller Hebel:** „Schlüssel erneut senden“ im Freigabe-Dialog schickt den
   aktuellen Schlüssel erneut an alle Teilnehmer — für Geräte, die die Rotation
   verpasst haben (z. B. eine Person, die zwischenzeitlich entfernt wurde).
+
+## Einladungs-Entscheide (Receipts, Runde 33)
+
+Ein Wrap kommt wieder: jedes Login, jeder frische Kontext liest dasselbe
+Postfach. Eine Entscheidung, die nur im lokalen Speicher des einen Geräts
+liegt, gilt deshalb nirgendwo sonst — die Ablehnung am Telefon bot dieselbe
+Hülle am Tablet erneut an. Entscheidungen werden deshalb publiziert, nach
+demselben Muster wie die Aufgaben:
+
+- Ein Event je Wrap-Entscheidung, kind 30078, `d` =
+  `daybook-invite:<sha256-hex(wrap-id)>`. Der Hash trennt die Antwort von der
+  Hülle: ein Relay sieht, *dass* ein Beleg existiert, nicht *welchen* Wrap er
+  beantwortet (die Wrap-ID kennt nur, wer das Postfach lesen darf). Die
+  Adresse ersetzt eine spätere Entscheidung über eine frühere, statt Kopien zu
+  sammeln.
+- Body NIP-44-verschlüsselt an die eigene Pubkey:
+  `{ v:1, wrap, calendar, decision: "accepted"|"declined", decidedAt }` —
+  lesbar nur auf den eigenen Geräten.
+- **Publiziert ist bestätigt, nicht abgeschickt** (Regel der Reset-Runde):
+  bis zu drei Versuche mit Backoff, danach Rücklesen der eigenen Adresse; erst
+  ein sichtbarer Beleg zählt. Ein unbestätigtes Ablehnen würde die Einladung
+  überall wieder auferstehen lassen — der lokale Beschluss steht trotzdem, die
+  Outbox trägt den Entwurf nach.
+- **Gelesen vor jedem Anbieten.** Der Wrap-Backfill lädt die Belege gepaged
+  (wie jede Historie) und wendet sie an, bevor eine Hülle zur Einladung wird:
+  `declined` auf den gewählten (neuesten) Wrap eines Kalenders → nie wieder
+  anbieten, auf keinem Gerät; `accepted` auf irgendeinen Wrap des Kalenders →
+  der Kalender wird ohne Dialog übernommen (Termine per Backfill sofort
+  nachgeladen). Rotation bleibt unberührt: für einen bereits gefolgten
+  Kalender gilt weiter der Wrap selbst.
+- **Migration:** lokal abgelehnte Einladungen älterer Builds bekommen ihren
+  Beleg beim ersten Lauf nachgereicht — die Antwort verlässt damit nachträglich
+  das Gerät, auf dem sie gefallen ist.
+
+### Tote Einladungen
+
+Eine Hülle überlebt ihren Kalender. Löst die Kalender-Adresse (`d` aus der
+Einladung beim Besitzer) zu keinem lebenden 31924 mehr auf, ist die Einladung
+**tot**: sie wird als `stale` abgelegt und nie angeboten. „Tot“ ist eine
+Tatsache, keine Schätzung:
+
+- ein Relay, das ein kind 5 verpasst, liefert das 31924 weiter — eine
+  Besitzer-Löschung (`a` = `31924:<besitzer>:<id>`), die **neuer** ist als das
+  neueste 31924, zählt deshalb ebenfalls als gelöscht;
+- der Reset löscht und veröffentlicht denselben Kalender neu — eine Löschung,
+  die **älter** ist als das neueste 31924, wird ignoriert;
+- eine fehlgeschlagene Abfrage gilt als lebendig — ein wackeliger Relay
+  versteckt keine echte Einladung.
+
+Der Zustand wird in jeder Runde neu geprüft; eine irrtümlich als tot
+markierte Einladung heilt sich von allein, sobald die Adresse wieder auflöst.
+
 
 ## Nachlesen der Historie (Backfill)
 
