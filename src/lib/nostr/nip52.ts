@@ -125,6 +125,8 @@ export function eventToNip52(
   tzid: string = deviceTimeZone(),
   /** Owner-side calendar id for the `a` tag; defaults to the local one. */
   addressId?: string,
+  /** Relay address (`d`) when it differs from the local row id. */
+  address?: string,
 ): EventDraft {
   const zone = isValidTimeZone(tzid) ? tzid : 'UTC';
   const kind = event.allDay ? EVENT_DATE_KIND : EVENT_TIME_KIND;
@@ -161,7 +163,7 @@ export function eventToNip52(
   return {
     kind,
     tags: [
-      ['d', event.id],
+      ['d', address ?? event.id],
       ['a', `${CALENDAR_KIND}:${pubkey}:${addressId ?? event.calendarId ?? 'cal-privat'}`],
       [CLIENT_TAG, CLIENT_VALUE],
       ['alt', `Daybook Kalendereintrag${event.allDay ? ' (ganztägig)' : ''}`],
@@ -234,9 +236,13 @@ export function parseNip52(
 
   const now = Date.now();
   const rec = payload.v === RECORD_VERSION && typeof payload.rec === 'string' && payload.rec ? payload.rec : undefined;
+  // `rec` carries `<uid>#<original start>` on an occurrence override; the part
+  // after `#` is the occurrence it replaces.
+  const recid = rec && rec.includes('#') ? rec.slice(rec.indexOf('#') + 1) : undefined;
   return {
     id,
     ...(rec && rec !== id ? { logicalId: rec } : {}),
+    ...(recid ? { recid } : {}),
     calendarId,
     title: payload.title ?? tagValue(ev.tags, 'title') ?? 'Termin',
     date,

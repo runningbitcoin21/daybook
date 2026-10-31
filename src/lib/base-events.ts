@@ -17,14 +17,23 @@
 import { parseIcs, serializeRrule, type ParsedEvent } from './ics';
 import type { EventOverride, IcsSource, ManualEvent } from './types';
 
-/** Adresse eines Basis-Events: `<uid>#<start>`, stabil über Re-Importe. */
-export function baseAddress(uid: string, start: string): string {
-  return `${uid}#${start}`;
+/**
+ * Adresse einer Zeile auf den Relays: `<uid>#<start>` für ein Basis-Event,
+ * `<uid>!<originalstart>#<start>` für eine Vorkommens-Überschreibung.
+ *
+ * Die *Identität* einer Zeile ist dagegen `<uid>` bzw. `<uid>#<start>` — sie
+ * bleibt beim Verschieben gleich, die Adresse nicht. Der Speicher hält die
+ * Identität, die Relays die Adresse.
+ */
+export function addressOf(row: { id: string; date: string; startTime: string | null; allDay: boolean; recid?: string }): string {
+  const uid = uidOf(row.id);
+  const start = row.allDay || !row.startTime ? row.date : `${row.date}T${row.startTime}`;
+  return row.recid ? `${uid}!${row.recid}#${start}` : `${uid}#${start}`;
 }
 
-/** Adresse einer Vorkommens-Überschreibung: `<uid>!<originalstart>#<start>`. */
-export function overrideAddress(uid: string, occurrence: string, start: string): string {
-  return `${uid}!${occurrence}#${start}`;
+/** Speicher-Identität einer Zeile: UID, bei Überschreibungen `UID#Vorkommen`. */
+export function identityOf(row: { id: string; recid?: string; logicalId?: string }): string {
+  return row.recid ? (row.logicalId ?? row.id) : uidOf(row.id);
 }
 
 /** UID-Teil einer Adresse (`uid#start` → `uid`, `uid!occ#start` → `uid`). */
@@ -41,8 +50,8 @@ export function countKey(row: { id: string }): string {
 }
 
 /** Ob eine Zeile ein Vorkommen ersetzt (statt ein Basis-Event zu sein). */
-export function isOverrideRow(row: { id: string; logicalId?: string }): boolean {
-  return (row.logicalId ?? row.id) !== row.id;
+export function isOverrideRow(row: { recid?: string }): boolean {
+  return Boolean(row.recid);
 }
 
 function keyOf(ev: ParsedEvent): string {
@@ -116,9 +125,8 @@ export function baseRows(
     const kept = events.filter((ev) => ev.uid.startsWith('generated-') || winnerOf.get(ev.uid) === source);
 
     for (const master of kept.filter((ev) => !ev.recurrenceId && !ev.cancelled)) {
-      const address = baseAddress(master.uid, keyOf(master));
-      if (seen.has(address)) continue;
-      seen.add(address);
+      if (seen.has(master.uid)) continue;
+      seen.add(master.uid);
 
       // Gelöschte Vorkommen: bei einer Serie als Ausschluss, beim Einzeltermin
       // verschwindet er ganz.
@@ -127,12 +135,12 @@ export function baseRows(
         if (!override.deletedAt || override.uid !== master.uid) continue;
         excluded.push(override.occurrence);
       }
-      const ownKey = baseAddress(master.uid, keyOf(master));
+      const ownKey = `${master.uid}#${keyOf(master)}`;
       const ownDeleted = byKey.get(ownKey)?.deletedAt;
       if (!master.rrule && ownDeleted) continue;
 
       rows.push(
-        rowOf(master, sourceCalendar, address, address, now, {
+        rowOf(master, sourceCalendar, master.uid, master.uid, now, {
           ...(master.rrule ? { rule: serializeRrule(master.rrule) } : {}),
           ...(excluded.length > 0 ? { exdates: [...new Set(excluded)] } : {}),
         }),
@@ -142,10 +150,10 @@ export function baseRows(
     // RECURRENCE-ID-Zeilen des Imports sind schon Bearbeitungen.
     for (const edit of kept.filter((ev) => ev.recurrenceId && !ev.cancelled)) {
       const occurrence = edit.recurrenceId as string;
-      const address = overrideAddress(edit.uid, occurrence, keyOf(edit));
-      if (seen.has(address)) continue;
-      seen.add(address);
-      rows.push(rowOf(edit, sourceCalendar, address, `${edit.uid}#${occurrence}`, now));
+      const identity = `${edit.uid}#${occurrence}`;
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      rows.push(rowOf(edit, sourceCalendar, identity, identity, now, { recid: occurrence }));
     }
   }
 
@@ -153,14 +161,15 @@ export function baseRows(
   // stammen (RECURRENCE-ID-Varianten kommen oben schon mit).
   for (const override of overrides) {
     if (override.calendarId !== calendarId || override.deletedAt || !override.editedAt) continue;
-    const address = overrideAddress(override.uid, override.occurrence, override.start);
-    if (seen.has(address)) continue;
-    seen.add(address);
+    const identity = `${override.uid}#${override.occurrence}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
     const allDay = override.allDay;
     const timed = !allDay;
     rows.push({
-      id: address,
-      logicalId: `${override.uid}#${override.occurrence}`,
+      id: identity,
+      logicalId: identity,
+      recid: override.occurrence,
       calendarId,
       title: override.title,
       date: override.start.slice(0, 10),

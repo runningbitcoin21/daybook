@@ -506,8 +506,9 @@ describe('received series rows (one stored row per series)', () => {
     const row = seriesRow({ id: `d@x#${anchor}T19:00`, logicalId: `d@x#${anchor}T19:00`, date: anchor, rule: 'FREQ=DAILY;INTERVAL=1' });
     const edit: ManualEvent = {
       ...row,
-      id: `d@x!${target}T19:00#${target}T19:00`,
+      id: `d@x#${target}T19:00`,
       logicalId: `d@x#${target}T19:00`,
+      recid: `${target}T19:00`,
       title: 'Ausnahme',
       date: target,
     };

@@ -5,7 +5,7 @@
 // entfaltete Vorkommen im Ausbreitungsfenster, der Empfänger die zufällig
 // angekommenen Zeilen. Deshalb: eine Definition, eine Funktion, zwei Seiten.
 import { describe, expect, it } from 'vitest';
-import { baseEventCounts, baseRows, countKey, isOverrideRow } from './base-events';
+import { addressOf, baseEventCounts, baseRows, countKey, isOverrideRow } from './base-events';
 import type { EventOverride, IcsSource } from './types';
 
 function ics(uid: string, start: string, rrule?: string, summary = 'Termin'): string {
@@ -50,7 +50,8 @@ describe('base rows', () => {
   it('macht aus einer Jahres-Serie genau eine Zeile mit Regel', () => {
     const rows = baseRows([source('s', ics('geb-1@x', '2025-03-08', YEARLY))], 'cal-1', [], 5000);
     expect(rows).toHaveLength(1);
-    expect(rows[0].id).toBe('geb-1@x#2025-03-08');
+    expect(rows[0].id).toBe('geb-1@x');
+    expect(addressOf(rows[0])).toBe('geb-1@x#2025-03-08');
     expect(rows[0].rule).toBe('FREQ=YEARLY');
     expect(rows[0].exdates).toBeUndefined();
   });
@@ -87,9 +88,9 @@ describe('base rows', () => {
       5000,
     );
     expect(rows).toHaveLength(2);
-    const edit = rows.find((r) => r.id.includes('!'));
-    expect(edit?.id).toBe('serie@x!2026-01-06#2026-01-09');
-    expect(edit?.logicalId).toBe('serie@x#2026-01-06');
+    const edit = rows.find((r) => r.recid);
+    expect(edit?.id).toBe('serie@x#2026-01-06');
+    expect(addressOf(edit!)).toBe('serie@x!2026-01-06#2026-01-09');
     expect(edit?.title).toBe('Umzug');
     expect(isOverrideRow(edit!)).toBe(true);
     expect(isOverrideRow(rows[0])).toBe(false);
@@ -106,7 +107,8 @@ describe('base rows', () => {
       5000,
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].id).toBe('serie@x#2026-10-01');
+    expect(rows[0].id).toBe('serie@x');
+    expect(addressOf(rows[0])).toBe('serie@x#2026-10-01');
   });
 });
 
@@ -127,7 +129,7 @@ describe('counting', () => {
   it('zählt Handeinträge mit, Vorkommens-Überschreibungen nicht', () => {
     const counts = baseEventCounts(sources, [
       { id: 'hand-1', calendarId: 'cal-1', title: 'Hand', date: '2026-03-03', startTime: null, endTime: null, allDay: true, category: '', notes: '', createdAt: 1, updatedAt: 1 },
-      { id: 'jahr@x!2026-03-08#2026-03-09', logicalId: 'jahr@x#2026-03-08', calendarId: 'cal-1', title: 'Geburtstag', date: '2026-03-09', startTime: null, endTime: null, allDay: true, category: '', notes: '', createdAt: 1, updatedAt: 1 },
+      { id: 'jahr@x#2026-03-08', recid: '2026-03-08', calendarId: 'cal-1', title: 'Geburtstag', date: '2026-03-09', startTime: null, endTime: null, allDay: true, category: '', notes: '', createdAt: 1, updatedAt: 1 },
     ]);
     expect(counts['cal-1']).toBe(4);
   });

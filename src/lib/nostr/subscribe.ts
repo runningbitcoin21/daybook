@@ -93,8 +93,12 @@ export async function fetchOwnData(
     // a new `d` while the old version may survive — both must not add up.
     const identity = row.logicalId ?? id;
     const previous = existing.get(identity);
-    if (previous?.nostrId !== ev.id) {
-      if (previous?.nostrCreatedAt !== undefined && previous.nostrCreatedAt >= ev.created_at) continue;
+    if (previous && previous.nostrId !== ev.id) {
+      if (previous.nostrCreatedAt !== undefined) {
+        if (previous.nostrCreatedAt > ev.created_at) continue;
+        // Same second: only a moved address counts as newer.
+        if (previous.nostrCreatedAt === ev.created_at && (previous.nostrD ?? previous.id) === id) continue;
+      } else if (previous.updatedAt > ev.created_at * 1000 && (previous.nostrD ?? previous.id) === id) continue;
     }
     const storedRow: ManualEvent = {
       ...row,

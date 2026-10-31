@@ -125,7 +125,7 @@ describe('running the shape migration', () => {
     expect(republished[0].tags.map(([n]) => n)).not.toContain('start');
     // The body opens with the calendar key and carries the whole entry.
     const payload = JSON.parse(tryDecryptWithKey(KEY, republished[0].content) ?? '{}');
-    expect(payload).toMatchObject({ v: 3, title: 'Zahnarzt', allDay: false, categories: ['Gesundheit'] });
+    expect(payload).toMatchObject({ v: 4, title: 'Zahnarzt', allDay: false, categories: ['Gesundheit'] });
     expect(payload.start).toMatch(/^\d+$/);
 
     const deletion = h.drafts.find((d) => d.kind === 5);

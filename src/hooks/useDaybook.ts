@@ -35,7 +35,7 @@ import { publishDraft, publishSigned, type PublishOutcome } from '@/lib/nostr/pu
 import { fetchOwnData, unwrapWithSigner } from '@/lib/nostr/subscribe';
 import * as taskSync from '@/lib/nostr/tasks';
 import { backfillCalendar, fetchSharedData, receiveWraps, type BackfillStep } from '@/lib/nostr/share';
-import { mirrorRows } from '@/lib/source-events';
+import { addressOf, baseRows, identityOf, isOverrideRow, uidOf } from '@/lib/base-events';
 import { postDebug } from '@/lib/debugLog';
 import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
 import { nextPosition, ranksFor } from '@/lib/tasks';
@@ -493,21 +493,24 @@ export function useDaybook(): Daybook {
     await publishDraft(deletionTemplate([row.nostrId], [`${kind}:${owner}:${row.nostrD ?? row.id}`]));
   }, []);
 
-  /** Publishes the imported occurrences of a calendar that are not on the
-   *  relays yet ("mirror rows", see lib/source-events). Runs on import, on
-   *  sharing and on start for already shared calendars, so a calendar filled
-   *  from an import is complete everywhere — not just on the device that
-   *  imported it. */
+  /**
+   * Publishes the import of a calendar onto the relays (see lib/base-events).
+   *
+   * Since round 29 a series travels as ONE event with its rule, not as one
+   * event per occurrence: that keeps the stored set on both sides equal to the
+   * base set, which the counter shows. Runs on import, on sharing and on start
+   * for already shared calendars, so a calendar filled from an import is
+   * complete everywhere — not just on the device that imported it.
+   */
   const publishCalendarHistory = useCallback(
     async (calendar: Calendar, allSources: IcsSource[] = sources, allOverrides: EventOverride[] = overrides) => {
       if (!user || !canWriteCalendar(calendar)) return;
       const local = await db.loadManualEvents();
-      // Newest local state per logical occurrence wins the comparison below.
-      const published = new Map<string, ManualEvent>();
-      for (const row of [...local].sort((a, b) => a.updatedAt - b.updatedAt)) {
-        published.set(row.logicalId ?? row.id, row);
-      }
-      const rows = mirrorRows(allSources, calendar.id, new Set(published.keys()), Date.now(), allOverrides);
+      const localOfCalendar = local.filter((row) => row.calendarId === calendar.id);
+      // Rows are addressed by identity here, never by their relay address: the
+      // address changes on a move, the identity does not.
+      const storedByIdentity = new Map(localOfCalendar.map((row) => [identityOf(row), row]));
+      const rows = baseRows(allSources, calendar.id, allOverrides);
       const key = isValidCalendarKey(calendar.key) ? calendar.key : generateCalendarKey();
       if (key !== calendar.key) {
         const withKey: Calendar = { ...calendar, key, updatedAt: Date.now() };
@@ -516,24 +519,68 @@ export function useDaybook(): Daybook {
       }
       const owner = calendar.sharedFrom ?? user.pubkey;
       const calendarAddressId = currentOwnerId(calendar);
-      // Tombstoned occurrences keep their published version until it is gone.
-      for (const override of allOverrides) {
-        if (!override.deletedAt || override.calendarId !== calendar.id) continue;
-        const row = published.get(override.key);
-        if (!row?.nostrId) continue;
-        await deleteVersion(row, owner);
+      const keep = new Set(rows.map(identityOf));
+      // Rows that belong to an import are recognised by their UID: only those
+      // can fall away when a source changes. Hand entries and entries other
+      // members wrote stay, even when this calendar has no import at all.
+      const sourceUids = new Set(
+        allSources
+          .filter((source) => (source.calendarId ?? '') === calendar.id)
+          .flatMap((source) => parseIcs(source.raw).events.map((ev) => ev.uid)),
+      );
+
+      // What the sources no longer produce (a tombstoned single entry, a
+      // re-anchored series) leaves the relays and the store.
+      for (const row of localOfCalendar) {
+        if (keep.has(identityOf(row))) continue;
+        if (!sourceUids.has(uidOf(row.id))) continue;
+        if (row.nostrId) await deleteVersion(row, owner);
         await db.deleteManualEvent(row.id);
-        published.delete(override.key);
       }
+
       for (const row of rows) {
-        const previous = published.get(row.logicalId ?? row.id);
-        await db.saveManualEvent({ ...row, privacy: 2, nostrD: previous?.nostrD });
-        const result = await publishDraft(eventToNip52(row, key, owner, undefined, calendarAddressId));
-        if (result.eventId) {
-          await db.saveManualEvent({ ...row, nostrId: result.eventId, nostrD: row.id, privacy: 2 });
+        const identity = identityOf(row);
+        const address = addressOf(row);
+        const previous = storedByIdentity.get(identity);
+        if (!previous?.nostrId) {
+          // never published: fall through and send it
+        } else if (!isOverrideRow(row)) {
+          // A basis row lives at exactly one address: same address = nothing to
+          // send, a re-anchored series has a new one and goes out again.
+          if (previous.nostrD === address) continue;
+        } else if (
+          previous.id === identity &&
+          previous.title === row.title &&
+          previous.date === row.date &&
+          previous.notes === row.notes &&
+          previous.location === row.location
+        ) {
+          continue;
         }
+        // Unchanged content keeps the old timestamp, so the repair pass does not
+        // see a "newer local state" on every start and republish forever.
+        const sameContent =
+          previous !== undefined &&
+          previous.title === row.title &&
+          previous.date === row.date &&
+          previous.notes === row.notes &&
+          previous.location === row.location &&
+          previous.rule === row.rule &&
+          (previous.exdates ?? []).join('|') === (row.exdates ?? []).join('|');
+        const stored: ManualEvent = {
+          ...row,
+          id: identity,
+          logicalId: identity,
+          updatedAt: sameContent ? previous.updatedAt : row.updatedAt,
+          privacy: 2,
+          nostrD: address,
+        };
+        await db.saveManualEvent(stored);
+        const result = await publishDraft(eventToNip52(row, key, owner, undefined, calendarAddressId, address));
+        if (result.eventId) await db.saveManualEvent({ ...stored, nostrId: result.eventId });
+        if (previous && previous.id !== identity) await db.deleteManualEvent(previous.id);
         // The address moved: the old version is an orphan from now on.
-        if (previous?.nostrId && (previous.nostrD ?? previous.id) !== row.id) {
+        if (previous?.nostrId && (previous.nostrD ?? previous.id) !== address) {
           await deleteVersion(previous, owner);
         }
       }
@@ -675,7 +722,9 @@ export function useDaybook(): Daybook {
         if (!key) return;
         const owner = addressOwner(row.calendarId) ?? user.pubkey;
         const previous = (await db.loadManualEvents()).find((e) => e.id === row.id);
-        const result = await publishDraft(eventToNip52(row, key, owner, undefined, addressId(row.calendarId)));
+        const result = await publishDraft(
+          eventToNip52(row, key, owner, undefined, addressId(row.calendarId), addressOf(row)),
+        );
 
         if (result.eventId) {
           setManualEvents((prev) => {
@@ -914,7 +963,8 @@ export function useDaybook(): Daybook {
         // What the sources produce today: everything else that was published
         // for this calendar is a leftover (a re-anchored series).
         const derived = new Set(
-          mirrorRows(sources, calendar.id, new Set(), Date.now(), overrides).map((r) => r.logicalId ?? r.id),
+          // What the sources produce today, base rows and occurrence edits alike.
+          baseRows(sources, calendar.id, overrides).map((r) => r.logicalId ?? r.id),
         );
         const result = await repairCalendar(nostr as never, user.pubkey, {
           signal,
@@ -923,7 +973,8 @@ export function useDaybook(): Daybook {
           current: new Set(localByIdentity.keys()),
           derived,
           localByIdentity,
-          republish: (row) => publishDraft(eventToNip52(row, key, user.pubkey)),
+          republish: (row) =>
+            publishDraft(eventToNip52(row, key, user.pubkey, undefined, calendar.id, addressOf(row))),
           deleteVersions: (versions) =>
             publishDraft(
               deletionTemplate(versions.map((v) => v.id), versions.map((v) => v.address)),
@@ -1216,7 +1267,9 @@ export function useDaybook(): Daybook {
         // unreadable for everybody who stayed.
         if (user) {
           for (const row of (await db.loadManualEvents()).filter((e) => e.calendarId === id)) {
-            await publishDraft(eventToNip52(row, key, addressOwner(id) ?? user.pubkey, undefined, addressId(id)));
+            await publishDraft(
+              eventToNip52(row, key, addressOwner(id) ?? user.pubkey, undefined, addressId(id), addressOf(row)),
+            );
             await db.saveManualEvent({ ...row, privacy: 2 });
           }
         }

@@ -23,6 +23,7 @@
 import type { NostrEvent, NPool } from '@nostrify/nostrify';
 import type { ManualEvent } from '../types';
 import { EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52 } from './nip52';
+import { addressOf } from '../base-events';
 
 /** An address reference for one published version. */
 export interface Version {
@@ -109,7 +110,23 @@ export async function repairCalendar(
     // Nothing local to compare against: keep whatever the relays have.
     if (!opts.current.has(identity)) continue;
     result.inspected += 1;
-    versions.sort((a, b) => b.created_at - a.created_at);
+    // Newest first; on a same-second tie the address the local row lives at
+    // now wins — otherwise the sweep would delete the fresh version and keep
+    // the superseded one.
+    // The address the local state would be published at — independent of the
+    // stored `nostrD`, which an incoming copy may have overwritten.
+    const localRow = opts.localByIdentity.get(identity);
+    const currentD = localRow ? (localRow.nostrD ?? addressOf(localRow)) : undefined;
+    const dOf = (ev: NostrEvent): string => ev.tags.find(([n]) => n === 'd')?.[1] ?? '';
+    // Rank: the address the row lives at now, then any full address, then a
+    // bare identity (an older build published without a start).
+    const rank = (ev: NostrEvent): number => {
+      const d = dOf(ev);
+      if (d === currentD) return 0;
+      return d.includes('#') ? 1 : 2;
+    };
+    // Newest first; the current address only decides same-second ties.
+    versions.sort((a, b) => b.created_at - a.created_at || rank(a) - rank(b));
 
     // A published copy of an occurrence that no longer exists (the series was
     // re-anchored, the occurrence was deleted): every version of it goes.
@@ -132,12 +149,16 @@ export async function repairCalendar(
 
     const doomed = versions.slice(1);
     if (doomed.length > 0) {
+      // A duplicate at the survivor's own address must go by event id only:
+      // an `a` deletion would kill the survivor as well.
+      const survivorD = dOf(versions[0]);
       const toDelete = doomed
         .filter((ev) => now - ev.created_at * 1000 > grace)
         .map((ev): Version => {
-          const d = ev.tags.find(([n]) => n === 'd')?.[1] ?? '';
+          const d = dOf(ev);
           return { id: ev.id, address: `${ev.kind}:${ownPubkey}:${d}` };
-        });
+        })
+        .map((v) => (v.address.endsWith(`:${survivorD}`) ? { ...v, address: '' } : v));
       if (toDelete.length > 0) {
         await opts.deleteVersions(toDelete);
         result.deleted += toDelete.length;
@@ -146,10 +167,12 @@ export async function repairCalendar(
 
     // The relay's newest copy is behind the local state: send it again so the
     // surviving version really is the current one.
-    const local = opts.localByIdentity.get(identity);
+    const local = localRow;
     if (!local) continue;
     const newest = versions[0];
-    if (local.updatedAt > newest.created_at * 1000) {
+    // `created_at` is whole seconds; a local edit in the same second is not
+    // "newer" and must not trigger a republish on every start.
+    if (local.updatedAt > (newest.created_at + 1) * 1000) {
       await opts.republish(local);
       result.republished += 1;
     }

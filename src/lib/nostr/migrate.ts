@@ -15,6 +15,7 @@ import { DEFAULT_CALENDAR_ID, canWriteCalendar } from '../calendars';
 import { isValidCalendarKey } from './nip44';
 import { PRIVACY_SHAPE, deletionTemplate, eventToNip52, type EventDraft } from './nip52';
 import type { PublishOutcome } from './publish';
+import { addressOf } from '../base-events';
 
 /** One entry that has to be rewritten; calendar, key and owner are resolved. */
 export interface MigrationRow {
@@ -111,7 +112,9 @@ export async function runShapeMigration(deps: MigrationDeps): Promise<MigrationC
   for (const { row, key, owner } of plan.rows) {
     let result: { outcome: PublishOutcome; eventId?: string };
     try {
-      result = await deps.publish(eventToNip52(row, key, owner));
+      // The row is stored under its identity; the relay address carries the
+      // start and has to be passed along.
+      result = await deps.publish(eventToNip52(row, key, owner, undefined, undefined, addressOf(row)));
     } catch {
       continue; // stays unmarked, retried next start
     }

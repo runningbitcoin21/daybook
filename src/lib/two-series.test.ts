@@ -5,7 +5,7 @@
 // miskeyed maps), and these tests keep that guarantee visible.
 import { describe, expect, it } from 'vitest';
 import { buildCalendar, eventsOnDay, taskOccurrences, tasksDueOn } from './calendar';
-import { addDays, todayISO } from './date';
+import { addDays, diffDays, todayISO } from './date';
 import type { Task } from './types';
 
 const today = todayISO();
@@ -77,12 +77,17 @@ describe('two parallel series keep their own intervals', () => {
       expect(every5.length).toBeLessThanOrEqual(1);
     }
     // The every-5 VEVENT occupies exactly its own arithmetic progression.
+    // The expected hit count depends on the weekday today happens to be, so it
+    // is derived from the anchor instead of hardcoded (a hardcoded 3 goes red
+    // whenever the window starts on the wrong phase).
     const days = cal.events
       .filter((e) => e.uid === 'every5@x')
       .map((e) => e.start.slice(0, 10))
       .filter((d) => d >= D(0) && d <= D(13));
-    expect(days).toHaveLength(3);
-    expect(days[1]).toBe(addDays(days[0], 5));
-    expect(days[2]).toBe(addDays(days[1], 5));
+    const expected = Array.from({ length: 14 }, (_, i) => D(i)).filter(
+      (d) => diffDays('2026-10-20', d) % 5 === 0,
+    );
+    expect(days).toEqual(expected);
+    for (let i = 1; i < days.length; i++) expect(days[i]).toBe(addDays(days[i - 1], 5));
   });
 });

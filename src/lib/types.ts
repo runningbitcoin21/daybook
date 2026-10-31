@@ -94,6 +94,12 @@ export interface ManualEvent {
    * tombstones). Only meaningful together with `rule`.
    */
   exdates?: string[];
+  /**
+   * Original occurrence start when this row replaces exactly that occurrence
+   * of a series. Set = the row is an occurrence override and counts as no basis
+   * event of its own.
+   */
+  recid?: string;
 }
 
 /**

@@ -51,7 +51,8 @@ function poolOf(events: NostrEvent[]): NPool {
 function options(events: NostrEvent[], current: string[]) {
   const republish = vi.fn(async () => undefined);
   const deleteVersions = vi.fn(async (_versions: Version[]) => undefined);
-  const localByIdentity = new Map(current.map((id) => [id, row(id)]));
+  // The local row lives at the address of its own version (`nostrD`).
+  const localByIdentity = new Map(current.map((id) => [id, row(id, { nostrD: id })]));
   const call = () =>
     repairCalendar(poolOf(events), OWNER, {
       key: KEY,

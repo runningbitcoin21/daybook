@@ -161,9 +161,16 @@ export function calendarAddresses(calendar: Calendar, ownPubkey: string): string
  * Newest wins: an incoming event only replaces the local row when it is newer
  * than what we know (see the rule at the top of this file).
  */
-function isStale(previous: ManualEvent, ev: NostrEvent): boolean {
+function isStale(previous: ManualEvent, ev: NostrEvent, d: string): boolean {
   if (previous.nostrId === ev.id) return true;
-  if (previous.nostrCreatedAt !== undefined) return previous.nostrCreatedAt >= ev.created_at;
+  if (previous.nostrCreatedAt !== undefined) {
+    if (previous.nostrCreatedAt > ev.created_at) return true;
+    // Same second: a version at another address is the newer state (the entry
+    // moved), the same address is the same version.
+    if (previous.nostrCreatedAt === ev.created_at) return (previous.nostrD ?? previous.id) === d;
+    return false;
+  }
+  if ((previous.nostrD ?? previous.id) !== d && previous.updatedAt <= ev.created_at * 1000) return false;
   return previous.updatedAt > ev.created_at * 1000;
 }
 
@@ -218,6 +225,28 @@ export async function storeSharedEvents(
   );
   const deleted = deletionsFromBatch(batch, allowed);
 
+  const keyOfCalendar = (addressId?: string): Calendar | undefined =>
+    addressId ? calendars.find((c) => c.id === addressId || ownerAddressIds(c).includes(addressId)) : undefined;
+
+  /**
+   * Identities that still have a live version in this batch. The owner's
+   * clean-up deletes duplicates by address; a row whose own address was deleted
+   * must survive while a sibling version is alive.
+   */
+  const liveIdentities = new Set<string>();
+  for (const ev of batch) {
+    if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
+    const d = ev.tags.find(([n]) => n === 'd')?.[1];
+    const addressId = ev.tags.find(([n]) => n === 'a')?.[1]?.split(':')[2];
+    if (!d || !addressId) continue;
+    const calendar = keyOfCalendar(addressId);
+    if (!calendar) continue;
+    if ([...deleted.ids].includes(ev.id)) continue;
+    if ([...deleted.addresses].some((a) => a.endsWith(`:${d}`))) continue;
+    const row = parseNip52(ev, keys.get(calendar.id), calendar.id);
+    liveIdentities.add(row?.logicalId ?? d);
+  }
+
   for (const ev of batch) {
     if (ev.kind !== EVENT_DATE_KIND && ev.kind !== EVENT_TIME_KIND) continue;
     const d = ev.tags.find(([n]) => n === 'd')?.[1];
@@ -233,7 +262,6 @@ export async function storeSharedEvents(
     const member = new Set([calendar.sharedFrom ?? ownPubkey, ownPubkey, ...calendar.sharedWith.map((s) => s.pubkey)]);
     if (!member.has(ev.pubkey)) continue;
     if ([...deleted.ids].includes(ev.id)) continue;
-    if ([...deleted.addresses].some((a) => a.endsWith(`:${d}`))) continue;
 
     const key = keys.get(calendar.id);
     // Counted before the staleness skip: a second run over the same batch has
@@ -247,8 +275,12 @@ export async function storeSharedEvents(
     // was republished under a new `d` while its old version may still sit on a
     // relay. Both then land on ONE row, the newest wins.
     const identity = row.logicalId ?? d;
+    // A deletion of this version's address only kills the row when the same
+    // batch holds no other live version of the identity: the owner's clean-up
+    // removes a duplicate, not the entry.
+    if ([...deleted.addresses].some((a) => a.endsWith(`:${d}`)) && !liveIdentities.has(identity)) continue;
     const previous = existing.get(identity);
-    if (previous && isStale(previous, ev)) continue;
+    if (previous && isStale(previous, ev, d)) continue;
 
     const stored: ManualEvent = {
       ...row,
@@ -271,8 +303,13 @@ export async function storeSharedEvents(
   // Deletions also reach rows this batch did not touch (an old version the
   // owner cleaned up, an entry deleted while this device was away).
   if (deleted.ids.size > 0 || deleted.addresses.size > 0) {
+    // A row this batch also refreshed stays: the deletion belongs to an older
+    // address of it, not to the entry.
+    const refreshed = new Set(events.map((e) => e.logicalId ?? e.id));
     for (const row of await db.loadManualEvents()) {
       if (!calendars.some((c) => c.id === row.calendarId)) continue;
+      if (refreshed.has(row.logicalId ?? row.id)) continue;
+      if (liveIdentities.has(row.logicalId ?? row.id)) continue;
       if (!isDeleted(row, deleted)) continue;
       await db.deleteManualEvent(row.id);
       existing.delete(row.logicalId ?? row.id);

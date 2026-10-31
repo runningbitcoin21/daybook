@@ -5,6 +5,7 @@ import { MANUAL_SOURCE_ID } from './types';
 import { addDays, todayISO } from './date';
 import { expandEvents, parseIcs, parseStoredRrule, type ParsedEvent } from './ics';
 import { DEFAULT_CALENDAR_ID } from './calendars';
+import { uidOf } from './base-events';
 import { nextDue } from './recurrence';
 
 export interface BuiltCalendar {
@@ -153,14 +154,17 @@ export function buildCalendar(
   // it is expanded here, at render time, so the store holds one row per series.
   // A row whose logical identity differs from its address replaces exactly that
   // occurrence; local overrides still win over it.
+  // The UIDs the sources already expand: a stored copy of them stays hidden.
+  const derivedUids = new Set(
+    [...derivedKeys].map((key) => key.slice(0, key.indexOf('#'))).filter((uid) => uid.length > 0),
+  );
   const wireOverrides = new Map<string, ManualEvent>();
   for (const manual of manualEvents) {
-    const identity = manual.logicalId;
-    if (identity && identity !== manual.id) wireOverrides.set(identity, manual);
+    if (manual.recid && manual.logicalId) wireOverrides.set(manual.logicalId, manual);
   }
   for (const manual of manualEvents) {
-    if (manual.logicalId && manual.logicalId !== manual.id) continue;
-    if (derivedKeys.has(manual.logicalId ?? manual.id)) continue;
+    if (manual.recid) continue;
+    if (derivedUids.has(uidOf(manual.id))) continue;
     if (manual.rule) {
       // The anchor may sit far outside the window: the rule decides.
       for (const occurrence of expandStoredSeries(manual, { from, to })) {
@@ -174,6 +178,9 @@ export function buildCalendar(
               notes: local.description,
               category: local.categories[0] ?? '',
               calendarId: local.calendarId,
+              start: local.start,
+              end: local.end,
+              allDay: local.allDay,
             }
           : wire
             ? {
@@ -182,6 +189,9 @@ export function buildCalendar(
                 notes: wire.notes,
                 category: wire.category,
                 calendarId: wire.calendarId ?? '',
+                start: wire.allDay || !wire.startTime ? wire.date : `${wire.date}T${wire.startTime}`,
+                end: wire.allDay ? addDays(wire.date, 1) : wire.endTime ? `${wire.date}T${wire.endTime}` : null,
+                allDay: wire.allDay,
               }
             : null;
         events.push(
@@ -193,6 +203,9 @@ export function buildCalendar(
                 description: patch.notes,
                 categories: patch.category ? [patch.category] : occurrence.categories,
                 calendarId: patch.calendarId || occurrence.calendarId,
+                start: patch.start,
+                end: patch.end,
+                allDay: patch.allDay,
                 edited: true,
               }
             : occurrence,

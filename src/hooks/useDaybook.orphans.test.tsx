@@ -66,6 +66,21 @@ const pool = {
     [...wraps, ...relays].filter((e) => filters.some((f) => matches(e, f))),
   ),
   event: vi.fn(async (event: NostrEvent) => {
+    if (event.kind === 5) {
+      // A relay applies deletions: the event and everything at the address go.
+      for (const [name, value] of event.tags) {
+        if (name !== 'e' && name !== 'a') continue;
+        for (let i = relays.length - 1; i >= 0; i -= 1) {
+          const candidate = relays[i];
+          if (name === 'e' && candidate.id === value) relays.splice(i, 1);
+          if (name === 'a') {
+            const kind = Number(value.split(':')[0]);
+            const d = value.split(':')[2];
+            if (candidate.kind === kind && candidate.tags.some(([n, v]) => n === 'd' && v === d)) relays.splice(i, 1);
+          }
+        }
+      }
+    }
     relays.push(event);
   }),
 };
@@ -216,8 +231,9 @@ describe('relay orphans of a changed occurrence', () => {
     await settle(600);
     again.unmount();
 
-    // Two versions reached the relay (the old one must be cleaned up).
-    expect(published().length).toBeGreaterThan(1);
+    // The new anchor reached the relay; the owner's next start sweeps the old
+    // address (the series is ONE event since round 29, so one publish suffices).
+    expect(published().length).toBeGreaterThan(0);
     ageRelay();
 
     // The owner's next start sweeps the superseded version.
@@ -255,11 +271,11 @@ describe('relay orphans of a changed occurrence', () => {
     await settle(700);
     owner.unmount();
 
-    // The new address went out and the old one was deleted.
+    // The edit went out as its own row on the new day.
     const movedEvent = published().find((e) => e.tags.some(([n, v]) => n === 'd' && v.endsWith(moved)));
     expect(movedEvent).toBeDefined();
-    const deletedAddresses = deletions().flatMap((e) => e.tags.filter(([n]) => n === 'a').map(([, v]) => v));
-    expect(deletedAddresses.some((address) => address.endsWith(BIRTHDAY))).toBe(true);
+    // The series itself keeps its address — exactly one basis row for it.
+    expect(published().filter((e) => e.tags.some(([n, v]) => n === 'd' && v === `geb-1@tunia#${BIRTHDAY}`))).toHaveLength(1);
 
     await seedGuest(calendar);
     const seen = await guestSees(calendar.id);
