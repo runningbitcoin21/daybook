@@ -12,7 +12,7 @@
 import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
 import type { Calendar, CalendarInvite, ManualEvent } from '../types';
 import * as db from '../db';
-import { isReceivedCalendar, currentOwnerId, normalizeCalendar, ownerAddressIds } from '../calendars';
+import { isReceivedCalendar, currentOwnerId, calendarKeys, normalizeCalendar, ownerAddressIds } from '../calendars';
 import { isValidCalendarKey, tryDecryptWithKey } from './nip44';
 import { CALENDAR_KIND, DELETION_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { unwrapWrap, GIFT_WRAP_KIND, type WrapSigner } from './wrap';
@@ -288,6 +288,14 @@ export function isDeleted(row: ManualEvent, deleted: Deletions): boolean {
   return [...deleted.addresses].some((address) => address.endsWith(`:${d}`));
 }
 
+/** The first key that opens the body, or null when none does. */
+function keyThatOpens(keys: string[], content: string): string | null {
+  for (const key of keys) {
+    if (tryDecryptWithKey(key, content) !== null) return key;
+  }
+  return null;
+}
+
 /**
  * Stores the events of shared calendars from one relay batch. Shared by the
  * live read and the history backfill so both apply the same rules: only
@@ -299,9 +307,10 @@ export function isDeleted(row: ManualEvent, deleted: Deletions): boolean {
  * through the tag alone drops exactly those entries — the field bug behind
  * "0 angezeigt, 91 entschlüsselt".
  *
- * An entry whose body does not open with the calendar key is not a row: it is
- * counted as unreadable (leftover of an old address, wheels carried along by
- * `ownerIds`) and kept out of the store.
+ * An entry whose body does not open with ANY key the calendar has (the current
+ * one and the ones earlier rotations replaced) is not a row: it is counted as
+ * unreadable (leftover of an old address, wheels carried along by `ownerIds`)
+ * and kept out of the store.
  */
 export async function storeSharedEvents(
   batch: NostrEvent[],
@@ -312,7 +321,7 @@ export async function storeSharedEvents(
   stats?: { decrypted: number; unreadable?: number },
   binding?: Calendar,
 ): Promise<ManualEvent[]> {
-  const keys = new Map(calendars.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
+  const keysByCalendar = new Map(calendars.map((c) => [c.id, calendarKeys(c)]));
   const events: ManualEvent[] = [];
   const allowed = new Set(
     calendars.flatMap((c) => [c.sharedFrom ?? ownPubkey, ownPubkey, ...c.sharedWith.map((s) => s.pubkey)]),
@@ -340,7 +349,7 @@ export async function storeSharedEvents(
     if (!calendar) continue;
     if ([...deleted.ids].includes(ev.id)) continue;
     if ([...deleted.addresses].some((a) => a.endsWith(`:${d}`))) continue;
-    const row = parseNip52(ev, keys.get(calendar.id), calendar.id);
+    const row = parseNip52(ev, keyThatOpens(keysByCalendar.get(calendar.id) ?? [], ev.content) ?? undefined, calendar.id);
     liveIdentities.add(row?.logicalId ?? d);
   }
 
@@ -362,11 +371,13 @@ export async function storeSharedEvents(
     if (!member.has(ev.pubkey)) continue;
     if ([...deleted.ids].includes(ev.id)) continue;
 
-    const key = keys.get(calendar.id);
-    // A body that does not open with the calendar key is a leftover of an old
-    // address (the old key is gone), not an entry: no row, no count, but it is
-    // reported so it does not vanish silently.
-    if (key && tryDecryptWithKey(key, ev.content) === null) {
+    const keys = keysByCalendar.get(calendar.id) ?? [];
+    // A body that no known key opens is a leftover of an old address (its key
+    // is gone), not an entry: no row, no count, but it is reported so it does
+    // not vanish silently. The current key is tried first, then the replaced
+    // ones — a rotation must never lock the reader out of the old stock.
+    const opening = keyThatOpens(keys, ev.content);
+    if (keys.length > 0 && opening === null) {
       if (stats) stats.unreadable = (stats.unreadable ?? 0) + 1;
       unreadableIds.add(ev.id);
       continue;
@@ -375,7 +386,7 @@ export async function storeSharedEvents(
     // every row already stored, and still has to be able to say "readable".
     if (stats) stats.decrypted += 1;
 
-    const row = parseNip52(ev, key, calendar.id);
+    const row = parseNip52(ev, opening ?? undefined, calendar.id);
     if (!row) continue;
 
     // Identity is the logical occurrence, never the address: an edited entry
@@ -537,10 +548,12 @@ export async function backfillCalendar(
       if (seen === undefined || seen < createdAt) discovered.set(id, createdAt);
     };
     const ownerCalendars = await queryAllHistory(nostr, { kinds: [CALENDAR_KIND], authors: [owner] }, opts.signal);
+    const knownKeys = calendarKeys(calendar);
     for (const ev of ownerCalendars) {
-      // Only the owner's own calendar events that really open with our key.
+      // Only the owner's own calendar events that really open with one of our
+      // keys (the current one, or one an earlier rotation left behind).
       const id = ev.tags.find(([name]) => name === 'd')?.[1];
-      if (!id || !calendar.key || tryDecryptWithKey(calendar.key, ev.content) === null) continue;
+      if (!id || keyThatOpens(knownKeys, ev.content) === null) continue;
       addAddress(id, ev.created_at);
     }
     // Second source: an entry names the calendar it belongs to in its `a` tag.
@@ -599,7 +612,7 @@ export async function backfillCalendar(
       phase: 'decrypt-error',
       count: found,
       unreadable: stats.unreadable,
-      error: `${found} gefunden, 0 entschlüsselbar — Schlüssel unpassend`,
+      error: `${found} gefunden, 0 entschlüsselbar — Schlüssel unpassend (${calendarKeys(calendar).length} Schlüssel versucht)`,
     });
     return stored;
   }

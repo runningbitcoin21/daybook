@@ -292,6 +292,12 @@ export interface Calendar {
    * kept locally. Stage 3 hands it to invited people.
    */
   key?: string;
+  /**
+   * Keys this calendar HAD before, oldest first — a rotation replaces `key`
+   * but the events on the relays stay encrypted with the old one, so every
+   * reader tries all of them. Capped (newest kept) to bound the decrypt work.
+   */
+  pastKeys?: string[];
   /** `created_at` of the newest known remote version (last-writer-wins). */
   nostrCreatedAt?: number;
   /**

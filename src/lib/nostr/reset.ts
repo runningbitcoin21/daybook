@@ -87,6 +87,8 @@ export interface ResetDeps {
   owner: string;
   /** Calendar key, to recognise own orphans by their body. */
   key: string;
+  /** Keys earlier rotations left behind — an orphan may use one of them. */
+  keys?: string[];
   /** Signs and sends one draft (with the outbox behind it). */
   publish: (draft: EventDraft) => Promise<{ outcome: PublishOutcome; eventId?: string } | undefined>;
   /** Turns one stock row into the draft that belongs on the relays. */
@@ -147,10 +149,16 @@ export function calendarTagAddresses(calendar: Calendar, owner: string): string[
   return ownerAddressIds(calendar).map((id) => `${CALENDAR_KIND}:${owner}:${id}`);
 }
 
+/** Whether ONE of the calendar's keys opens the body (current key first). */
+function opensWithAny(deps: ResetDeps, content: string): boolean {
+  const keys = [deps.key, ...(deps.keys ?? [])];
+  return keys.some((key) => tryDecryptWithKey(key, content) !== null);
+}
+
 /**
  * Collects every own event of the calendar: all known owner addresses plus the
- * owner's own events whose body opens with the calendar key (orphans under an
- * address that is not known here any more).
+ * owner's own events whose body opens with one of the calendar's keys (orphans
+ * under an address that is not known here any more).
  */
 export async function collectCalendarEvents(
   nostr: NPool,
@@ -164,14 +172,14 @@ export async function collectCalendarEvents(
     ),
   );
   // Own events by author: a version whose `a` tag points at a forgotten
-  // address is still ours — it counts when the calendar key opens it.
+  // address is still ours — it counts when a calendar key opens it.
   const own = await queryAll(nostr, { kinds, authors: [deps.owner] }, deps.signal);
 
   const all = new Map<string, NostrEvent>();
   for (const ev of pages.flat()) all.set(ev.id, ev);
   for (const ev of own) {
     if (all.has(ev.id)) continue;
-    if (tryDecryptWithKey(deps.key, ev.content) === null) continue;
+    if (!opensWithAny(deps, ev.content)) continue;
     all.set(ev.id, ev);
   }
   return [...all.values()];

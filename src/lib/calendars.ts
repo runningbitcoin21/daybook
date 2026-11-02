@@ -9,9 +9,13 @@ import { nip19 } from 'nostr-tools';
 import type { Calendar, CalendarShare, IcsSource, ManualEvent, ShareRole } from './types';
 import { newId } from './types';
 import { CALENDAR_COLORS, DEFAULT_CALENDAR_COLOR } from './calendar-color';
+import { isValidCalendarKey } from './nostr/nip44';
 
 /** Fixed id of the default calendar, so migration is idempotent. */
 export const DEFAULT_CALENDAR_ID = 'cal-privat';
+
+/** How many replaced keys a calendar keeps for the decrypt fallback. */
+const MAX_PAST_KEYS = 8;
 
 /** One share row as stored: 64 lowercase hex chars plus the role. */
 const CalendarShareSchema = z.object({
@@ -56,6 +60,40 @@ export function ownerAddressIds(calendar: Calendar): string[] {
 export function currentOwnerId(calendar: Calendar): string {
   const ids = ownerAddressIds(calendar);
   return ids[ids.length - 1];
+}
+
+/**
+ * Every key this device knows for the calendar: the current one first, then the
+ * ones earlier rotations replaced. Events on the relays stay encrypted with the
+ * key they were written with, so a reader has to try them all.
+ */
+export function calendarKeys(calendar: Calendar): string[] {
+  const keys: string[] = [];
+  const push = (key: string | undefined) => {
+    if (!isValidCalendarKey(key) || keys.includes(key)) return;
+    keys.push(key);
+  };
+  push(calendar.key);
+  for (const key of Array.isArray(calendar.pastKeys) ? calendar.pastKeys : []) push(key);
+  return keys;
+}
+
+/**
+ * Replaces the calendar's key: the old one stays known (`pastKeys`), so this
+ * device keeps reading everything that was written with it. Rotating to a key
+ * the calendar already had removes it from `pastKeys` again; the list keeps the
+ * newest replacements and never holds the current key.
+ */
+export function withRotatedKey(calendar: Calendar, newKey: string | undefined): Calendar {
+  if (!isValidCalendarKey(newKey) || newKey === calendar.key) {
+    return isValidCalendarKey(newKey) ? { ...calendar, key: newKey } : calendar;
+  }
+  const previous = calendarKeys(calendar).filter((key) => key !== newKey);
+  const pastKeys = [...(Array.isArray(calendar.pastKeys) ? calendar.pastKeys : []), ...previous]
+    .filter((key) => isValidCalendarKey(key) && key !== newKey)
+    .filter((key, index, all) => all.indexOf(key) === index)
+    .slice(-MAX_PAST_KEYS);
+  return { ...calendar, key: newKey, pastKeys, updatedAt: Date.now() };
 }
 
 /** Whether the stored share list already matches the derived state. */

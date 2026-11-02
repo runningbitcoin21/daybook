@@ -60,13 +60,13 @@ describe('fetchOwnData', () => {
     const calEvent = signed({ ...calendarToNip52(calendar, KEY, PUBKEY, selfWrap(KEY)), created_at: 2 });
     const evEvent = signed({ ...eventToNip52(event, KEY, PUBKEY, 'Europe/Berlin'), created_at: 2 });
 
-    const keyFor = vi.fn(() => undefined);
+    const keysFor = vi.fn(() => [] as string[]);
     const adoptCalendar = vi.fn(async (partial: Partial<Calendar>, key?: string) =>
       partial.id ? ({ ...calendar, ...partial, key } as Calendar) : null,
     );
 
     const snapshot = await fetchOwnData(poolOf([calEvent, evEvent]), PUBKEY, {
-      keyFor,
+      keysFor,
       adoptCalendar,
       unwrapKey: async (wrapped) => nip44.decrypt(wrapped, nip44.getConversationKey(SK, PUBKEY)),
     });
@@ -89,7 +89,7 @@ describe('fetchOwnData', () => {
   it('keeps a local key instead of unwrapping, and decrypts with it', async () => {
     const evEvent = signed({ ...eventToNip52(event, KEY, PUBKEY), created_at: 2 });
     const snapshot = await fetchOwnData(poolOf([evEvent]), PUBKEY, {
-      keyFor: (id) => (id === 'cal-1' ? KEY : undefined),
+      keysFor: (id) => (id === 'cal-1' ? [KEY] : []),
       adoptCalendar: async () => null,
     });
     expect(snapshot.events[0].title).toBe('Zahnarzt');
@@ -111,7 +111,7 @@ describe('fetchOwnData', () => {
       content: '',
     });
     const snapshot = await fetchOwnData(poolOf([legacy]), PUBKEY, {
-      keyFor: () => undefined,
+      keysFor: () => [],
       adoptCalendar: async () => null,
     });
     expect(snapshot.events[0].title).toBe('Zahnarzt');
@@ -122,7 +122,7 @@ describe('fetchOwnData', () => {
   it('skips a private event while the key is missing', async () => {
     const evEvent = signed({ ...eventToNip52(event, KEY, PUBKEY), created_at: 2 });
     const snapshot = await fetchOwnData(poolOf([evEvent]), PUBKEY, {
-      keyFor: () => undefined,
+      keysFor: () => [],
       adoptCalendar: async () => null,
     });
     expect(snapshot.events).toHaveLength(0);
@@ -137,7 +137,7 @@ describe('fetchOwnData', () => {
       created_at: 3,
     });
     const snapshot = await fetchOwnData(poolOf([deletion, evEvent]), PUBKEY, {
-      keyFor: () => KEY,
+      keysFor: () => [KEY],
       adoptCalendar: async () => null,
     });
     expect(snapshot.events).toHaveLength(0);
@@ -152,7 +152,7 @@ describe('fetchOwnData', () => {
       created_at: 3,
     });
     const adoptCalendar = vi.fn(async () => null);
-    await fetchOwnData(poolOf([deletion, calEvent]), PUBKEY, { keyFor: () => KEY, adoptCalendar });
+    await fetchOwnData(poolOf([deletion, calEvent]), PUBKEY, { keysFor: () => [KEY], adoptCalendar });
     expect(adoptCalendar).not.toHaveBeenCalled();
   });
 
@@ -160,7 +160,7 @@ describe('fetchOwnData', () => {
     const note = signed({ kind: 1, tags: [], content: 'hallo', created_at: 1 });
     const noD = signed({ kind: EVENT_TIME_KIND, tags: [['start', '1800000000']], content: '', created_at: 1 });
     const snapshot = await fetchOwnData(poolOf([note, noD]), PUBKEY, {
-      keyFor: () => KEY,
+      keysFor: () => [KEY],
       adoptCalendar: async () => null,
     });
     expect(snapshot.events).toHaveLength(0);
@@ -175,7 +175,7 @@ describe('fetchOwnData', () => {
     });
     const good = signed({ ...eventToNip52(event, KEY, PUBKEY), created_at: 2 });
     const snapshot = await fetchOwnData(poolOf([broken, good]), PUBKEY, {
-      keyFor: () => KEY,
+      keysFor: () => [KEY],
       adoptCalendar: async () => null,
     });
     expect(snapshot.events.map((e) => e.id).sort()).toEqual(['evt-1', 'evt-2']);
@@ -200,7 +200,7 @@ describe('fetchOwnData', () => {
     });
 
     const snapshot = await fetchOwnData(poolOf([calEvent, evEvent]), PUBKEY, {
-      keyFor: (id: string) => (id === 'cal-1' ? KEY : undefined),
+      keysFor: (id: string) => (id === 'cal-1' ? [KEY] : []),
       adoptCalendar: async () => null,
     });
     expect(snapshot.events).toHaveLength(1);

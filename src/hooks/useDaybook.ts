@@ -23,6 +23,8 @@ import {
   nextCalendarColor,
   upsertShare,
   currentOwnerId,
+  calendarKeys,
+  withRotatedKey,
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
 import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
@@ -853,14 +855,20 @@ export function useDaybook(): Daybook {
           if (!isReceivedCalendar(own) || own.sharedFrom !== invite.sender) continue;
           if ((own.inviteAt ?? 0) >= invite.createdAt) continue;
           const keyChanged = own.key !== invite.key;
-          const merged = normalizeCalendar({
-            ...own,
-            name: invite.calendarName || own.name,
-            key: invite.key,
-            role: invite.role,
-            inviteAt: invite.createdAt,
-            updatedAt: Date.now(),
-          });
+          // A rotation wrap: the new key replaces the stored one, the old one
+          // stays known — the events on the relays keep their old key until
+          // the owner republishes, and this device must keep reading them.
+          const merged = normalizeCalendar(
+            withRotatedKey(
+              {
+                ...own,
+                name: invite.calendarName || own.name,
+                role: invite.role,
+                inviteAt: invite.createdAt,
+              },
+              invite.key,
+            ),
+          );
           await db.saveCalendar(merged);
           postDebug({
             step: 'wrap-backfill',
@@ -1349,11 +1357,13 @@ export function useDaybook(): Daybook {
       try {
         const localCalendars = (await db.loadCalendars()).map(normalizeCalendar);
         const keys = new Map(
-          localCalendars.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]),
+          localCalendars
+            .filter((c) => isValidCalendarKey(c.key))
+            .map((c) => [c.id, calendarKeys(c)]),
         );
         const snapshot = await fetchOwnData(nostr, user.pubkey, {
           signal: controller.signal,
-          keyFor: (id) => keys.get(id),
+          keysFor: (id) => keys.get(id) ?? [],
           unwrapKey: unwrapWithSigner(user.signer, user.pubkey),
           adoptCalendar: async (partial, key, remoteCreatedAt) => {
             if (!partial.id) return null;
@@ -1367,15 +1377,15 @@ export function useDaybook(): Daybook {
               if (isReceivedCalendar(existing)) return null;
               // Local wins unless the remote version is newer than our last edit.
               if ((existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0)) return null;
+              // A key the owner rotated on another device replaces the local
+              // one — the old key stays known so this device keeps reading the
+              // events that were written with it.
               const merged = normalizeCalendar({
-                ...existing,
-                ...partial,
-                key: key ?? existing.key,
+                ...withRotatedKey({ ...existing, ...partial }, key ?? existing.key),
                 nostrCreatedAt: remoteCreatedAt,
-                updatedAt: now,
               });
               await db.saveCalendar(merged);
-              if (merged.key) keys.set(merged.id, merged.key);
+              if (merged.key) keys.set(merged.id, calendarKeys(merged));
               return merged;
             }
             const created = normalizeCalendar({
@@ -1387,7 +1397,7 @@ export function useDaybook(): Daybook {
               updatedAt: now,
             });
             await db.saveCalendar(created);
-            if (created.key) keys.set(created.id, created.key);
+            if (created.key) keys.set(created.id, calendarKeys(created));
             return created;
           },
         });
@@ -1558,7 +1568,9 @@ export function useDaybook(): Daybook {
       if (!calendar) return;
       const remaining = removeShare(calendar.sharedWith, pubkey);
       const key = generateCalendarKey();
-      const next = normalizeCalendar({ ...calendar, key, sharedWith: remaining, updatedAt: Date.now() });
+      // The replaced key stays known: the re-publish below takes a while and a
+      // relay that keeps an old version must stay readable meanwhile.
+      const next = normalizeCalendar(withRotatedKey({ ...calendar, sharedWith: remaining }, key));
       setCalendars((prev) => prev.map((c) => (c.id === id ? next : c)));
       persistCalendar(next);
       void (async () => {

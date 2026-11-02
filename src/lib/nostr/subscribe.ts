@@ -12,8 +12,8 @@ import { uidOf } from '../base-events';
 
 export interface SubscribeOptions {
   signal?: AbortSignal;
-  /** Lookup of the local key for a calendar id. */
-  keyFor: (calendarId: string) => string | undefined;
+  /** All keys known for a calendar id: the current one first, then replaced ones. */
+  keysFor: (calendarId: string) => string[];
   /** Resolves a wrapped calendar key with the user's own signer. */
   unwrapKey?: (wrapped: string) => Promise<string | null>;
   /** Creates/updates a calendar row that only exists on the network so far. */
@@ -59,7 +59,7 @@ export async function fetchOwnData(
     { signal: opts.signal },
   );
 
-  const keys = new Map<string, string>();
+  const keys = new Map<string, string[]>();
   const calendars: Calendar[] = [];
 
   // Calendars first: their keys unlock this round's events.
@@ -68,13 +68,15 @@ export async function fetchOwnData(
     if (hasDeletion(batch, ev)) continue;
     const id = tagValue(ev, 'd');
     if (!id) continue;
-    let key = opts.keyFor(id);
+    let key = opts.keysFor(id)[0];
     if (!key) {
       const wrapped = tagValue(ev, 'key_self');
       const unwrapped = wrapped && opts.unwrapKey ? await opts.unwrapKey(wrapped) : null;
       if (isValidCalendarKey(unwrapped)) key = unwrapped;
     }
-    if (key) keys.set(id, key);
+    if (key) {
+      keys.set(id, opts.keysFor(id).includes(key) ? opts.keysFor(id) : [key, ...opts.keysFor(id)]);
+    }
     const adopted = await opts.adoptCalendar(parseNip52Calendar(ev, key) ?? {}, key, ev.created_at);
     if (adopted) calendars.push(adopted);
   }
@@ -98,8 +100,15 @@ export async function fetchOwnData(
     const addressId = calendarRef?.split(':')[2];
     const calendar = calendarFor(addressId);
     const calendarId = calendar?.id ?? addressId;
-    const key = calendarId ? (keys.get(calendarId) ?? opts.keyFor(calendarId)) : undefined;
-    const row = parseNip52(ev, key, calendarId);
+    const known = calendarId ? (keys.get(calendarId) ?? opts.keysFor(calendarId)) : [];
+    // The current key opens today's events; the replaced ones open everything
+    // that was written before a rotation. The first that parses wins.
+    let row: ManualEvent | null = null;
+    for (const key of known) {
+      row = parseNip52(ev, key, calendarId);
+      if (row) break;
+    }
+    if (!row && known.length === 0) row = parseNip52(ev, undefined, calendarId);
     if (!row) continue;
     // One row per logical occurrence: an edited entry sits on the relays under
     // a new `d` while the old version may survive — both must not add up. The
