@@ -7,7 +7,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { useDaybook } from './useDaybook';
 import { bucketsForTask, taskOccurrences } from '@/lib/calendar';
-import { addDays, todayISO } from '@/lib/date';
+import { addDays } from '@/lib/date';
 
 // 2026-11-02 is a Monday. The series recurs weekly on Mondays.
 const TODO_ICS = [
@@ -59,7 +59,10 @@ describe('useDaybook.importIcs — VTODO series becomes a task series', () => {
     expect(weekly?.icsUid).toBe('todo-weekly@tunia');
 
     // The series appears on its occurrence dates (Mondays) — and only there.
-    const today = todayISO();
+    // A FIXED anchor, not todayISO(): the ICS dates above are hardcoded, so a
+    // real "today" that reaches them flips the buckets at midnight (this test
+    // went red on 2026-11-02, the anchor day itself).
+    const today = '2026-10-30';
     const occurrences = taskOccurrences(weekly!, today, addDays(today, 21));
     expect(occurrences.length).toBeGreaterThanOrEqual(2);
     for (const iso of occurrences) expect(new Date(iso + 'T12:00').getDay()).toBe(1);

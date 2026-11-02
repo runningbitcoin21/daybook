@@ -95,10 +95,7 @@ const adapter = {
     ]),
 };
 
-const ICS = readFileSync(
-  '/opt/data/cache/scratch/daybook-ground-truth/34be69a4df454d1a91bb0957ae7a806d-Ferien _ Feiertage-export.ics',
-  'utf8',
-);
+const ICS = readFileSync('src/test/fixtures/ics/ferien.ics', 'utf8');
 
 describe.skipIf(!live)('Frischer Empfaenger gegen echte Relays (DoD Runde 32)', () => {
   it('Badge = Basis-Set, Name aktuell, Termine sichtbar, idempotent', { timeout: 600000 }, async () => {

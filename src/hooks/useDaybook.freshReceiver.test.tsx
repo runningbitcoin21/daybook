@@ -42,10 +42,9 @@ const ORIGINAL_NAME = 'Ferien / Feiertage';
 const RENAMED_NAME = 'Ferien und Feiertage 2027';
 
 // The user's real export: 91 VEVENTs, 91 unique UIDs, 4 series, 0 overrides.
-const ICS = readFileSync(
-  '/opt/data/cache/scratch/daybook-ground-truth/34be69a4df454d1a91bb0957ae7a806d-Ferien _ Feiertage-export.ics',
-  'utf8',
-);
+// Vendored in the repo (byte-identical to the phone export) so the test does
+// not depend on the prunable scratch directory.
+const ICS = readFileSync('src/test/fixtures/ics/ferien.ics', 'utf8');
 
 const T0 = Math.floor(Date.now() / 1000) - 3600;
 
