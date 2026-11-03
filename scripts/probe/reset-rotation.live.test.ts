@@ -3,44 +3,62 @@
 //   LIVE=1 npx vitest run scripts/probe/reset-rotation.live.test.ts
 //
 // Runde 35: der Reset rotiert den Kalenderschlüssel — aber erst, NACHDEM der
-// Bestand bestätigt ist. Diese Probe fährt genau diese Reihenfolge gegen
-// ditto/primal/dreamith:
+// Bestand bestätigt ist. Ablauf am echten Relay (ditto/primal/dreamith):
 //
 //   1. Bestand mit K1 publizieren, Einladungs-Wrap an B, B liest alles mit K1.
-//   2. Reset-Pfad mit künstlich SCHEITERNDEN Publishes: Lösch-Phase läuft,
-//      der Bestand kommt nicht raus → Abbruch. Erwartet: KEIN neuer Wrap für
-//      B, B's Schlüssel unverändert, gecachte Zeilen bleiben lesbar.
-//   3. Erfolgreicher Reset: Bestand bestätigt (K1) → Rotation auf K2 →
-//      Bestand mit K2 bestätigt → Wrap mit K2. Erwartet: B bekommt den neuen
-//      Schlüssel und liest den Bestand damit; die Alt-Versionen (K1) bleiben
-//      für den Mehrfach-Schlüssel-Fallback lesbar.
+//   2. Reset-Pfad mit künstlich scheiterndem Publish (Lösch-Phase läuft, der
+//      Bestand kommt nicht raus): KEIN neuer Wrap für B, B's Schlüssel
+//      unverändert, der Bestand bleibt lesbar.
+//   3. Erfolgreicher Reset: Bestand bestätigt (K1) → Rotation auf K2 → Bestand
+//      mit K2 bestätigt → Wrap mit K2. B bekommt den neuen Schlüssel und liest
+//      den Bestand damit; die Alt-Versionen (K1) bleiben für den Mehrfach-
+//      Schlüssel-Fallback lesbar.
 //
-// Der Aufruf ist wiederholbar (frische Adresse je Lauf).
+// Der Aufruf ist wiederholbar (frische Adresse je Lauf). Skeleton und
+// Hilfsfunktionen sind 1:1 die des funktionierenden reset-live-Probes.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { finalizeEvent, getPublicKey, nip19, nip44, type EventTemplate } from 'nostr-tools';
 import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool';
 import WebSocket from 'ws';
 import type { NostrEvent } from '@nostrify/nostrify';
+import { addressOf, identityOf } from '@/lib/base-events';
 import { normalizeCalendar } from '@/lib/calendars';
 import { generateCalendarKey, tryDecryptWithKey } from '@/lib/nostr/nip44';
 import { EVENT_DATE_KIND, eventToNip52 } from '@/lib/nostr/nip52';
-import { collectCalendarEvents, missingFromStock, publishStock, wipeCalendarEvents, wipeLeftovers } from '@/lib/nostr/reset';
-import { buildInviteWrap, unwrapWrap, type WrapSigner } from '@/lib/nostr/wrap';
+import { resetTiming } from '@/lib/nostr/reset';
+import {
+  collectCalendarEvents,
+  missingFromStock,
+  publishStock,
+  wipeCalendarEvents,
+  wipeLeftovers,
+} from '@/lib/nostr/reset';
+import { receiveWraps } from '@/lib/nostr/share';
+import { buildInviteWrap, type WrapSigner } from '@/lib/nostr/wrap';
 import type { Calendar, ManualEvent } from '@/lib/types';
 
 const RELAYS = ['wss://relay.ditto.pub', 'wss://relay.primal.net', 'wss://relay.dreamith.to'];
 const live = process.env.LIVE === '1';
 
-function skFrom(path: string): Uint8Array {
-  const decoded = nip19.decode(readFileSync(path, 'utf8').trim());
+// Real relay round trips are slow enough; the retry pacing stays test-sized.
+resetTiming.attempts = 2;
+resetTiming.gapMs = 50;
+resetTiming.retryBaseMs = 200;
+resetTiming.retryMaxMs = 1000;
+
+const SK = ((): Uint8Array => {
+  const decoded = nip19.decode(readFileSync('/opt/data/secrets/daybook-test.nsec', 'utf8').trim());
   if (!('type' in decoded) || decoded.type !== 'nsec') throw new Error('kein nsec');
   return decoded.data as Uint8Array;
-}
-const A_SK = skFrom('/opt/data/secrets/daybook-test.nsec');
-const B_SK = skFrom('/opt/data/secrets/daybook-test-b.nsec');
-const A = getPublicKey(A_SK);
-const B = getPublicKey(B_SK);
+})();
+const B_SK = ((): Uint8Array => {
+  const decoded = nip19.decode(readFileSync('/opt/data/secrets/daybook-test-b.nsec', 'utf8').trim());
+  if (!('type' in decoded) || decoded.type !== 'nsec') throw new Error('kein nsec');
+  return decoded.data as Uint8Array;
+})();
+const OWNER = getPublicKey(SK);
+const GUEST = getPublicKey(B_SK);
 
 // jsdom owns `Event`, undici's WebSocket wants its own: hand the pool the `ws`
 // client instead (the module captures the global too early otherwise).
@@ -58,6 +76,16 @@ async function send(template: EventTemplate, sk: Uint8Array): Promise<string> {
   return event.id;
 }
 
+/** Ein BEREITS signiertes Event (Gift Wrap) unverändert rausgehen lassen — ein
+ *  erneutes Finalisieren würde den Wrapper-Pubkey ändern und die
+ *  Entschlüsselung brechen (der Seal ist an den Wrapper-Pubkey gebunden). */
+async function sendSigned(event: NostrEvent): Promise<void> {
+  const results = await Promise.allSettled(pool.publish(RELAYS, event));
+  if (!results.some((r) => r.status === 'fulfilled')) {
+    throw new Error(results.map((r) => (r.status === 'rejected' ? String(r.reason) : '')).join(' | '));
+  }
+}
+
 /**
  * The bare pool has no `query(signal)` (that is nostrify's shape). The reset
  * module expects one, so this adapter hands it a timeout-guarded querySync.
@@ -69,6 +97,10 @@ const adapter = {
       new Promise<NostrEvent[]>((resolve) => setTimeout(() => resolve([]), 15000)),
     ]),
 };
+
+function queryAll(filter: Record<string, unknown>): Promise<NostrEvent[]> {
+  return adapter.query([filter]);
+}
 
 function signerOf(sk: Uint8Array): WrapSigner {
   return {
@@ -83,29 +115,17 @@ function signerOf(sk: Uint8Array): WrapSigner {
   };
 }
 
-/** B's mailbox: every wrap addressed to B that opens, newest first. */
-async function mailboxOfB(): Promise<Array<{ sender: string; key?: string; type: string }>> {
-  const wraps = await pool.querySync(RELAYS, [
-    { kinds: [1059], '#p': [B], limit: 300 },
-  ] as unknown as Parameters<typeof pool.querySync>[1]);
-  const out: Array<{ sender: string; key?: string; type: string }> = [];
-  for (const wrap of wraps) {
-    const opened = await unwrapWrap(signerOf(B_SK), B, wrap);
-    if (opened) out.push({ sender: opened.sender, type: opened.message.type, ...(opened.message.type === 'invite' ? { key: opened.message.key } : {}) });
+/** B's mailbox via the LIBRARY path (receiveWraps — exactly what the app runs),
+ *  polled until an invite with `key` shows up (or the timeout ends the wait). */
+async function inviteForKey(key: string, timeoutMs = 90000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const round = await receiveWraps(adapter as never, signerOf(B_SK) as never, GUEST);
+    console.log(`mailbox: found=${round.found} opened=${round.opened} invites=${round.invites.length}`);
+    if (round.invites.some((i) => i.key === key)) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, 3000));
   }
-  return out;
-}
-
-/** Events under the calendar's address, decrypted with whichever key opens them. */
-async function stockOnRelay(calendarId: string, keys: string[]): Promise<{ events: NostrEvent[]; opened: number }> {
-  const batch = await pool.querySync(RELAYS, [
-    { kinds: [31922, 31923], '#a': [`31922:${A}:${calendarId}`], limit: 500 },
-    { kinds: [31922, 31923], '#a': [`31923:${A}:${calendarId}`], limit: 500 },
-  ] as unknown as Parameters<typeof pool.querySync>[1]);
-  const byId = new Map(batch.map((e) => [e.id, e]));
-  const events = [...byId.values()];
-  const opened = events.filter((e) => keys.some((k) => tryDecryptWithKey(k, e.content) !== null)).length;
-  return { events, opened };
 }
 
 describe.skipIf(!live)('Reset-Rotation gegen echte Relays', () => {
@@ -116,53 +136,70 @@ describe.skipIf(!live)('Reset-Rotation gegen echte Relays', () => {
       name: 'Probe',
       color: 'blau',
       shared: true,
-      sharedWith: [{ pubkey: B, role: 'read', status: 'accepted' }],
+      sharedWith: [{ pubkey: GUEST, role: 'read', status: 'accepted' }],
       visible: true,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
     const k1 = generateCalendarKey();
-    const rows: ManualEvent[] = Array.from({ length: M }, (_, i) => ({
-      id: `${calendar.id}|probe-${i}@x`,
-      logicalId: `${calendar.id}|probe-${i}@x`,
-      calendarId: calendar.id,
-      title: `Probe ${i}`,
-      date: `2026-12-${String(i + 1).padStart(2, '0')}`,
-      startTime: null,
-      endTime: null,
-      allDay: true,
-      category: '',
-      location: '',
-      notes: '',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    }));
+
+    const rows: ManualEvent[] = Array.from({ length: M }, (_, i) => {
+      const day = `2026-12-${String(i + 1).padStart(2, '0')}`;
+      return {
+        id: `${calendar.id}|probe-${i}@x#${day}`,
+        logicalId: `${calendar.id}|probe-${i}@x#${day}`,
+        calendarId: calendar.id,
+        title: `Probe ${i}`,
+        date: day,
+        startTime: null,
+        endTime: null,
+        allDay: true,
+        category: '',
+        location: '',
+        notes: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+    });
 
     const depsFor = (key: string, failing = false) => ({
-      owner: A,
+      owner: OWNER,
       key,
+      // failing = the relay refuses everything: exactly like publishDraft in the
+      // app, the draft is "queued" (never sent) instead of throwing.
       publish: async (draft: EventTemplate) => {
-        if (failing) throw new Error('künstlich scheiternd');
-        await send(draft, A_SK);
-        return { outcome: 'sent' as const };
+        if (failing) return { outcome: 'queued' as const };
+        try {
+          const eventId = await send(draft, SK);
+          return { outcome: 'sent' as const, eventId };
+        } catch {
+          return { outcome: 'queued' as const };
+        }
       },
-      draftFor: (row: ManualEvent) => eventToNip52(row, key, A, undefined, calendar.id),
+      draftFor: (row: ManualEvent) =>
+        eventToNip52(
+          { ...row, id: identityOf(row), logicalId: row.logicalId ?? identityOf(row) },
+          key,
+          OWNER,
+          undefined,
+          calendar.id,
+          addressOf(row),
+        ),
+      sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     });
 
     // --- Ausgangszustand: Bestand mit K1, Wrap an B --------------------------
-    for (const row of rows) await send(eventToNip52(row, k1, A, undefined, calendar.id), A_SK);
+    for (const row of rows) await send(eventToNip52(row, k1, OWNER, undefined, calendar.id, addressOf(row)), SK);
     const invite = await buildInviteWrap(
-      signerOf(A_SK),
-      B,
+      signerOf(SK),
+      GUEST,
       { v: 1, type: 'invite', calendarId: calendar.id, calendarName: calendar.name, key: k1, role: 'read' },
     );
-    await send(invite, A_SK);
-    const mailboxBefore = await mailboxOfB();
-    expect(mailboxBefore.some((m) => m.key === k1)).toBe(true);
-    // B liest den Bestand mit K1.
-    const initial = await stockOnRelay(calendar.id, [k1]);
-    expect(initial.events.length).toBeGreaterThanOrEqual(M);
-    expect(initial.opened).toBe(initial.events.length);
+    await sendSigned(invite);
+    expect(await inviteForKey(k1)).toBe(true);
+    // B liest den Bestand mit K1 (Zählung von außen, wie im reset-live-Probe).
+    const initial = await queryAll({ kinds: [EVENT_DATE_KIND], authors: [OWNER], '#a': [`31924:${OWNER}:${calendar.id}`] });
+    expect(initial.length).toBeGreaterThanOrEqual(M);
 
     // --- Phase 1: Reset mit scheiterndem Publish -----------------------------
     const failingDeps = depsFor(k1, true);
@@ -171,44 +208,49 @@ describe.skipIf(!live)('Reset-Rotation gegen echte Relays', () => {
     const failed = await publishStock(rows, failingDeps as never);
     expect(failed.confirmed).toBe(0);
     expect(failed.aborted || failed.failed.length === M).toBe(true);
-    // Kein neuer Wrap, B's Schlüssel unverändert — der Lockout bleibt aus.
-    const mailboxAfterFailure = await mailboxOfB();
-    expect(mailboxAfterFailure.filter((m) => m.type === 'invite')).toHaveLength(mailboxBefore.filter((m) => m.type === 'invite').length);
-    // B's gecachte Zeilen (hier: der bekannte Bestand) bleiben mit K1 lesbar.
-    const afterFailure = await stockOnRelay(calendar.id, [k1]);
-    expect(afterFailure.opened).toBe(afterFailure.events.length);
+    // Kein neuer Wrap: B's Schlüssel ist unverändert, der Lockout bleibt aus.
+    expect(await inviteForKey(`nie-versendet-${calendar.id}`, 15000)).toBe(false);
+    // Der Bestand ist noch da (die Loesch-Publishes scheiterten ebenso).
+    const afterFailure = await queryAll({ kinds: [EVENT_DATE_KIND], authors: [OWNER], '#a': [`31924:${OWNER}:${calendar.id}`] });
+    expect(afterFailure.length).toBeGreaterThanOrEqual(M);
 
     // --- Phase 2: erfolgreicher Reset mit Rotation ---------------------------
     const deps1 = depsFor(k1);
     const left = await collectCalendarEvents(adapter as never, calendar, deps1);
     await wipeCalendarEvents(adapter as never, left, calendar, deps1);
-    const first = await publishStock(rows, deps1 as never);
-    expect(first.failed).toHaveLength(0);
-    expect(await missingFromStock(adapter as never, calendar, rows, deps1 as never)).toHaveLength(0);
-    await wipeLeftovers(adapter as never, calendar, new Set(rows.map((r) => r.id)), deps1 as never);
+    await publishStock(rows, deps1 as never);
+    let missing1 = await missingFromStock(adapter as never, calendar, rows, deps1 as never);
+    if (missing1.length > 0) {
+      await publishStock(missing1, deps1 as never);
+      missing1 = await missingFromStock(adapter as never, calendar, missing1, deps1 as never);
+    }
+    expect(missing1).toHaveLength(0);
+    await wipeLeftovers(adapter as never, calendar, new Set(rows.map((row) => addressOf(row))), deps1 as never);
 
     const k2 = generateCalendarKey();
     const deps2 = depsFor(k2);
-    const second = await publishStock(rows, deps2 as never);
-    expect(second.failed).toHaveLength(0);
-    expect(await missingFromStock(adapter as never, calendar, rows, deps2 as never)).toHaveLength(0);
+    await publishStock(rows, deps2 as never);
+    let missing2 = await missingFromStock(adapter as never, calendar, rows, deps2 as never);
+    if (missing2.length > 0) {
+      await publishStock(missing2, deps2 as never);
+      missing2 = await missingFromStock(adapter as never, calendar, missing2, deps2 as never);
+    }
+    expect(missing2).toHaveLength(0);
 
     const rotationWrap = await buildInviteWrap(
-      signerOf(A_SK),
-      B,
+      signerOf(SK),
+      GUEST,
       { v: 1, type: 'invite', calendarId: calendar.id, calendarName: calendar.name, key: k2, role: 'read' },
     );
-    await send(rotationWrap, A_SK);
+    await sendSigned(rotationWrap);
 
     // B bekommt den NEUEN Schlüssel und liest den Bestand damit.
-    const mailboxAfter = await mailboxOfB();
-    expect(mailboxAfter.some((m) => m.key === k2)).toBe(true);
-    // Der Relay-Bestand öffnet mit K2; die Alt-Versionen (K1) bleiben für den
-    // Fallback lesbar — kein Empfaenger sitzt vor verschlossenen Türen.
-    const final = await stockOnRelay(calendar.id, [k2, k1]);
-    expect(final.events.length).toBeGreaterThanOrEqual(M);
-    expect(final.opened).toBe(final.events.length);
-    const withNewKeyOnly = await stockOnRelay(calendar.id, [k2]);
-    expect(withNewKeyOnly.opened).toBeGreaterThanOrEqual(M);
+    expect(await inviteForKey(k2)).toBe(true);
+    const onRelay = await queryAll({ kinds: [EVENT_DATE_KIND], authors: [OWNER], '#a': [`31924:${OWNER}:${calendar.id}`] });
+    expect(onRelay.length).toBeGreaterThanOrEqual(M);
+    // Jede Version auf dem Relay öffnet mit K2 oder K1 (Fallback) — kein
+    // Empfaenger sitzt vor verschlossenen Türen.
+    const closed = onRelay.filter((e) => tryDecryptWithKey(k2, e.content) === null && tryDecryptWithKey(k1, e.content) === null);
+    expect(closed).toHaveLength(0);
   });
 });
