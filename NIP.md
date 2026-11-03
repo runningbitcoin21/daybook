@@ -325,14 +325,39 @@ veröffentlichen“:
    die ICS-Quellen weg (gewischt, nie auf diesem Gerät), sind die
    gespeicherten Zeilen die Basis. Zeilen werden deshalb erst nach dem
    Speichern des Bestands aufgeräumt, nie davor.
-3. **Empfänger informieren**: jede eingetragene Person bekommt einen Gift Wrap
+3. **Schlüssel rotieren — erst nach bestätigtem Bestand (Runde 35)**: wenn der
+   Bestand zurückgelesen und bestätigt ist, erzeugt der Reset einen **neuen
+   Kalenderschlüssel**, publiziert den Bestand **ein zweites Mal** damit und
+   liest wieder zurück. Erst wenn auch das bestätigt ist, werden der neue
+   Schlüssel committed (Kalenderzeile mit neuem `key_self`, damit die eigenen
+   anderen Geräte ihn übernehmen) und die Wraps verschickt: Einladungs-Wrap mit
+   dem neuen Schlüssel an jede eingetragene Person, danach der Reset-Wrap.
+   **Scheitert oder bricht ein Publish ab, rotiert nichts**: der alte Schlüssel
+   bleibt aktiv, es gehen keine Wraps raus, der Job bleibt offen und setzt beim
+   nächsten Start fort. Steht der Bestand noch in der Warteschlange (Outbox),
+   wird sie für diese Adressen geleert, damit keine neuen-Schlüssel-Events
+   nachträglich auf das Relay fallen.
+4. **Empfänger informieren**: jede eingetragene Person bekommt einen Gift Wrap
    `{ v:1, type:"reset", calendarId, resetAt }`. Der Empfänger verwirft seine
    lokalen Kopien des Kalenders (nicht seine eigenen Bearbeitungen), liest die
    Historie neu und baut aus der sauberen Menge auf. Ohne diesen Schritt behielte
    er die gelöschten Zeilen im Cache und die Zähler blieben verschieden.
 
+Zwei Schutzle (Runde 35), beide aus dem Feldvorfall vom 1./2.11.2026 (Resets
+mit `total 0` löschten 56 bzw. 90 Events vom Relay, ohne etwas zu publizieren;
+die Empfänger saßen danach vor verschlossenen Türen):
+
+- **Leerer Bestand**: ist der lokale Bestand leer (`total 0`), bricht der Reset
+  **vor der Lösch-Phase** ab — „Bestand leer — nichts zu publizieren“ — und
+  löscht nichts. Ein leerer Speicher ist kein Auftrag zum Wegwischen.
+- **Nachladen läuft**: läuft gerade ein Backfill, die Own-Data-Runde oder ein
+  Import für diesen Kalender, verweigert sich der Reset („Bitte warten, bis das
+  Nachladen abgeschlossen ist“) — ein teilgefüllter Speicher wäre sonst die
+  Wahrheit, an der der Relay-Bestand gemessen wird.
+
 Der Lauf ist idempotent: ein zweiter Reset auf denselben Bestand erzeugt
-dieselben Adressen und dieselben Zahlen.
+dieselben Adressen und dieselben Zahlen (und rotiert den Schlüssel erneut; die
+Empfänger behalten die alten Schlüssel, siehe „Nicht lesbar“).
 
 ### Publish-Phase: bestätigt, nicht abgeschickt
 
@@ -355,7 +380,8 @@ deshalb erst richtig, wenn der Bestand wirklich auf den Relays steht:
   (bis zu drei Runden). Nicht-Bestand unter der Adresse wird am Ende in bis zu
   drei Runden nachgeräumt.
 - Telemetrie je Kalender an `/debug-log`: `delete-start`, `delete-done(N)`,
-  `publish-start(M)`, `publish-progress(i/M)`, `publish-done`, `error`.
+  `publish-start(M)`, `publish-progress(i/M)`, `rotate-start`,
+  `rotate-progress(i/M)`, `publish-done`, `error`.
 
 ### Zuordnung Empfänger
 
@@ -376,12 +402,23 @@ und nimmt neue Adressen in die `ownerIds` auf.
 
 ### Nicht lesbar
 
-Ein Event, dessen Body mit dem bekannten Schlüssel nicht aufgeht, ist **keine
+Ein Event, dessen Body mit **keinem bekannten Schlüssel** aufgeht, ist **keine
 Zeile**: es wird nicht übernommen, nicht gezählt, und ein schon gemergter Rest
 wird beim nächsten Backfill entfernt. In der Backfill-Zeile steht es als
-„N nicht lesbar (alte Adressen)“. Es bleibt in der Abfrage, weil `ownerIds`
-alte Adressen behält (damit alte Einträge nach einem Adresswechsel lesbar
-bleiben) — nur öffnen lässt es sich nicht mehr.
+„N gefunden, 0 entschlüsselbar — Schlüssel unpassend (K Schlüssel versucht)“.
+Es bleibt in der Abfrage, weil `ownerIds` alte Adressen behält (damit alte
+Einträge nach einem Adresswechsel lesbar bleiben) — nur öffnen lässt es sich
+nicht mehr.
+
+**Mehrfach-Schlüssel-Fallback (Runde 35)**: eine Rotation ersetzt den
+Kalenderschlüssel, aber die Events auf dem Relay bleiben verschlüsselt, wie sie
+geschrieben wurden. Jedes Gerät merkt sich deshalb die **ersetzten Schlüssel**
+(`pastKeys` im Kalender, älteste zuerst, gekappt auf die neuesten 8) und probiert
+beim Entschlüsseln alle: aktuellen zuerst, dann die früheren. So liest ein
+Bestands-Empfänger seine Daten auch dann noch, wenn eine Rotation-Wrap ihn auf
+einen Schlüssel gesetzt hat, mit dem die Alt-Events nicht geschrieben wurden —
+ohne dass der Besitzer handeln muss. Gilt für den eigenen Datenleser, den
+Backfill (auch bei der Adress-Erkennung) und die Waisen-Suche des Resets.
 
 ## Verschlüsselter Inhalt
 
