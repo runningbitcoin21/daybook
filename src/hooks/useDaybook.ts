@@ -287,6 +287,13 @@ export function useDaybook(): Daybook {
   const [ready, setReady] = useState(false);
   /** Receipt publishes attempted this session, by wrap hash (dedupe across effects). */
   const receiptPublished = useRef(new Set<string>());
+  /**
+   * Store fills that are running right now, by calendar id: history backfills,
+   * the own-data read of a sync round, an ICS import. A reset that starts while
+   * one of these runs would read a PARTIAL stock and take it as the truth —
+   * the lockout of round 35 was exactly that (total 0, relays wiped).
+   */
+  const storeFillsInFlight = useRef(new Set<string>());
 
   useEffect(() => {
     let alive = true;
@@ -660,22 +667,27 @@ export function useDaybook(): Daybook {
   /** Runs one history backfill and reports every step (UI + debug log). */
   const runBackfill = useCallback(
     async (calendar: Calendar, signal?: AbortSignal) => {
-      const onStep = (step: BackfillStep) => {
-        setBackfillReports((prev) => ({
-          ...prev,
-          [calendar.id]: { ...step, merged: step.merged ?? 0, unreadable: step.unreadable ?? 0, at: Date.now() },
-        }));
-        postDebug({
-          step: 'backfill',
-          calendar: calendar.id.slice(0, 8),
-          phase: step.phase,
-          count: step.count,
-          merged: step.merged ?? 0,
-          unreadable: step.unreadable ?? 0,
-          error: step.error,
-        });
-      };
-      return backfillCalendar(nostr as never, user?.pubkey ?? '', calendar, { signal, onStep });
+      storeFillsInFlight.current.add(calendar.id);
+      try {
+        const onStep = (step: BackfillStep) => {
+          setBackfillReports((prev) => ({
+            ...prev,
+            [calendar.id]: { ...step, merged: step.merged ?? 0, unreadable: step.unreadable ?? 0, at: Date.now() },
+          }));
+          postDebug({
+            step: 'backfill',
+            calendar: calendar.id.slice(0, 8),
+            phase: step.phase,
+            count: step.count,
+            merged: step.merged ?? 0,
+            unreadable: step.unreadable ?? 0,
+            error: step.error,
+          });
+        };
+        return await backfillCalendar(nostr as never, user?.pubkey ?? '', calendar, { signal, onStep });
+      } finally {
+        storeFillsInFlight.current.delete(calendar.id);
+      }
     },
     [nostr, user?.pubkey],
   );
@@ -1132,8 +1144,14 @@ export function useDaybook(): Daybook {
       }
       // An import is local-only by nature; publishing its occurrences is what
       // makes the calendar readable on other devices (and the calendar itself
-      // goes out with them, so the address exists).
-      await publishCalendarHistory(calendar, [...sources, source]);
+      // goes out with them, so the address exists). That publish is also what
+      // writes the rows into the store — a fill a reset must not interrupt.
+      storeFillsInFlight.current.add(calendar.id);
+      try {
+        await publishCalendarHistory(calendar, [...sources, source]);
+      } finally {
+        storeFillsInFlight.current.delete(calendar.id);
+      }
       return warnings;
     },
     [calendars, overrides, sources, publishCalendarHistory],
@@ -1345,91 +1363,99 @@ export function useDaybook(): Daybook {
     let cancelled = false;
 
     const round = async () => {
-      // Gift wraps first: they are the only route a missed invitation or a
-      // rotated key takes, and they must arrive even when the own-data read or
-      // a backfill below fails.
+      // Every calendar whose rows this round may touch counts as a store fill
+      // in flight: a reset started meanwhile would read a partial stock.
+      const filling = (await db.loadCalendars()).map((c) => c.id);
+      for (const id of filling) storeFillsInFlight.current.add(id);
       try {
-        await syncWraps(controller.signal);
-      } catch {
-        // Offline or no relay answered — the next round tries again.
-      }
-      if (cancelled) return;
-      try {
-        const localCalendars = (await db.loadCalendars()).map(normalizeCalendar);
-        const keys = new Map(
-          localCalendars
-            .filter((c) => isValidCalendarKey(c.key))
-            .map((c) => [c.id, calendarKeys(c)]),
-        );
-        const snapshot = await fetchOwnData(nostr, user.pubkey, {
-          signal: controller.signal,
-          keysFor: (id) => keys.get(id) ?? [],
-          unwrapKey: unwrapWithSigner(user.signer, user.pubkey),
-          adoptCalendar: async (partial, key, remoteCreatedAt) => {
-            if (!partial.id) return null;
-            const now = Date.now();
-            const existing = localCalendars.find((c) => c.id === partial.id);
-            if (existing) {
-              // A received calendar follows the OWNER's kind 31924 (applied in
-              // fetchSharedData), never our own copy of it — the guest copy
-              // older builds published would only resurrect a stale name and
-              // re-stamp the row (round 32).
-              if (isReceivedCalendar(existing)) return null;
-              // Local wins unless the remote version is newer than our last edit.
-              if ((existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0)) return null;
-              // A key the owner rotated on another device replaces the local
-              // one — the old key stays known so this device keeps reading the
-              // events that were written with it.
-              const merged = normalizeCalendar({
-                ...withRotatedKey({ ...existing, ...partial }, key ?? existing.key),
-                nostrCreatedAt: remoteCreatedAt,
-              });
-              await db.saveCalendar(merged);
-              if (merged.key) keys.set(merged.id, calendarKeys(merged));
-              return merged;
-            }
-            const created = normalizeCalendar({
-              ...newCalendar(partial.name ?? 'Geteilter Kalender', nextCalendarColor(localCalendars)),
-              ...partial,
-              key,
-              nostrCreatedAt: remoteCreatedAt,
-              createdAt: now,
-              updatedAt: now,
-            });
-            await db.saveCalendar(created);
-            if (created.key) keys.set(created.id, calendarKeys(created));
-            return created;
-          },
-        });
-        if (cancelled) return;
-        if (snapshot.calendars.length > 0) {
-          setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+        // Gift wraps first: they are the only route a missed invitation or a
+        // rotated key takes, and they must arrive even when the own-data read or
+        // a backfill below fails.
+        try {
+          await syncWraps(controller.signal);
+        } catch {
+          // Offline or no relay answered — the next round tries again.
         }
-        if (snapshot.events.length > 0) setManualEvents(await db.loadManualEvents());
-
-        // --- Events and updates of shared calendars ------------------------
-        // Own calendars that are shared too: the other side's entries have to
-        // arrive here just the same.
-        const sharedCalendars = (await db.loadCalendars())
-          .map(normalizeCalendar)
-          .filter((c) => isReceivedCalendar(c) || c.sharedWith.length > 0);
-        if (sharedCalendars.length > 0) {
-          const outgoing = await fetchSharedData(nostr, user.pubkey, {
+        if (cancelled) return;
+        try {
+          const localCalendars = (await db.loadCalendars()).map(normalizeCalendar);
+          const keys = new Map(
+            localCalendars
+              .filter((c) => isValidCalendarKey(c.key))
+              .map((c) => [c.id, calendarKeys(c)]),
+          );
+          const snapshot = await fetchOwnData(nostr, user.pubkey, {
             signal: controller.signal,
-            calendars: sharedCalendars,
+            keysFor: (id) => keys.get(id) ?? [],
+            unwrapKey: unwrapWithSigner(user.signer, user.pubkey),
+            adoptCalendar: async (partial, key, remoteCreatedAt) => {
+              if (!partial.id) return null;
+              const now = Date.now();
+              const existing = localCalendars.find((c) => c.id === partial.id);
+              if (existing) {
+                // A received calendar follows the OWNER's kind 31924 (applied in
+                // fetchSharedData), never our own copy of it — the guest copy
+                // older builds published would only resurrect a stale name and
+                // re-stamp the row (round 32).
+                if (isReceivedCalendar(existing)) return null;
+                // Local wins unless the remote version is newer than our last edit.
+                if ((existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0)) return null;
+                // A key the owner rotated on another device replaces the local
+                // one — the old key stays known so this device keeps reading the
+                // events that were written with it.
+                const merged = normalizeCalendar({
+                  ...withRotatedKey({ ...existing, ...partial }, key ?? existing.key),
+                  nostrCreatedAt: remoteCreatedAt,
+                });
+                await db.saveCalendar(merged);
+                if (merged.key) keys.set(merged.id, calendarKeys(merged));
+                return merged;
+              }
+              const created = normalizeCalendar({
+                ...newCalendar(partial.name ?? 'Geteilter Kalender', nextCalendarColor(localCalendars)),
+                ...partial,
+                key,
+                nostrCreatedAt: remoteCreatedAt,
+                createdAt: now,
+                updatedAt: now,
+              });
+              await db.saveCalendar(created);
+              if (created.key) keys.set(created.id, calendarKeys(created));
+              return created;
+            },
           });
           if (cancelled) return;
-          if (outgoing.calendars.length > 0) {
+          if (snapshot.calendars.length > 0) {
             setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
           }
-          if (outgoing.events.length > 0) setManualEvents(await db.loadManualEvents());
-        }
+          if (snapshot.events.length > 0) setManualEvents(await db.loadManualEvents());
 
-        // Tasks: what the user's other devices wrote arrives here, and what
-        // this device holds goes back out if the relays lost it.
-        await syncTasks(controller.signal).catch(() => undefined);
-      } catch {
-        // Offline or no relay answered — the cache stays as it is.
+          // --- Events and updates of shared calendars ------------------------
+          // Own calendars that are shared too: the other side's entries have to
+          // arrive here just the same.
+          const sharedCalendars = (await db.loadCalendars())
+            .map(normalizeCalendar)
+            .filter((c) => isReceivedCalendar(c) || c.sharedWith.length > 0);
+          if (sharedCalendars.length > 0) {
+            const outgoing = await fetchSharedData(nostr, user.pubkey, {
+              signal: controller.signal,
+              calendars: sharedCalendars,
+            });
+            if (cancelled) return;
+            if (outgoing.calendars.length > 0) {
+              setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+            }
+            if (outgoing.events.length > 0) setManualEvents(await db.loadManualEvents());
+          }
+
+          // Tasks: what the user's other devices wrote arrives here, and what
+          // this device holds goes back out if the relays lost it.
+          await syncTasks(controller.signal).catch(() => undefined);
+        } catch {
+          // Offline or no relay answered — the cache stays as it is.
+        }
+      } finally {
+        for (const id of filling) storeFillsInFlight.current.delete(id);
       }
     };
 
@@ -1882,7 +1908,11 @@ export function useDaybook(): Daybook {
 
   /**
    * One reset run: delete the published garbage, publish the stored stock and
-   * only report `publish-done` once the stock is really on a relay.
+   * only report `publish-done` once the stock is really on a relay. With the
+   * stock confirmed, the calendar key rotates and the fresh stock goes out
+   * once more under it — the wraps only leave AFTER that second confirmation,
+   * so a failed publish can never lock the receivers out of a key they do not
+   * hold yet (the lockout of round 35).
    *
    * The stock is the local store — imports when they are there, the stored rows
    * otherwise. Rows are not dropped before the publish any more: a device whose
@@ -1904,6 +1934,12 @@ export function useDaybook(): Daybook {
           error: step.error,
         });
       };
+      // A store fill for this calendar is still running (history backfill,
+      // own-data read, import): the stock would be a partial one and the delete
+      // phase would take it as the truth. Refuse instead.
+      if (storeFillsInFlight.current.has(id)) {
+        throw new Error('Bitte warten, bis das Nachladen abgeschlossen ist');
+      }
       const key = isValidCalendarKey(calendar.key) ? calendar.key : await ensureCalendarKey(id);
       if (!key) throw new Error('kein Kalenderschlüssel');
 
@@ -1916,9 +1952,18 @@ export function useDaybook(): Daybook {
         row.recid ? `${uidOf(row.id)}#${row.recid}` : identity;
       const stored = (await db.loadManualEvents()).filter((row) => row.calendarId === id);
       const stock = baseRows(sources, id, overrides, Date.now(), stored);
+      // An empty stock must not touch the relays: the delete phase would take
+      // everything down and the publish would rebuild nothing — the store was
+      // simply not filled yet. Nothing is deleted, nothing is wrapped.
+      if (stock.length === 0) {
+        report({ phase: 'error', count: 0, error: 'Bestand leer — nichts zu publizieren' });
+        await db.deleteResetJob(id).catch(() => undefined);
+        return;
+      }
       const deps = {
         owner,
         key,
+        keys: calendarKeys(calendar),
         publish: publishDraft,
         draftFor: (row: ManualEvent) =>
           eventToNip52(
@@ -2004,13 +2049,67 @@ export function useDaybook(): Daybook {
       // Everything that is not the fresh stock goes (leftovers, versions that
       // were re-published in between).
       await wipeLeftovers(nostr as never, calendar, stockAddresses, deps);
+
+      // --- Key rotation, only now that the stock is confirmed on a relay -----
+      // The fresh stock goes out once more under a NEW key; the wraps and the
+      // reset notice leave only after THAT pass is confirmed too. A failure
+      // anywhere before the commit keeps the old key active: the receivers
+      // never hold a key that opens nothing.
+      report({ phase: 'rotate-start', count: 0, total: stock.length });
+      const nextKey = generateCalendarKey();
+      const rotatedDeps = {
+        ...deps,
+        key: nextKey,
+        draftFor: (row: ManualEvent) =>
+          eventToNip52(
+            {
+              ...row,
+              id: identityOf(row),
+              logicalId: logicalOf(row, identityOf(row)),
+            },
+            nextKey,
+            owner,
+            undefined,
+            addressId,
+            addressOf(row),
+          ),
+      };
+      const rotated = await publishStock(stock, rotatedDeps);
+      let rotatedMissing = rotated.aborted ? stock : await missingFromStock(nostr as never, calendar, stock, rotatedDeps);
+      if (!rotated.aborted && rotatedMissing.length > 0) {
+        report({ phase: 'rotate-progress', count: stock.length - rotatedMissing.length, total: stock.length });
+        await publishStock(rotatedMissing, rotatedDeps);
+        rotatedMissing = await missingFromStock(nostr as never, calendar, rotatedMissing, rotatedDeps);
+      }
+      if (rotated.aborted || rotatedMissing.length > 0) {
+        // The rotation is NOT committed: the old key stays active, no wraps.
+        // Queued drafts of the new key are dropped — they would otherwise fire
+        // later and sit on the relay unreadable. Versions that already went out
+        // stay as older, unreadable copies; the resumed run republishes the
+        // stock with the old key and newest-wins keeps every reader working.
+        await dropQueuedFor(stockAddresses);
+        throw new Error(
+          `Neuer Schlüssel nicht bestätigt (${rotatedMissing.length} von ${stock.length} fehlen) — alter Schlüssel bleibt aktiv`,
+        );
+      }
+
+      // Commit: the new key replaces the old one (which stays known), the
+      // calendar row tells the owner's other devices, the wraps tell the
+      // participants, the reset notice tells them to read the clean set.
+      const rotatedCalendar = normalizeCalendar(withRotatedKey(calendar, nextKey));
+      await db.saveCalendar(rotatedCalendar);
+      setCalendars((prev) => prev.map((c) => (c.id === id ? rotatedCalendar : c)));
+      await publishCalendarRow(rotatedCalendar);
+      for (const share of rotatedCalendar.sharedWith) {
+        await sendInvite(rotatedCalendar, share.pubkey, share.role);
+      }
       // Anything the outbox still holds for these addresses is already out.
       await dropQueuedFor(stockAddresses);
-      await sendResetNotice(calendar, Math.floor(Date.now() / 1000));
+      await sendResetNotice(rotatedCalendar, Math.floor(Date.now() / 1000));
       await db.deleteResetJob(id);
       report({ phase: 'publish-done', count: stock.length, total: stock.length });
     },
-    [user, nostr, sources, overrides, ensureCalendarKey, sendResetNotice],
+    [user, nostr, sources, overrides, ensureCalendarKey, sendResetNotice, publishCalendarRow, sendInvite],
   );
 
   /**

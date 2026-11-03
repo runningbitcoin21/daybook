@@ -334,6 +334,9 @@ describe('telemetry of a run', () => {
       'delete-done',
       'publish-start',
       ...lines.filter((l) => l.phase === 'publish-progress').map(() => 'publish-progress'),
+      // Round 35: after the confirmed stock the key rotates — its own phase.
+      'rotate-start',
+      ...lines.filter((l) => l.phase === 'rotate-progress').map(() => 'rotate-progress'),
       'publish-done',
     ]);
     expect(lines.find((l) => l.phase === 'publish-start')?.total).toBe(5);

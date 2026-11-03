@@ -69,6 +69,8 @@ export type ResetPhase =
   | 'delete-done'
   | 'publish-start'
   | 'publish-progress'
+  | 'rotate-start'
+  | 'rotate-progress'
   | 'publish-done'
   | 'error';
 

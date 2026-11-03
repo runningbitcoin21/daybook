@@ -223,9 +223,13 @@ export function CalendarDialog({
                         ? `${resetReport.total ?? 0} Termine werden hochgeladen …`
                         : resetReport.phase === 'publish-progress'
                           ? `${resetReport.count} von ${resetReport.total ?? 0} bestätigt …`
-                          : resetReport.phase === 'publish-done'
-                            ? `Fertig — alle ${resetReport.total ?? resetReport.count} Termine sind bestätigt.`
-                            : `Nicht vollständig: ${resetReport.error ?? 'unbekannter Fehler'} — beim nächsten Start geht es weiter.`}
+                          : resetReport.phase === 'rotate-start'
+                            ? 'Bestand bestätigt — Schlüssel wird rotiert …'
+                            : resetReport.phase === 'rotate-progress'
+                              ? `Neuer Schlüssel: ${resetReport.count} von ${resetReport.total ?? 0} bestätigt …`
+                              : resetReport.phase === 'publish-done'
+                                ? `Fertig — alle ${resetReport.total ?? resetReport.count} Termine sind bestätigt, Schlüssel rotiert.`
+                                : `Nicht vollständig: ${resetReport.error ?? 'unbekannter Fehler'} — beim nächsten Start geht es weiter.`}
                 </p>
               ) : null}
             </div>

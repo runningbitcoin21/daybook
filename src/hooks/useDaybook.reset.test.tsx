@@ -27,6 +27,7 @@ import { CALENDAR_KIND, EVENT_DATE_KIND } from '@/lib/nostr/nip52';
 import { buildInviteWrap } from '@/lib/nostr/wrap';
 import { eventToNip52 } from '@/lib/nostr/nip52';
 import { generateCalendarKey } from '@/lib/nostr/nip44';
+import { resetTiming } from '@/lib/nostr/reset';
 import type { ManualEvent } from '@/lib/types';
 
 const OWNER_SK = generateSecretKey();
@@ -136,9 +137,9 @@ async function settle(ms = 400) {
   });
 }
 
-async function startApp() {
+async function startApp(timeoutMs = 15000) {
   const hook = renderHook(() => ({ d: useDaybook(), sync: useSyncEngine() }));
-  await waitFor(() => expect(hook.result.current.d.ready).toBe(true), { timeout: 15000 });
+  await waitFor(() => expect(hook.result.current.d.ready).toBe(true), { timeout: timeoutMs });
   return hook;
 }
 
@@ -156,6 +157,13 @@ beforeEach(async () => {
   await wipeLocal();
   pool.query.mockClear();
   pool.event.mockClear();
+  // The reset's real pacing (60 ms between rows, seconds of backoff) would
+  // double with the rotation pass and blow the test timeout; the behaviour
+  // under test here is the counting, not the pacing.
+  resetTiming.attempts = 2;
+  resetTiming.gapMs = 0;
+  resetTiming.retryBaseMs = 5;
+  resetTiming.retryMaxMs = 20;
 });
 
 afterEach(async () => {
@@ -205,7 +213,7 @@ function relayEntriesOf(calendarId: string): NostrEvent[] {
 }
 
 describe('republish a calendar from scratch', () => {
-  it('lässt beide Geräte den ICS-Bestand gleich zählen, auch über Müll hinweg', { timeout: 240000 }, async () => {
+  it('lässt beide Geräte den ICS-Bestand gleich zählen, auch über Müll hinweg', { timeout: 360000 }, async () => {
     // --- Owner: import the real exports and share each calendar --------------
     const owner = await startApp();
     for (const file of FILES) {
@@ -226,7 +234,10 @@ describe('republish a calendar from scratch', () => {
     await settle(1500);
 
     // --- Trash the relay -----------------------------------------------------
-    for (const calendar of calendars) {
+    // Only calendars WITH a stock get garbage: the empty default "Privat" has
+    // its reset REFUSED since round 35 ("Bestand leer" deletes nothing), so
+    // trash there would survive and even be adopted as a row.
+    for (const calendar of calendars.filter((c) => c.id !== 'cal-privat')) {
       const key = calendar.key as string;
       const alt = `cal-alt-${calendar.id.slice(0, 6)}`;
       // An address the calendar was published under once and forgot.
@@ -265,6 +276,9 @@ describe('republish a calendar from scratch', () => {
     }
     // The garbage is gone completely.
     expect(relays.filter((e) => e.tags.some(([n, v]) => n === 'd' && /muell|waise/.test(v)))).toHaveLength(0);
+    // The empty default calendar was refused, visibly (round 35: an empty
+    // stock deletes nothing).
+    expect(owner.result.current.d.resetReports['cal-privat']?.error ?? '').toContain('Bestand leer');
 
     // A series is ONE stored row with its rule — never expanded occurrences.
     const gebRows = ownerEvents.filter((e) => e.calendarId === ids['geburtstage.ics']);
@@ -309,7 +323,10 @@ describe('republish a calendar from scratch', () => {
       );
     }
     current = GUEST;
-    const guest = await startApp();
+    // The mailbox holds a rotation wrap per reset (2 × 4 calendars); each one
+    // triggers a full history backfill that floods the store with writes
+    // before `ready` settles — give the fresh device time to drain it.
+    const guest = await startApp(90000);
     await settle(5000);
 
     const guestEvents = await db.loadManualEvents();
