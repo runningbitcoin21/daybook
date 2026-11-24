@@ -63,7 +63,11 @@ describe('backfill telemetry', () => {
     expect(stored).toHaveLength(1);
     // `addresses`: an address the device did not know yet (here: the fake pool
     // answers every filter, so the entry's own `a` tag names one) is read too.
-    expect(steps.map((s) => s.phase)).toEqual(['start', 'addresses', 'query', 'decrypted', 'merged', 'done']);
+    // `owner-rows`/`confirmed`: die Bestätigungs-Phasen der Adress-Reparatur
+    // (Runde 37) sitzen zwischen Start und Adressen.
+    expect(steps.map((s) => s.phase)).toEqual([
+      'start', 'owner-rows', 'confirmed', 'addresses', 'query', 'decrypted', 'merged', 'done',
+    ]);
     expect(steps.find((s) => s.phase === 'query')?.count).toBe(1);
     expect(steps.find((s) => s.phase === 'decrypted')?.count).toBe(1);
     expect(steps.find((s) => s.phase === 'done')?.merged).toBe(1);

@@ -426,6 +426,8 @@ export type BackfillPhase =
   | 'start'
   | 'query'
   | 'addresses'
+  | 'owner-rows'
+  | 'confirmed'
   | 'decrypted'
   | 'decrypt-error'
   | 'merged'
@@ -456,7 +458,30 @@ export interface BackfillOptions {
  * calendars. Repeated runs are harmless: the cache is the dedupe (by row id and
  * relay event id) and only newer versions replace a row.
  */
+
+/**
+ * Ein Backfill pro Kalender auf einmal: Der App-Start feuert mehrere Runden
+ * gleichzeitig, und zwei Läufe über dasselbe Kalender-Objekt überschreiben
+ * gegenseitig ihre ownerIds-Reparatur (der letzte Schreibende gewinnt — mit
+ * seinem jeweils eigenen Lesezeitpunkt). Die Kette serialisiert sie.
+ */
+const backfillLocks = new Map<string, Promise<unknown>>();
+
 export async function backfillCalendar(
+  nostr: NPool,
+  ownPubkey: string,
+  calendar: Calendar,
+  opts: BackfillOptions = {},
+): Promise<ManualEvent[]> {
+  const previous = backfillLocks.get(calendar.id) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(() =>
+    backfillCalendarInner(nostr, ownPubkey, calendar, opts),
+  );
+  backfillLocks.set(calendar.id, run.catch(() => undefined));
+  return run;
+}
+
+async function backfillCalendarInner(
   nostr: NPool,
   ownPubkey: string,
   calendar: Calendar,
@@ -518,14 +543,17 @@ export async function backfillCalendar(
     };
     const ownerCalendars = await queryAllHistory(nostr, { kinds: [CALENDAR_KIND], authors: [owner] }, opts.signal);
     const knownKeys = calendarKeys(calendar);
+    report({ phase: 'owner-rows', count: ownerCalendars.length });
     for (const ev of ownerCalendars) {
       // Only the owner's own calendar events that really open with one of our
       // keys (the current one, or one an earlier rotation left behind).
+      if (ev.kind !== CALENDAR_KIND) continue;
       const id = ev.tags.find(([name]) => name === 'd')?.[1];
       if (!id || keyThatOpens(knownKeys, ev.content) === null) continue;
       confirmed.set(id, Math.max(confirmed.get(id) ?? 0, ev.created_at));
       addAddress(id, ev.created_at);
     }
+    report({ phase: 'confirmed', count: confirmed.size });
     // Second source: an entry names the calendar it belongs to in its `a` tag.
     // Deletions are excluded on purpose: the broad authors query pulls in the
     // owner's NIP-09 events for ALL their calendars, and a reset deletes old
@@ -548,8 +576,11 @@ export async function backfillCalendar(
     // Duplikate gleich mit). Läuft auch, wenn nichts Neues entdeckt wurde —
     // sonst bliebe ein alter Bestand für immer verseucht. Bestätigte
     // Adressen ersetzen den Bestand ganz: sie sind der Beweis, wohin der
-    // Besitzer diesen Kalender heute schreibt.
-    const previousAddresses = ownerAddressIds(calendar);
+    // Besitzer diesen Kalender heute schreibt. Der Bestand wird FRISCH aus
+    // der Datenbank gelesen — das `calendar`-Objekt des Aufrufers kann
+    // hinterherhinken (parallel laufende Runden haben längst geschrieben).
+    const storedNow = (await db.loadCalendars()).find((c) => c.id === calendar.id) ?? calendar;
+    const previousAddresses = ownerAddressIds(storedNow);
     const pruned = [...new Set(previousAddresses.filter((id) => !deadByDeletion.has(id)))];
     const confirmedOrdered = [...confirmed.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id);
     if (discovered.size > 0 || pruned.length !== previousAddresses.length || confirmedOrdered.join('|') !== previousAddresses.join('|')) {
