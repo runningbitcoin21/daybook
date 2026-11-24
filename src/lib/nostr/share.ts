@@ -506,6 +506,11 @@ export async function backfillCalendar(
       deadByDeletion.add(id);
     }
     const discovered = new Map<string, number>();
+    // Bestätigte Adressen: der Besitzer hat die Zeile veröffentlicht und sie
+    // öffnet mit DIESEM Kalenderschlüssel. Das ist die Wahrheit über die
+    // Adressen dieses Kalenders — alles andere (fremde Zeilen, Namen aus
+    // fremden Einträgen, Löschungen) nicht.
+    const confirmed = new Map<string, number>();
     const addAddress = (id: string | undefined, createdAt: number) => {
       if (!id || known.has(id) || deadByDeletion.has(id)) return;
       const seen = discovered.get(id);
@@ -518,6 +523,7 @@ export async function backfillCalendar(
       // keys (the current one, or one an earlier rotation left behind).
       const id = ev.tags.find(([name]) => name === 'd')?.[1];
       if (!id || keyThatOpens(knownKeys, ev.content) === null) continue;
+      confirmed.set(id, Math.max(confirmed.get(id) ?? 0, ev.created_at));
       addAddress(id, ev.created_at);
     }
     // Second source: an entry names the calendar it belongs to in its `a` tag.
@@ -525,9 +531,12 @@ export async function backfillCalendar(
     // owner's NIP-09 events for ALL their calendars, and a reset deletes old
     // calendar rows by address. Letting those name addresses taught this
     // calendar foreign ids, and `currentOwnerId` then sent guest writes to an
-    // address nobody reads (round 37, FIX A).
+    // address nobody reads (round 37, FIX A). Nicht öffnende Einträge fremder
+    // Kalender ebenso: sonst füttert die eigene Verschmutzung die Abfragen,
+    // deren a-Tags die Fremd-IDs wieder einlernen (Rückkopplung).
     for (const ev of pages.flat()) {
       if (ev.kind === DELETION_KIND) continue;
+      if (keyThatOpens(knownKeys, ev.content) === null) continue;
       const address = ev.tags.find(([name]) => name === 'a')?.[1];
       if (!address) continue;
       const [kind, pubkey, id] = address.split(':');
@@ -537,10 +546,13 @@ export async function backfillCalendar(
     // Reparatur bereits gespeicherter Verschmutzung: Adressen, die eine
     // Löschung für tot erklärt hat, fliegen aus `ownerIds` heraus (und
     // Duplikate gleich mit). Läuft auch, wenn nichts Neues entdeckt wurde —
-    // sonst bliebe ein alter Bestand für immer verseucht.
+    // sonst bliebe ein alter Bestand für immer verseucht. Bestätigte
+    // Adressen ersetzen den Bestand ganz: sie sind der Beweis, wohin der
+    // Besitzer diesen Kalender heute schreibt.
     const previousAddresses = ownerAddressIds(calendar);
     const pruned = [...new Set(previousAddresses.filter((id) => !deadByDeletion.has(id)))];
-    if (discovered.size > 0 || pruned.length !== previousAddresses.length) {
+    const confirmedOrdered = [...confirmed.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+    if (discovered.size > 0 || pruned.length !== previousAddresses.length || confirmedOrdered.join('|') !== previousAddresses.join('|')) {
       report({ phase: 'addresses', count: discovered.size });
       // Oldest first, newest last: the last id is the address the owner uses
       // today, i.e. what a write of this device goes to.
@@ -553,11 +565,14 @@ export async function backfillCalendar(
         )),
       );
       // Kept on the calendar: the next run starts with them and does not need
-      // to discover anything.
+      // to discover anything. Bestätigte Adressen stehen vorne (die Wahrheit),
+      // neu gelernte dahinter — falls eine Adresse nur Einträge, aber noch
+      // keine gelesene Zeile hat.
+      const extra = ordered.filter((id) => !confirmed.has(id));
       await db.saveCalendar(
         normalizeCalendar({
           ...calendar,
-          ownerIds: [...pruned, ...ordered],
+          ownerIds: confirmed.size > 0 ? [...confirmedOrdered, ...extra] : [...pruned, ...ordered],
           updatedAt: Date.now(),
         }),
       );

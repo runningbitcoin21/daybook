@@ -211,6 +211,61 @@ describe('decrypt with every known key', () => {
     expect(ownerAddressIds(saved!)).toEqual(['cal-freund']);
   });
 
+  it('bricht die Rückkopplung: fremde Einträge in den Abfragen lernen ihre Adresse nicht', async () => {
+    const fremd = 'fremd-kalender-id';
+    // Bereits verseuchter Bestand + die fremden EVENTS, die die verseuchten
+    // #a-Abfragen liefern (mit FREMDEM Schlüssel verschlüsselt, öffnen nicht).
+    const verseucht = normalizeCalendar({ ...calendarWith(), ownerIds: ['cal-freund', fremd] });
+    const fremdRow = finalizeEvent(
+      {
+        kind: 31924,
+        tags: [['d', fremd]],
+        content: encryptWithKey(generateCalendarKey(), JSON.stringify({ name: 'Fremd' })),
+        created_at: 1_700_000_500,
+      },
+      OWNER_SK,
+    );
+    const fremdEntry = finalizeEvent(
+      {
+        kind: 31922,
+        tags: [['d', 'fremd-event-1'], ['a', `31924:${OWNER}:${fremd}`]],
+        content: encryptWithKey(generateCalendarKey(), JSON.stringify({ title: 'Fremd' })),
+        created_at: 1_700_000_600,
+      },
+      OWNER_SK,
+    );
+    const ownRow = finalizeEvent(
+      {
+        kind: 31924,
+        tags: [['d', 'cal-freund']],
+        content: encryptWithKey(NEW_KEY, JSON.stringify({ name: 'Geteilt' })),
+        created_at: 1_700_000_100,
+      },
+      OWNER_SK,
+    );
+    const pool = {
+      query: vi.fn(async (requested: { kinds?: number[]; authors?: string[]; '#a'?: string[] }[]) => {
+        const out: NostrEvent[] = [];
+        for (const filter of requested) {
+          out.push(
+            ...[fremdRow, fremdEntry, ownRow].filter((ev) => {
+              if (filter.kinds && !filter.kinds.includes(ev.kind)) return false;
+              if (filter.authors && !filter.authors.includes(ev.pubkey)) return false;
+              if (filter['#a'] && !ev.tags.some(([n, v]) => n === 'a' && filter['#a']!.includes(v))) return false;
+              return true;
+            }),
+          );
+        }
+        return out;
+      }),
+      event: vi.fn(async () => undefined),
+    } as unknown as NPool;
+
+    await backfillCalendar(pool, GUEST, verseucht);
+    const saved = (await db.loadCalendars()).find((c) => c.id === 'cal-freund');
+    expect(ownerAddressIds(saved!)).toEqual(['cal-freund']);
+  });
+
   it('backfill reads old-key events when the calendar already rotated', async () => {
     const steps: BackfillStep[] = [];
     const stored = await backfillCalendar(
