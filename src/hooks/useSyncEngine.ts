@@ -9,6 +9,8 @@ import type { OutboxEntry } from '@/lib/nostr/outbox';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { publishToRelays } from '@/lib/nostr/relayReport';
 import { getWriteRelays } from '@/lib/nostr/writeRelays';
+import { publishVerified } from '@/lib/nostr/verifiedSend';
+import { postDebug } from '@/lib/debugLog';
 import {
   describePublishStatus,
   getPublishStatus,
@@ -57,28 +59,58 @@ export function useSyncEngine(): SyncEngine {
       setSignedSender(null);
       return;
     }
-    // The write relays from relay metadata - the same set the pool's own
-    // eventRouter uses, so routing stays authoritative. Each relay reports its
-    // own OK; only that tells whether an addressable event was really taken
-    // over, instead of the pool aggregate that resolves on the first answer.
+    // Der Sendeweg der App: senden je Relay, dann RUECKLESEN — "erledigt" ist
+    // ein Event erst, wenn ein Relay es auch wieder ausliefert (Runde 36,
+    // FIX A). Feldbefund: Zeilen erreichten die Relays, Termine und Wraps
+    // desselben Tages kamen nirgends an, kein Geraet meldete es. Nicht
+    // bestätigte Publishes landen ueber den Wurf in der Outbox ("N
+    // Aenderungen warten"), Backoff und Start-Fortsetzung heilen sie.
     const publishEvent = async (event: NostrEvent): Promise<void> => {
       const relays = getWriteRelays();
       const canTargetRelays = typeof (nostr as { relay?: unknown }).relay === 'function';
       if (!canTargetRelays || relays.length === 0) {
-        // Ohne gezielte Relay-Ansprache (oder ohne bekannte Write-Relays)
-        // entscheidet wie bisher der Pool.
+        // Pool ohne gezielte Relay-Ansprache (nur exotische Implementierungen
+        // — der echte NPool kann immer targeten): Aggregate wie bisher.
         await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
         return;
       }
-      const report = await publishToRelays(
-        (url, ev, options) => nostr.relay(url).event(ev, options),
-        relays,
-        event,
-        { timeoutMs: 10_000 },
-      );
-      recordPublishReport(report, event.id);
-      if (report.status === 'failed') {
-        throw new Error(`Kein Relay hat das Event angenommen (${report.summary})`);
+      const dTag = event.tags.find(([name]) => name === 'd')?.[1];
+      const result = await publishVerified(event, {
+        publish: () =>
+          publishToRelays(
+            (url, ev, options) => nostr.relay(url).event(ev, options),
+            relays,
+            event,
+            { timeoutMs: 10_000 },
+          ),
+        readBack: async (report, filters) => {
+          const reads = await Promise.allSettled(
+            report.confirmedRelays.map((url) =>
+              nostr.relay(url).query(filters as never, { signal: AbortSignal.timeout(10_000) }),
+            ),
+          );
+          return reads.map((read, i) => ({
+            url: report.confirmedRelays[i],
+            events: read.status === 'fulfilled' ? read.value : [],
+          }));
+        },
+        onStep: (step) => {
+          // Nur das Ende zaehlt: ein unbestätigter Publish muss auf dem
+          // Server sichtbar sein (Telemetrie), hunderte Bestätigungen nicht.
+          if (step.phase === 'unconfirmed') {
+            postDebug({
+              step: 'publish-unconfirmed',
+              kind: event.kind,
+              d: dTag,
+              summary: step.summary ?? '',
+              attempts: step.attempt,
+            });
+          }
+        },
+      });
+      if (result.report) recordPublishReport(result.report, event.id);
+      if (!result.visible) {
+        throw new Error(`Nicht bestätigt auf den Relays (${result.report?.summary ?? 'kein Relay hat geantwortet'})`);
       }
     };
 

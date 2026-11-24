@@ -116,14 +116,30 @@ export async function dropQueuedFor(addresses: Set<string>): Promise<number> {
   return dropped;
 }
 
-/** Retries everything currently due. Returns null while logged out. */
-export async function flushOutbox(): Promise<FlushResult | null> {
-  if (!sender) return null;
+/** Retries everything currently due. Returns null while logged out.
+ *
+ * Re-entry guard: since the verified send reads every event back (round 36),
+ * one pass can take seconds per entry — the 20 s retry interval, the login
+ * flush and the manual retry must not stack concurrent passes over the same
+ * queue. A second caller joins the running pass instead of starting its own.
+ */
+let flushInFlight: Promise<FlushResult | null> | null = null;
+
+export function flushOutbox(): Promise<FlushResult | null> {
+  if (!sender) return Promise.resolve(null);
+  if (flushInFlight) return flushInFlight;
   const active: Sender = sender;
   const activeSigned = signedSender ?? undefined;
-  const result = await outboxInstance().flush(active, activeSigned);
-  notify();
-  return result;
+  flushInFlight = outboxInstance()
+    .flush(active, activeSigned)
+    .then((result) => {
+      notify();
+      return result;
+    })
+    .finally(() => {
+      flushInFlight = null;
+    });
+  return flushInFlight;
 }
 
 export async function retryOutboxNow(): Promise<void> {
