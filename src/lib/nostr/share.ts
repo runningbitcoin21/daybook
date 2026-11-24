@@ -660,11 +660,17 @@ export async function fetchSharedData(
   opts: SharedDataOptions,
 ): Promise<{ calendars: Calendar[]; events: ManualEvent[] }> {
   // Received calendars AND own calendars that are shared: both may carry
-  // entries by other people.
-  const shared = opts.calendars.filter((c) => c.sharedFrom || c.sharedWith.length > 0);
+  // entries by other people. Eigene publizierte Kalender (Runde 37) gehören
+  // auch dazu: ihr Besitzer ist das eigene Konto, ihre Zeilen sprechen wir
+  // selbst.
+  const shared = opts.calendars.filter((c) => c.sharedFrom || c.sharedWith.length > 0 || c.nostrCreatedAt !== undefined);
   if (shared.length === 0) return { calendars: [], events: [] };
 
-  const owners = [...new Set(shared.filter(isReceivedCalendar).map((c) => c.sharedFrom as string))];
+  const owners = [...new Set([
+    ...shared.filter(isReceivedCalendar).map((c) => c.sharedFrom as string),
+    // Eigene Kalender: ihre Zeilen hat das eigene Konto veröffentlicht.
+    ...shared.filter((c) => !isReceivedCalendar(c)).map(() => ownPubkey),
+  ])];
   const keys = new Map(shared.filter((c) => isValidCalendarKey(c.key)).map((c) => [c.id, c.key as string]));
 
   // The owner's calendar events: one query per author, so a re-created
@@ -682,8 +688,9 @@ export async function fetchSharedData(
   for (const ev of calendarBatch) {
     const id = ev.tags.find(([n]) => n === 'd')?.[1];
     if (!id) continue;
-    // Only the owner may speak for their calendar.
-    const candidates = shared.filter((c) => c.sharedFrom === ev.pubkey);
+    // Only the owner may speak for their calendar — und das eigene Konto für
+    // seine eigenen (deren sharedFrom leer ist, Runde 37).
+    const candidates = shared.filter((c) => c.sharedFrom === ev.pubkey || (!c.sharedFrom && ev.pubkey === ownPubkey));
     if (candidates.length === 0) continue;
 
     let calendar = candidates.find((c) => ownerAddressIds(c).includes(id));

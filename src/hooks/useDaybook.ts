@@ -1468,10 +1468,15 @@ export function useDaybook(): Daybook {
 
           // --- Events and updates of shared calendars ------------------------
           // Own calendars that are shared too: the other side's entries have to
-          // arrive here just the same.
+          // arrive here just the same. Und eigene publizierte Kalender OHNE
+          // Teilung: nach einem Geräte-Wipe ist ihre Zeile zwar wieder da
+          // (Import publiziert sie, Runde 37 FIX B), aber ihre Einträge lagen
+          // verwaist auf den Relays, weil sie niemand zurückholte. Ein eigener
+          // Kalender mit nostrCreatedAt hat Relay-Präsenz — seine Historie
+          // gehört auch in den Abruf.
           const sharedCalendars = (await db.loadCalendars())
             .map(normalizeCalendar)
-            .filter((c) => isReceivedCalendar(c) || c.sharedWith.length > 0);
+            .filter((c) => isReceivedCalendar(c) || c.sharedWith.length > 0 || c.nostrCreatedAt !== undefined);
           if (sharedCalendars.length > 0) {
             const outgoing = await fetchSharedData(nostr, user.pubkey, {
               signal: controller.signal,
