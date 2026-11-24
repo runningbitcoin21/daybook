@@ -1301,23 +1301,15 @@ export function useDaybook(): Daybook {
     [user, nostr, sources, overrides],
   );
 
-  // A fresh login backs up calendars that were never published (the key is
-  // generated here, i.e. before the first event needs it).
+  // Kalender-Zeilen, die noch nie publiziert wurden, gehen in der Start-Runde
+  // raus (früher ein eigener Effekt — der lief im selben Commit VOR dem
+  // Sender-Effekt der Sync-Engine und publizierte dann stumm "local-only",
+  // Runde 36: siehe unten, jetzt Teil der Kette).
   //
   // A RECEIVED calendar is never published by its guest: the owner's kind
   // 31924 is the authority for name and participants, and the guest's copy
   // would only stamp `nostrCreatedAt` with a wall-clock time — freezing every
   // rename the owner published before that stamp (round 32 root cause).
-  useEffect(() => {
-    if (!user || !ready) return;
-    for (const calendar of calendars) {
-      if (calendar.nostrCreatedAt === undefined && !isReceivedCalendar(calendar)) {
-        publishCalendarRow(calendar);
-      }
-    }
-    // Only on login: later edits publish through updateCalendar already.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.pubkey, ready]);
 
   // A login/start also fills in the history of calendars shared with us: entries
   // published before we ever held the key exist only on the relays. Runs once
@@ -1346,9 +1338,20 @@ export function useDaybook(): Daybook {
         }
       }
       if (filled > 0) setManualEvents(await db.loadManualEvents());
-      // Calendars we share and filled from an import: make sure the entries
-      // really reached the relays (older versions published the calendar only).
-      for (const calendar of local.filter((c) => c.sharedWith.length > 0)) {
+      // Eigene Kalender — ALLE, nicht nur geteilte (Runde 36): ein Import im
+      // abgemeldeten Zustand ist "local-only" und stellt nichts in die
+      // Outbox; blieb die Start-Runde auf geteilte Kalender beschraenkt,
+      // erreichte ein frisch importierter Kalender die Relays nie — lokal
+      // sichtbar, ueberall sonst unsichtbar, ohne Meldung (Feldbefund der
+      // ICS-Recovery). Der Lauf ist idempotent: schon publizierte Zeilen
+      // ueberspringt er ueber ihre Adresse. Zeilen, die noch nie publiziert
+      // wurden, gehen hier mit raus — die Kette laeuft nach ihrem ersten
+      // await, der Sender der Sync-Engine ist da (der alte Einzel-Effekt
+      // lief im selben Commit davor und publizierte stumm lokal-only).
+      for (const calendar of local.filter((c) => !isReceivedCalendar(c))) {
+        if (calendar.nostrCreatedAt === undefined) {
+          publishCalendarRow(calendar);
+        }
         await publishCalendarHistory(calendar).catch(() => undefined);
       }
       // Last step: entries and calendars written by older builds still carry
