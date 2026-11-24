@@ -1435,7 +1435,16 @@ export function useDaybook(): Daybook {
                 // re-stamp the row (round 32).
                 if (isReceivedCalendar(existing)) return null;
                 // Local wins unless the remote version is newer than our last edit.
-                if ((existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0)) return null;
+                // AUSNAHME: der Bestand hat keinen gültigen Schlüssel (z. B. nach
+                // einem Geräte-Wipe, die Zeile kam ohne entpackbaren Schlüssel
+                // zurück) — dann ist das key_self der Zeile die einzige Quelle
+                // und wird übernommen, egal was die Zeitstempel sagen (Runde 37).
+                if (
+                  (existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0) &&
+                  isValidCalendarKey(existing.key)
+                ) {
+                  return null;
+                }
                 // A key the owner rotated on another device replaces the local
                 // one — the old key stays known so this device keeps reading the
                 // events that were written with it.
