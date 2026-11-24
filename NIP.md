@@ -222,6 +222,10 @@ und sind erst mit dem Kalenderschlüssel lesbar. Deshalb:
   Ergebnis auf einem zweiten Gerät ist damit von einem gar nicht gelaufenen
   Backfill unterscheidbar: `query` = 0 heißt „nichts auf den Relays", ein
   fehlender Eintrag heißt „nicht gelaufen".
+- **Dateipfad der Telemetrie** (Runde 36): der Server hängt `/debug-log`-Zeilen
+  an `/opt/data/logs/daybook-debug.log` (überschreibbar über die Umgebungs-
+  variable `DAYBOOK_DEBUG_LOG`). Früher lag die Datei im 24-h-geprunten
+  Scratch-Verzeichnis und war bei der Rückfrage schon weg.
 - Findet der Backfill Termine, öffnet aber keinen einzigen, meldet er
   `decrypt-error` („n gefunden, 0 entschlüsselbar — Schlüssel unpassend") statt
   eines stillen `done`. Der Fehler bleibt auf diesen einen Kalender begrenzt und
@@ -253,8 +257,11 @@ auf den Relays landen — ein geteilter Kalender wäre dann nur auf dem
 importierenden Gerät gefüllt. Deshalb veröffentlicht der Client die Vorkommen
 eines Imports:
 
-- Beim Import, beim Teilen und bei jedem Start für bereits geteilte Kalender
-  (Reparatur älterer Daten) geht **pro Basis-Event** ein 31922/31923 raus, `d` =
+- Beim Import, beim Teilen und bei jedem Start für **jeden eigenen Kalender**
+  (Reparatur älterer Daten — Runde 36: vorher nur geteilte; ein Import im
+  abgemeldeten Zustand stellte nichts in die Outbox, und ein frisch
+  importierter, ungeteilter Kalender erreichte die Relays dann nie) geht
+  **pro Basis-Event** ein 31922/31923 raus, `d` =
   `<uid>#<Serienstart>` (bei einer Serie der Start des Masters, nicht des
   Vorkommens), `rec` = derselbe Wert. Eine Serie wandert damit als **ein** Event
   mit Regel über die Relays, nicht als hunderte Vorkommen: das hält Adresse und
@@ -382,6 +389,29 @@ deshalb erst richtig, wenn der Bestand wirklich auf den Relays steht:
 - Telemetrie je Kalender an `/debug-log`: `delete-start`, `delete-done(N)`,
   `publish-start(M)`, `publish-progress(i/M)`, `rotate-start`,
   `rotate-progress(i/M)`, `publish-done`, `error`.
+
+### Verifiziertes Senden auf ALLEN Wegen (Runde 36)
+
+Das Rücklesen des Resets war lange die einzige Stelle, die einen Publish
+wirklich prüfte. Feldbefund der ICS-Recovery: Kalender-Zeilen vom 4./6.11.
+erreichten die Relays — die zugehörigen Termine und Einladungs-Wraps derselben
+Tage kamen nirgends an, und kein Gerät hat es gemeldet. Seit Runde 36 gilt
+dieselbe Disziplin für jeden regelmäßigen Publish (Anlegen, Bearbeiten,
+Löschen, Teilen, Backfill-Antworten, Wraps):
+
+- Senden je Relay (Pro-Relay-Report: OK/Ablehnung/Timeout), dann **zurücklesen**
+  — adressierbare Events über ihre Adresse (eine neuere Fassung derselben
+  Adresse zählt ebenfalls: ein zweites Gerät kann voraus sein), reguläre
+  (kind 5, 1059-Wraps) über ihre Event-id.
+- Erst ein Relay, das das Event ausliefert, macht den Publish „erledigt“
+  (bis zu 3 Versuche, 2 Leserunden, Backoff 500 ms → 4 s).
+- Nicht bestätigt ⇒ der Aufrufer wirft ⇒ der Entwurf parkt in der Outbox
+  („N Änderungen warten“), Backoff und die Start-Fortsetzung heilen ihn.
+  Ein unbestätigter Publish erscheint als `publish-unconfirmed` im
+  `/debug-log` (Telemetrie, s.o.).
+- Der Outbox-Flush ist gegen Re-Entry gesichert: ein verifizierter Durchlauf
+  dauert Sekunden je Eintrag, Login-Flush und manueller Retry dürfen sich nicht
+  stapeln — ein zweiter Aufrufer tritt dem laufenden Durchlauf bei.
 
 ### Zuordnung Empfänger
 

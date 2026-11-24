@@ -175,8 +175,11 @@ export function createApp({ user, pass, secret, dist = DIST }) {
       }
       try {
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        // Dauerhafter Pfad (Runde 36): das Scratch-Verzeichnis raumt der
+        // 24-h-Prauner ab — Telemetrie, die eine Rueckfrage belegen soll,
+        // muss ueberleben. /opt/data/logs/ gehoert zur Container-Data-Partition.
         await appendFile(
-          process.env.DAYBOOK_DEBUG_LOG || '/opt/data/cache/scratch/daybook-debug.log',
+          process.env.DAYBOOK_DEBUG_LOG || '/opt/data/logs/daybook-debug.log',
           `${JSON.stringify({ ts: new Date().toISOString(), ...parsed })}\n`,
         );
       } catch {
