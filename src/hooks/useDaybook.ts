@@ -703,6 +703,19 @@ export function useDaybook(): Daybook {
       const now = Date.now();
       const stored = (await db.loadCalendars()).map(normalizeCalendar);
       const existing = stored.find((c) => c.id === invite.calendarId);
+      if (existing && existing.key === invite.key && existing.role === invite.role) {
+        // Schon adoptiert und aktuell: nichts neu schreiben. Ein Rewrite hier
+        // überschreibt die Kopie aus dem eigenen Lesezeitpunkt — im Rennen mit
+        // dem Backfill hat das dessen ownerIds-Reparatur wieder zugebaut
+        // (Runde 37, FIX A). Der Backfill läuft unten trotzdem.
+        try {
+          const filled = await runBackfill(existing, signal);
+          if (filled.length > 0) setManualEvents(await db.loadManualEvents());
+        } catch {
+          // Offline: the next round retries the same query.
+        }
+        return;
+      }
       const calendar: Calendar = normalizeCalendar({
         ...(existing ?? newCalendar(invite.calendarName, nextCalendarColor(stored), now)),
         id: invite.calendarId,
