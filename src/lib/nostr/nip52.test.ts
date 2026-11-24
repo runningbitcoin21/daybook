@@ -238,15 +238,15 @@ describe('NIP-52 calendar serialization', () => {
 
   it('never surfaces the calendar id as a name when the body stays closed', () => {
     // Rotation in flight: the box was sealed with a key we do not hold. The id
-    // fallback showed the calendar UUID on the receiver list (round 32).
+    // fallback showed the calendar UUID on the receiver list (round 32) — und
+    // liess jede fremde Zeile als Treffer durchgehen (Runde 37). Eine
+    // geschlossene Box ist jetzt null: sie sagt nichts aus.
     const draft = calendarToNip52(calendar, KEY, PUBKEY);
     const sealed = asEvent({
       ...draft,
       content: encryptWithKey(generateCalendarKey(), JSON.stringify({ v: 2, name: 'Fremd' })),
     });
-    const back = parseNip52Calendar(sealed, KEY);
-    expect(back).not.toBeNull();
-    expect(back?.name).toBeUndefined();
+    expect(parseNip52Calendar(sealed, KEY)).toBeNull();
   });
 });
 

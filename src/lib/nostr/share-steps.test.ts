@@ -66,7 +66,7 @@ describe('backfill telemetry', () => {
     // `owner-rows`/`confirmed`: die Bestätigungs-Phasen der Adress-Reparatur
     // (Runde 37) sitzen zwischen Start und Adressen.
     expect(steps.map((s) => s.phase)).toEqual([
-      'start', 'owner-rows', 'confirmed', 'addresses', 'query', 'decrypted', 'merged', 'done',
+      'start', 'owner-rows', 'confirmed', 'addresses', 'owner-save', 'query', 'decrypted', 'merged', 'done',
     ]);
     expect(steps.find((s) => s.phase === 'query')?.count).toBe(1);
     expect(steps.find((s) => s.phase === 'decrypted')?.count).toBe(1);

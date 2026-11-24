@@ -306,10 +306,14 @@ export function parseNip52Calendar(
   // No id fallback: a box that stays closed (a rotation whose wrap has not
   // arrived yet) tells us NOTHING — surfacing the calendar id as the name
   // showed a UUID on the receiver list (round 32). The merger keeps the name
-  // it already has when this one is absent.
+  // it already has when this one is absent. UND: nicht null zu sein war hier
+  // ein Fehler — jede fremde Zeile (falscher Schlüssel) erschien als Treffer
+  // und lehrte den Empfänger fremde Adressen (Runde 37, FIX A). Eine
+  // geschlossene Box ist null; ein Klartext-Titel (Alt-Form) zählt weiter.
   const boxed = typeof payload.name === 'string' && payload.name ? payload.name : undefined;
   const legacy = tagValue(ev.tags, 'title');
   const name = boxed ?? (legacy && legacy.trim() ? legacy : undefined);
+  if (!name) return null;
   const participants = tagValues(ev.tags, 'p');
   return {
     id,

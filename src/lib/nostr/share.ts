@@ -428,6 +428,7 @@ export type BackfillPhase =
   | 'addresses'
   | 'owner-rows'
   | 'confirmed'
+  | 'owner-save'
   | 'decrypted'
   | 'decrypt-error'
   | 'merged'
@@ -600,10 +601,12 @@ async function backfillCalendarInner(
       // neu gelernte dahinter — falls eine Adresse nur Einträge, aber noch
       // keine gelesene Zeile hat.
       const extra = ordered.filter((id) => !confirmed.has(id));
+      const savedIds = confirmed.size > 0 ? [...confirmedOrdered, ...extra] : [...pruned, ...ordered];
+      report({ phase: 'owner-save', count: savedIds.length, error: `${confirmed.size ? 'bestätigt' : 'gefiltert'}: ${savedIds.map((x) => x.slice(0, 8)).join(',')}` });
       await db.saveCalendar(
         normalizeCalendar({
           ...calendar,
-          ownerIds: confirmed.size > 0 ? [...confirmedOrdered, ...extra] : [...pruned, ...ordered],
+          ownerIds: savedIds,
           updatedAt: Date.now(),
         }),
       );
