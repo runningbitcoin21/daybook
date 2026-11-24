@@ -1099,17 +1099,32 @@ export function useDaybook(): Daybook {
       // One calendar per import: X-WR-CALNAME, else the file name. The import
       // never lands in the shared pile, so it can be hidden or deleted alone.
       const parsedAll = parseIcs(raw);
-      const calendar = newCalendar(
-        importCalendarName(parsedAll.calendarName, name),
-        nextCalendarColor(calendars),
-      );
+      // Der Schlüssel wird HIER erzeugt und am Kalender getragen: Core (Zeile)
+      // und History (Einträge) würden sonst unabhängig voneinander je einen
+      // eigenen generieren und sich in der DB überschreiben — die Einträge
+      // wären mit einem Schlüssel verschlüsselt, den kein Record mehr kennt
+      // (Runde 37: genau das lieferte B 0/35 entschlüsselbar).
+      const calendar = normalizeCalendar({
+        ...newCalendar(
+          importCalendarName(parsedAll.calendarName, name),
+          nextCalendarColor(calendars),
+        ),
+        key: generateCalendarKey(),
+      });
       setCalendars((prev) => [...prev, calendar]);
       await db.saveCalendar(calendar);
       // Die Kalender-Zeile (kind 31924) geht mit dem Import raus, nicht erst
       // beim Teilen oder beim nächsten Login: Ohne Zeile kann ein frisches
       // Gerät den Kalender beim Login nicht wiederfinden — die Einträge lägen
       // verwaist auf den Relays und wären für den Besitzer verloren (Runde 37, FIX B).
-      publishCalendarRow(calendar);
+      // GEWARTET, nicht fire-and-forget: die Zeile muss auf dem Relay sein,
+      // BEVOR die Einträge losgehen — sonst überlebt bei einem Abbruch die
+      // Event-Welle ohne die Zeile, und ihr Schlüssel ist fort (Runde 37).
+      if (user) {
+        await publishCalendarCore(calendar);
+      } else {
+        void publishCalendarRow(calendar);
+      }
 
       const source: IcsSource = {
         id: newId(),
@@ -1175,7 +1190,7 @@ export function useDaybook(): Daybook {
       }
       return warnings;
     },
-    [calendars, overrides, sources, publishCalendarHistory, publishCalendarRow],
+    [calendars, overrides, sources, publishCalendarCore, publishCalendarHistory, publishCalendarRow, user],
   );
 
   const removeSource = useCallback((id: string) => {
