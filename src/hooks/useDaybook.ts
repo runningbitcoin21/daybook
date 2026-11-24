@@ -1788,25 +1788,48 @@ export function useDaybook(): Daybook {
     (id: string) => {
       if (id === DEFAULT_CALENDAR_ID) return;
       const target = DEFAULT_CALENDAR_ID;
-      if (user) publishDeletion([], [`${CALENDAR_KIND}:${user.pubkey}:${id}`]);
+      const victim = calendars.find((c) => c.id === id);
+      // Ein EMPFANGENER Kalender verlässt das Gerät dauerhaft: Ablehnungs-Beleg
+      // für seine Einladung(en) publizieren (sonst adoptiert der nächste
+      // Wrap-Lauf ihn wieder zurück — genau das hatte der Nutzer gelöscht und
+      // wiederbekommen, Runde 37) und die Einträge LÖSCHEN statt ins
+      // Standard-Privat zu schieben (sonst steht jeder Termin doppelt).
+      if (victim && user && isReceivedCalendar(victim)) {
+        void (async () => {
+          const invites = await db.loadInvites();
+          const mine = invites.filter((i) => i.calendarId === id);
+          for (const invite of mine) {
+            await publishDecisionReceipt(invite, 'declined').catch(() => undefined);
+            await db.deleteInvite(invite.id).catch(() => undefined);
+          }
+          for (const row of await db.loadManualEvents()) {
+            if (row.calendarId === id) await db.deleteManualEvent(row.id).catch(() => undefined);
+          }
+          setManualEvents((prev) => prev.filter((e) => e.calendarId !== id));
+        })();
+      } else if (user) {
+        publishDeletion([], [`${CALENDAR_KIND}:${user.pubkey}:${id}`]);
+      }
       setCalendars((prev) => prev.filter((c) => c.id !== id));
       db.deleteCalendar(id).catch((err) => console.error('daybook: Kalender löschen fehlgeschlagen', err));
-      setSources((prev) => {
-        const next = prev.map((s) => (s.calendarId === id ? { ...s, calendarId: target } : s));
-        for (const source of next) if (source.calendarId === target && prev.some((s) => s.id === source.id && s.calendarId === id)) {
-          db.saveSource(source).catch(() => undefined);
-        }
-        return next;
-      });
-      setManualEvents((prev) => {
-        const next = prev.map((e) => (e.calendarId === id ? { ...e, calendarId: target } : e));
-        for (const event of next) if (event.calendarId === target && prev.some((e) => e.id === event.id && e.calendarId === id)) {
-          db.saveManualEvent(event).catch(() => undefined);
-        }
-        return next;
-      });
+      if (!(victim && isReceivedCalendar(victim))) {
+        setSources((prev) => {
+          const next = prev.map((s) => (s.calendarId === id ? { ...s, calendarId: target } : s));
+          for (const source of next) if (source.calendarId === target && prev.some((s) => s.id === source.id && s.calendarId === id)) {
+            db.saveSource(source).catch(() => undefined);
+          }
+          return next;
+        });
+        setManualEvents((prev) => {
+          const next = prev.map((e) => (e.calendarId === id ? { ...e, calendarId: target } : e));
+          for (const event of next) if (event.calendarId === target && prev.some((e) => e.id === event.id && e.calendarId === id)) {
+            db.saveManualEvent(event).catch(() => undefined);
+          }
+          return next;
+        });
+      }
       setOverrides((prev) => {
-        const next = prev.map((o) => (o.calendarId === id ? { ...o, calendarId: target } : o));
+        const next = prev.filter((o) => o.calendarId !== id);
         for (const override of next) {
           if (override.calendarId === target && prev.some((o) => o.key === override.key && o.calendarId === id)) {
             db.saveEventOverride(override).catch(() => undefined);
@@ -1815,7 +1838,7 @@ export function useDaybook(): Daybook {
         return next;
       });
     },
-    [user, publishDeletion],
+    [user, publishDeletion, publishDecisionReceipt, calendars],
   );
 
   const persistEvent = useCallback((event: ManualEvent) => {
