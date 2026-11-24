@@ -136,4 +136,38 @@ describe('Login zieht die Historie ungeteilter Importe nach', () => {
     }
     await clearStore();
   });
+
+  // Runde 37, FIX B: die Zeile (kind 31924) geht schon beim IMPORT raus —
+  // nicht erst beim Teilen oder beim nächsten Login. Ohne Zeile findet ein
+  // frisches Gerät den Kalender beim Login nie wieder: die Einträge lägen
+  // verwaist auf den Relays, für den Besitzer wäre der Import verloren.
+  it('Import im angemeldeten Zustand: die Kalender-Zeile geht sofort raus', { timeout: 20000 }, async () => {
+    await clearStore();
+    const hook = renderHook(() => ({ d: useDaybook(), sync: useSyncEngine() }));
+    const result = hook.result;
+    await waitFor(() => expect(result.current.d.ready).toBe(true), { timeout: 8000 });
+
+    await act(async () => {
+      currentUser = USER;
+      hook.rerender();
+    });
+    published.length = 0;
+
+    await act(async () => {
+      await result.current.d.importIcs('SofortZeile', ICS);
+    });
+
+    const imported = result.current.d.calendars.find((c) => c.id !== DEFAULT_CALENDAR_ID);
+    expect(imported).toBeDefined();
+    await waitFor(
+      () => {
+        const row = published.find(
+          (ev) => ev.kind === CALENDAR_KIND && ev.tags.some(([name, value]) => name === 'd' && value === imported?.id),
+        );
+        expect(row).toBeDefined();
+      },
+      { timeout: 8000 },
+    );
+    await clearStore();
+  });
 });

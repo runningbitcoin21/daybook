@@ -1089,6 +1089,11 @@ export function useDaybook(): Daybook {
       );
       setCalendars((prev) => [...prev, calendar]);
       await db.saveCalendar(calendar);
+      // Die Kalender-Zeile (kind 31924) geht mit dem Import raus, nicht erst
+      // beim Teilen oder beim nächsten Login: Ohne Zeile kann ein frisches
+      // Gerät den Kalender beim Login nicht wiederfinden — die Einträge lägen
+      // verwaist auf den Relays und wären für den Besitzer verloren (Runde 37, FIX B).
+      publishCalendarRow(calendar);
 
       const source: IcsSource = {
         id: newId(),
@@ -1154,7 +1159,7 @@ export function useDaybook(): Daybook {
       }
       return warnings;
     },
-    [calendars, overrides, sources, publishCalendarHistory],
+    [calendars, overrides, sources, publishCalendarHistory, publishCalendarRow],
   );
 
   const removeSource = useCallback((id: string) => {

@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 import type { NostrEvent, NPool } from '@nostrify/nostrify';
 import * as db from '@/lib/db';
-import { calendarKeys, normalizeCalendar, withRotatedKey } from '@/lib/calendars';
+import { calendarKeys, normalizeCalendar, ownerAddressIds, withRotatedKey } from '@/lib/calendars';
 import { eventToNip52 } from './nip52';
-import { generateCalendarKey } from './nip44';
+import { encryptWithKey, generateCalendarKey } from './nip44';
 import { backfillCalendar, storeSharedEvents, type BackfillStep } from './share';
 import type { Calendar, ManualEvent } from '@/lib/types';
 
@@ -122,6 +122,93 @@ describe('decrypt with every known key', () => {
     expect(error).toBeDefined();
     expect(error!.error).toContain('Schlüssel unpassend');
     expect(error!.error).toContain('3');
+  });
+
+  // Runde 37, FIX A: die zweite Entdeckungsquelle las a-Tags aus ALLEN
+  // geladenen Events — auch aus den Lösch-Events der breiten Autoren-Query.
+  // Der Besitzer räumt alte Kalender-Zeilen per NIP-09 weg (Reset); jede dieser
+  // Löschungen nannte ihre fremde Adresse und landete so in `ownerIds` des
+  // Empfängers. `currentOwnerId` nahm die letzte fremde ID — Schreiben des
+  // Gastes gingen an eine tote Adresse und waren für den Besitzer unsichtbar.
+  it('discoveriert keine Adressen aus Lösch-Events anderer Kalender', async () => {
+    const fremd1 = 'geloeschter-alt-1';
+    const fremd2 = 'geloeschter-alt-2';
+    const deletionFor = (addressId: string, createdAt: number): NostrEvent =>
+      finalizeEvent(
+        {
+          kind: 5,
+          tags: [['a', `31924:${OWNER}:${addressId}`]],
+          content: '',
+          created_at: createdAt,
+        },
+        OWNER_SK,
+      );
+    // Der eigene Kalender: Zeile (öffnet mit dem Schlüssel) + ein Eintrag.
+    const ownRow = finalizeEvent(
+      {
+        kind: 31924,
+        tags: [['d', 'cal-freund']],
+        content: encryptWithKey(NEW_KEY, JSON.stringify({ name: 'Geteilt' })),
+        created_at: 1_700_000_100,
+      },
+      OWNER_SK,
+    );
+    const ownEntry = entry('eigen@x#2026-11-02', NEW_KEY, 1_700_000_200);
+    // Relay-Verhalten: Filter werden beachtet (kinds/authors/#a).
+    const events = [ownRow, ownEntry, deletionFor(fremd1, 1_700_000_300), deletionFor(fremd2, 1_700_000_400)];
+    const pool = {
+      query: vi.fn(async (requested: { kinds?: number[]; authors?: string[]; '#a'?: string[] }[]) => {
+        const out: NostrEvent[] = [];
+        for (const filter of requested) {
+          out.push(
+            ...events.filter((ev) => {
+              if (filter.kinds && !filter.kinds.includes(ev.kind)) return false;
+              if (filter.authors && !filter.authors.includes(ev.pubkey)) return false;
+              if (filter['#a'] && !ev.tags.some(([n, v]) => n === 'a' && filter['#a']!.includes(v))) return false;
+              return true;
+            }),
+          );
+        }
+        return out;
+      }),
+      event: vi.fn(async () => undefined),
+    } as unknown as NPool;
+
+    await backfillCalendar(pool, GUEST, calendarWith());
+    const saved = (await db.loadCalendars()).find((c) => c.id === 'cal-freund');
+    const ids = saved ? ownerAddressIds(saved) : [];
+    expect(ids).not.toContain(fremd1);
+    expect(ids).not.toContain(fremd2);
+  });
+
+  it('räumt bereits gespeicherte fremde Adressen weg, wenn eine Löschung sie für tot erklärt', async () => {
+    const fremd = 'geloeschter-alt';
+    const verseucht = normalizeCalendar({ ...calendarWith(), ownerIds: ['cal-freund', fremd] });
+    const deletion = finalizeEvent(
+      { kind: 5, tags: [['a', `31924:${OWNER}:${fremd}`]], content: '', created_at: 1_700_000_300 },
+      OWNER_SK,
+    );
+    const pool = {
+      query: vi.fn(async (requested: { kinds?: number[]; authors?: string[]; '#a'?: string[] }[]) => {
+        const out: NostrEvent[] = [];
+        for (const filter of requested) {
+          out.push(
+            ...[deletion].filter((ev) => {
+              if (filter.kinds && !filter.kinds.includes(ev.kind)) return false;
+              if (filter.authors && !filter.authors.includes(ev.pubkey)) return false;
+              return true;
+            }),
+          );
+        }
+        return out;
+      }),
+      event: vi.fn(async () => undefined),
+    } as unknown as NPool;
+
+    await backfillCalendar(pool, GUEST, verseucht);
+    const saved = (await db.loadCalendars()).find((c) => c.id === 'cal-freund');
+    expect(saved).toBeDefined();
+    expect(ownerAddressIds(saved!)).toEqual(['cal-freund']);
   });
 
   it('backfill reads old-key events when the calendar already rotated', async () => {

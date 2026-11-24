@@ -492,9 +492,22 @@ export async function backfillCalendar(
     // waiting for a wrap round trip.
     const owner = calendar.sharedFrom ?? ownPubkey;
     const known = new Set(ownerAddressIds(calendar));
+    // Adressen, die nur Lösch-Events nennen, sind tot: Der Besitzer hat diese
+    // Kalender-Zeilen per NIP-09 entfernt (Reset alter Kalender). Sie dürfen
+    // weder neu gelernt noch weitergetragen werden — sonst schreibt ein Gast
+    // an eine Adresse, die niemand mehr liest (Runde 37, FIX A).
+    const deadByDeletion = new Set<string>();
+    for (const ev of pages.flat()) {
+      if (ev.kind !== DELETION_KIND) continue;
+      const address = ev.tags.find(([name]) => name === 'a')?.[1];
+      if (!address) continue;
+      const [kind, pubkey, id] = address.split(':');
+      if (Number(kind) !== CALENDAR_KIND || pubkey !== owner) continue;
+      deadByDeletion.add(id);
+    }
     const discovered = new Map<string, number>();
     const addAddress = (id: string | undefined, createdAt: number) => {
-      if (!id || known.has(id)) return;
+      if (!id || known.has(id) || deadByDeletion.has(id)) return;
       const seen = discovered.get(id);
       if (seen === undefined || seen < createdAt) discovered.set(id, createdAt);
     };
@@ -508,14 +521,26 @@ export async function backfillCalendar(
       addAddress(id, ev.created_at);
     }
     // Second source: an entry names the calendar it belongs to in its `a` tag.
+    // Deletions are excluded on purpose: the broad authors query pulls in the
+    // owner's NIP-09 events for ALL their calendars, and a reset deletes old
+    // calendar rows by address. Letting those name addresses taught this
+    // calendar foreign ids, and `currentOwnerId` then sent guest writes to an
+    // address nobody reads (round 37, FIX A).
     for (const ev of pages.flat()) {
+      if (ev.kind === DELETION_KIND) continue;
       const address = ev.tags.find(([name]) => name === 'a')?.[1];
       if (!address) continue;
       const [kind, pubkey, id] = address.split(':');
       if (Number(kind) !== CALENDAR_KIND || pubkey !== owner) continue;
       addAddress(id, ev.created_at);
     }
-    if (discovered.size > 0) {
+    // Reparatur bereits gespeicherter Verschmutzung: Adressen, die eine
+    // Löschung für tot erklärt hat, fliegen aus `ownerIds` heraus (und
+    // Duplikate gleich mit). Läuft auch, wenn nichts Neues entdeckt wurde —
+    // sonst bliebe ein alter Bestand für immer verseucht.
+    const previousAddresses = ownerAddressIds(calendar);
+    const pruned = [...new Set(previousAddresses.filter((id) => !deadByDeletion.has(id)))];
+    if (discovered.size > 0 || pruned.length !== previousAddresses.length) {
       report({ phase: 'addresses', count: discovered.size });
       // Oldest first, newest last: the last id is the address the owner uses
       // today, i.e. what a write of this device goes to.
@@ -532,7 +557,7 @@ export async function backfillCalendar(
       await db.saveCalendar(
         normalizeCalendar({
           ...calendar,
-          ownerIds: [...ownerAddressIds(calendar), ...ordered],
+          ownerIds: [...pruned, ...ordered],
           updatedAt: Date.now(),
         }),
       );
