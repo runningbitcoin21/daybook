@@ -13,6 +13,7 @@ import type { NostrEvent, NostrSigner, NPool } from '@nostrify/nostrify';
 import type { Calendar, CalendarInvite, ManualEvent } from '../types';
 import * as db from '../db';
 import { isReceivedCalendar, currentOwnerId, calendarKeys, normalizeCalendar, ownerAddressIds } from '../calendars';
+import { queryAllHistory } from './paging';
 import { isValidCalendarKey, tryDecryptWithKey } from './nip44';
 import { CALENDAR_KIND, DELETION_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52Calendar } from './nip52';
 import { unwrapWrap, GIFT_WRAP_KIND, type WrapSigner } from './wrap';
@@ -179,56 +180,6 @@ export interface SharedDataOptions {
   calendars: Calendar[];
 }
 
-/**
- * One relay page. Relays cap a REQ at a few hundred events and answer newest
- * first, so a single query silently drops the oldest entries of a full
- * calendar. Every history read therefore pages with `until`.
- */
-const HISTORY_PAGE = 500;
-
-/** Hard stop for the paging loop (500 × 40 = 20 000 entries per address). */
-const HISTORY_MAX_PAGES = 40;
-
-/**
- * All events of one filter, paged past the relay limits — no `since` window:
- * a shared calendar is read completely, however old it is.
- *
- * A relay that ignores `until` cannot loop forever: a page without a single
- * new event either retries one second further back or ends the loop.
- */
-async function queryAllHistory(
-  nostr: NPool,
-  filter: { kinds: number[]; [tag: string]: string[] | number[] | number },
-  signal?: AbortSignal,
-): Promise<NostrEvent[]> {
-  const found = new Map<string, NostrEvent>();
-  let until: number | undefined;
-  for (let page = 0; page < HISTORY_MAX_PAGES; page += 1) {
-    const batch = await nostr.query(
-      [{ ...filter, limit: HISTORY_PAGE, ...(until !== undefined ? { until } : {}) } as never],
-      { signal },
-    );
-    let oldest = Number.POSITIVE_INFINITY;
-    let fresh = 0;
-    for (const ev of batch) {
-      if (ev.created_at < oldest) oldest = ev.created_at;
-      if (!found.has(ev.id)) {
-        found.set(ev.id, ev);
-        fresh += 1;
-      }
-    }
-    if (batch.length < HISTORY_PAGE || !Number.isFinite(oldest)) break;
-    if (fresh === 0) {
-      // A whole page of already known events: timestamps collide at the page
-      // boundary. Step one second back; if that yields nothing again, done.
-      if (until === oldest - 1) break;
-      until = oldest - 1;
-      continue;
-    }
-    until = oldest;
-  }
-  return [...found.values()];
-}
 
 /** Address of a calendar as its owner currently publishes it. */
 export function calendarAddress(calendar: Calendar, ownPubkey: string): string {

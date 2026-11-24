@@ -35,11 +35,17 @@ const LOOK: Record<SyncStatus, { label: string; className: string; icon: typeof 
 };
 
 export function SyncStatus() {
-  const { status, pending, retryNow } = useSyncEngine();
+  const { status, pending, retryNow, lastReport, reportSummary } = useSyncEngine();
   const look = LOOK[status];
   const Icon = look.icon;
   const showCount = (status === 'pending' || status === 'offline') && pending > 0;
-  const label = showCount ? `${pending} ${pending === 1 ? 'Änderung' : 'Änderungen'} ${look.label}` : look.label;
+  // Nur ein Teil der Write-Relays hat bestaetigt: das ist kein Fehler, aber
+  // auch nicht "gesichert" - deshalb eigener Text und der Report als Tooltip.
+  const partial = status === 'ok' && lastReport?.report.status === 'partial';
+  const baseLabel = partial ? 'teilweise bestätigt' : look.label;
+  const label = showCount
+    ? `${pending} ${pending === 1 ? 'Änderung' : 'Änderungen'} ${look.label}`
+    : baseLabel;
 
   return (
     <span
@@ -49,6 +55,7 @@ export function SyncStatus() {
       )}
       role="status"
       aria-live="polite"
+      title={reportSummary ?? undefined}
     >
       <Icon className="size-3" aria-hidden="true" />
       <span className="hidden sm:inline">{label}</span>

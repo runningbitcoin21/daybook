@@ -6,6 +6,7 @@ import { NUser, useNostrLogin } from '@nostrify/react/login';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/hooks/useAppContext';
 import { routeReqFilters } from '@/lib/relayRouting';
+import { setWriteRelays } from '@/lib/nostr/writeRelays';
 
 interface NostrProviderProps {
   children: React.ReactNode;
@@ -117,6 +118,11 @@ const NostrProvider: React.FC<NostrProviderProps> = (props) => {
   // Invalidate Nostr queries when relay metadata changes.
   useEffect(() => {
     relayMetadataRef.current = config.relayMetadata;
+    // Der Sender wertet pro Relay aus und braucht dafuer dieselbe Menge, die
+    // der eventRouter unten verwendet.
+    setWriteRelays(
+      config.relayMetadata.relays.filter((relay) => relay.write).map((relay) => relay.url),
+    );
     queryClient.invalidateQueries({ queryKey: ['nostr'] });
   }, [config.relayMetadata, queryClient]);
 

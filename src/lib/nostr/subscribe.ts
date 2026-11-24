@@ -9,6 +9,7 @@ import { CALENDAR_KIND, EVENT_DATE_KIND, EVENT_TIME_KIND, parseNip52, parseNip52
 import { isValidCalendarKey } from './nip44';
 import { ownerAddressIds } from '../calendars';
 import { uidOf } from '../base-events';
+import { queryAllHistory } from './paging';
 
 export interface SubscribeOptions {
   signal?: AbortSignal;
@@ -51,12 +52,17 @@ export async function fetchOwnData(
   pubkey: string,
   opts: SubscribeOptions,
 ): Promise<SyncSnapshot> {
-  const batch = await nostr.query(
+  // Relays cap a REQ at a few hundred events and answer newest first, so a
+  // single query silently drops the oldest entries of a full calendar: a
+  // second device then shows an arbitrary share of the imported rows. The
+  // whole history is read page by page (both filters in one REQ per page).
+  const batch = await queryAllHistory(
+    nostr,
     [
       { kinds: [CALENDAR_KIND], authors: [pubkey] },
       { kinds: [EVENT_DATE_KIND, EVENT_TIME_KIND], authors: [pubkey] },
     ],
-    { signal: opts.signal },
+    opts.signal,
   );
 
   const keys = new Map<string, string[]>();

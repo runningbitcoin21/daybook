@@ -201,6 +201,38 @@ describe('mergeTasks', () => {
     expect(merged.toPublish).toHaveLength(0);
   });
 
+  it('drops a local row that a deletion covers', () => {
+    const gone = task({ title: 'gelöscht' });
+    const stays = task({ title: 'bleibt' });
+    const merged = mergeTasks([gone, stays], { tasks: [], deleted: new Set([gone.id]) });
+
+    expect(merged.tasks.map((t) => t.title)).toEqual(['bleibt']);
+    expect(merged.removed).toBe(1);
+    expect(merged.added).toBe(0);
+    // The deleted row must not be republished, the survivor must.
+    expect(merged.toPublish.map((t) => t.title)).toEqual(['bleibt']);
+  });
+
+  it('lets a deletion win even over a newer local edit', () => {
+    // Ein Gerät war offline, hat die Aufgabe noch bearbeitet und synchronisiert
+    // erst danach: die Löschung bleibt trotzdem bestehen.
+    const editedOffline = task({ title: 'nachträglich bearbeitet', updatedAt: 9_999 });
+    const merged = mergeTasks([editedOffline], {
+      tasks: [],
+      deleted: new Set([editedOffline.id]),
+    });
+
+    expect(merged.tasks).toHaveLength(0);
+    expect(merged.removed).toBe(1);
+  });
+
+  it('keeps everything when nothing is deleted', () => {
+    const a = task();
+    const merged = mergeTasks([a], { tasks: [], deleted: new Set() });
+    expect(merged.tasks).toHaveLength(1);
+    expect(merged.removed).toBe(0);
+  });
+
   it('keeps both rows when two devices created different tasks offline', () => {
     const mine = task({ title: 'meins' });
     const theirs = task({ title: 'deren' });

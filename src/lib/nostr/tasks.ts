@@ -258,26 +258,36 @@ export async function fetchTasks(
 }
 
 export interface TaskMerge {
-  /** Local list with the remote rows merged in. Never shorter than `local`. */
+  /** Local list with the remote rows merged in; tombstoned rows are dropped. */
   tasks: Task[];
   /** Local tasks no relay knows (new device? deleted event?) — publish them. */
   toPublish: Task[];
   added: number;
   updated: number;
+  /** Local rows removed because a NIP-09 deletion covers them. */
+  removed: number;
 }
 
 /**
  * Merges one snapshot into the local list.
  *
- * Nothing is ever dropped: remote rows are added or — when strictly newer —
- * replace the fields of the local row, and every local row the snapshot does
- * not know goes back out to the relays.
+ * Remote rows are added or — when strictly newer — replace the fields of the
+ * local row, and every local row the snapshot does not know goes back out to
+ * the relays. Rows a NIP-09 deletion covers are dropped: a deletion is final,
+ * so it must not survive on a second device just because it still sits in that
+ * device's local store (otherwise a task deleted on one device reappears).
  */
 export function mergeTasks(local: Task[], snapshot: TaskSnapshot): TaskMerge {
   const byId = new Map(local.map((task) => [task.id, task]));
   const remote = new Map(snapshot.tasks.map((task) => [task.id, task]));
   let added = 0;
   let updated = 0;
+
+  // Tombstones win: drop local rows the user deleted elsewhere. Without this a
+  // deletion only ever reached the device that performed it.
+  const tombstoned = local.filter((task) => snapshot.deleted.has(task.id));
+  for (const task of tombstoned) byId.delete(task.id);
+  const kept = local.filter((task) => !snapshot.deleted.has(task.id));
 
   for (const [id, incoming] of remote) {
     const existing = byId.get(id);
@@ -302,9 +312,10 @@ export function mergeTasks(local: Task[], snapshot: TaskSnapshot): TaskMerge {
 
   return {
     // Local order first (position ranks a view depends on), new rows after.
-    tasks: [...local.map((task) => byId.get(task.id) ?? task), ...snapshot.tasks.filter((task) => !local.some((l) => l.id === task.id))],
+    tasks: [...kept.map((task) => byId.get(task.id) ?? task), ...snapshot.tasks.filter((task) => !local.some((l) => l.id === task.id))],
     toPublish,
     added,
     updated,
+    removed: tombstoned.length,
   };
 }

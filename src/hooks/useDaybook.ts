@@ -1220,7 +1220,19 @@ export function useDaybook(): Daybook {
       for (const task of merged.tasks) {
         if (before.get(task.id) !== task) await db.saveTask(task);
       }
-      if (merged.added > 0 || merged.updated > 0) setTasks(merged.tasks);
+      // A deletion performed on another device is final: drop the rows locally
+      // too, so the task does not reappear here.
+      if (merged.removed > 0) {
+        const survivors = new Set(merged.tasks.map((task) => task.id));
+        for (const task of local) {
+          if (!survivors.has(task.id)) {
+            await db.deleteTask(task.id).catch((err) =>
+              console.error('daybook: Löschen nach Tombstone fehlgeschlagen', err),
+            );
+          }
+        }
+      }
+      if (merged.added > 0 || merged.updated > 0 || merged.removed > 0) setTasks(merged.tasks);
       for (const task of merged.toPublish) await publishTask(task);
       postDebug({
         step: 'task-sync',
@@ -1229,6 +1241,7 @@ export function useDaybook(): Daybook {
         added: merged.added,
         updated: merged.updated,
         republished: merged.toPublish.length,
+        removed: merged.removed,
         deleted: snapshot.deleted.size,
       });
     },

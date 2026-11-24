@@ -6,6 +6,16 @@ import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { flushOutbox, pendingEntries, retryOutboxNow, setSender, setSignedSender, subscribe } from '@/lib/nostr/publish';
 import type { OutboxEntry } from '@/lib/nostr/outbox';
+import type { NostrEvent } from '@nostrify/nostrify';
+import { publishToRelays } from '@/lib/nostr/relayReport';
+import { getWriteRelays } from '@/lib/nostr/writeRelays';
+import {
+  describePublishStatus,
+  getPublishStatus,
+  recordPublishReport,
+  subscribePublishStatus,
+  type PublishStatusSnapshot,
+} from '@/lib/nostr/publishStatus';
 
 /** How often a due outbox entry is retried while the tab stays open. */
 const RETRY_INTERVAL_MS = 20_000;
@@ -17,6 +27,10 @@ export interface SyncEngine {
   pending: number;
   lastError: string | null;
   retryNow: () => void;
+  /** Ergebnis des letzten Sendeversuchs, pro Relay. */
+  lastReport: PublishStatusSnapshot | null;
+  /** Kurztext dazu, z. B. "2/3 Relays bestätigt · abgelehnt: …". */
+  reportSummary: string | null;
 }
 
 export function useSyncEngine(): SyncEngine {
@@ -28,6 +42,7 @@ export function useSyncEngine(): SyncEngine {
   );
   const [, setBusy] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
+  const [lastReport, setLastReport] = useState<PublishStatusSnapshot | null>(() => getPublishStatus());
 
   const refresh = useCallback(() => {
     pendingEntries()
@@ -42,14 +57,39 @@ export function useSyncEngine(): SyncEngine {
       setSignedSender(null);
       return;
     }
+    // The write relays from relay metadata - the same set the pool's own
+    // eventRouter uses, so routing stays authoritative. Each relay reports its
+    // own OK; only that tells whether an addressable event was really taken
+    // over, instead of the pool aggregate that resolves on the first answer.
+    const publishEvent = async (event: NostrEvent): Promise<void> => {
+      const relays = getWriteRelays();
+      const canTargetRelays = typeof (nostr as { relay?: unknown }).relay === 'function';
+      if (!canTargetRelays || relays.length === 0) {
+        // Ohne gezielte Relay-Ansprache (oder ohne bekannte Write-Relays)
+        // entscheidet wie bisher der Pool.
+        await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
+        return;
+      }
+      const report = await publishToRelays(
+        (url, ev, options) => nostr.relay(url).event(ev, options),
+        relays,
+        event,
+        { timeoutMs: 10_000 },
+      );
+      recordPublishReport(report, event.id);
+      if (report.status === 'failed') {
+        throw new Error(`Kein Relay hat das Event angenommen (${report.summary})`);
+      }
+    };
+
     setSender(async (draft) => {
       const event = await user.signer.signEvent({ ...draft });
-      await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
+      await publishEvent(event);
       return event.id;
     });
     // Gift wraps are already signed by a throwaway key: publish as they are.
     setSignedSender(async (event) => {
-      await nostr.event(event, { signal: AbortSignal.timeout(10_000) });
+      await publishEvent(event);
     });
     return () => {
       setSender(null);
@@ -61,6 +101,9 @@ export function useSyncEngine(): SyncEngine {
     refresh();
     return subscribe(refresh);
   }, [refresh]);
+
+  // Der Sender legt den Report ab; die Anzeige folgt ihm.
+  useEffect(() => subscribePublishStatus(() => setLastReport(getPublishStatus())), []);
 
   // Connectivity: the retry loop only runs while something is queued.
   useEffect(() => {
@@ -111,5 +154,12 @@ export function useSyncEngine(): SyncEngine {
   else if (lastError) status = 'error';
   else status = 'ok';
 
-  return { status, pending: entries.length, lastError, retryNow };
+  return {
+    status,
+    pending: entries.length,
+    lastError,
+    retryNow,
+    lastReport,
+    reportSummary: describePublishStatus(lastReport),
+  };
 }
