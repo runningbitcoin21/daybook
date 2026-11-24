@@ -96,6 +96,20 @@ export function withRotatedKey(calendar: Calendar, newKey: string | undefined): 
   return { ...calendar, key: newKey, pastKeys, updatedAt: Date.now() };
 }
 
+/**
+ * Nimmt einen WEITEREN bekannten Schlüssel auf, ohne den aktuellen anzutasten:
+ * eine ältere Zeile des Besitzers trägt einen Schlüssel, mit dem frühere
+ * Einträge verschlüsselt wurden — der muss lesbar bleiben, darf aber nicht
+ * Current werden (Runde 37, Wipe-Erholung).
+ */
+export function withAdditionalKey(calendar: Calendar, key: string | undefined): Calendar {
+  if (!isValidCalendarKey(key) || calendarKeys(calendar).includes(key)) return calendar;
+  const pastKeys = [...(Array.isArray(calendar.pastKeys) ? calendar.pastKeys : []), key]
+    .filter((k, index, all) => all.indexOf(k) === index)
+    .slice(-MAX_PAST_KEYS);
+  return { ...calendar, pastKeys, updatedAt: Date.now() };
+}
+
 /** Whether the stored share list already matches the derived state. */
 export function calendarNeedsNormalizing(calendar: Calendar): boolean {
   const raw = calendar.sharedWith;

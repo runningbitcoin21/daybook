@@ -25,6 +25,7 @@ import {
   currentOwnerId,
   calendarKeys,
   withRotatedKey,
+  withAdditionalKey,
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
 import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
@@ -1443,6 +1444,16 @@ export function useDaybook(): Daybook {
                   (existing.nostrCreatedAt ?? 0) >= (remoteCreatedAt ?? 0) &&
                   isValidCalendarKey(existing.key)
                 ) {
+                  // Ältere Zeile: ihr Schlüssel öffnet frühere Einträge — als
+                  // weiteren bekannten Schlüssel aufnehmen, nicht als Current
+                  // (Runde 37, Wipe-Erholung: die Events wurden mit dem ÄLTEREN
+                  // Schlüssel geschrieben, den das gewischte Gerät vergaß).
+                  const withKey = withAdditionalKey(existing, key);
+                  if (withKey !== existing) {
+                    await db.saveCalendar(withKey);
+                    keys.set(withKey.id, calendarKeys(withKey));
+                    localCalendars.splice(localCalendars.indexOf(existing), 1, withKey);
+                  }
                   return null;
                 }
                 // A key the owner rotated on another device replaces the local
