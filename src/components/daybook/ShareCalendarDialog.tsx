@@ -15,7 +15,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { sharePubkeyFromInput, shortNpub } from '@/lib/calendars';
-import type { Calendar, ShareRole } from '@/lib/types';
+import type { Calendar, Contact, ShareRole } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export interface ShareCalendarDialogProps {
@@ -27,6 +27,8 @@ export interface ShareCalendarDialogProps {
   onRemove: (id: string, pubkey: string) => void;
   /** Wraps the current key to everybody again; resolves with the count. */
   onResendKeys?: (id: string) => Promise<number>;
+  /** Kontakte mit hinterlegter npub — Ein-Klick-Auswahl statt Abtippen. */
+  contacts?: Contact[];
 }
 
 const ROLES: { key: ShareRole; label: string; hint: string }[] = [
@@ -35,6 +37,31 @@ const ROLES: { key: ShareRole; label: string; hint: string }[] = [
 ];
 
 const roleLabel = (role: ShareRole) => ROLES.find((r) => r.key === role)?.label ?? role;
+
+/** Kürzt eine npub für die Anzeige; ungültige Eingaben bleiben unverändert. */
+function shortNpubFrom(value: string): string {
+  if (value.startsWith('npub1') && value.length > 20) {
+    return `${value.slice(0, 10)}…${value.slice(-6)}`;
+  }
+  return value;
+}
+
+/** Live-Fingerprint während des Tippens: WELCHE Adresse wird angeschrieben? */
+function FingerprintHint({ input }: { input: string }) {
+  const pubkey = sharePubkeyFromInput(input);
+  if (!pubkey) {
+    return (
+      <p className="text-xs text-muted-foreground" data-testid="share-fingerprint">
+        Keine gültige npub — prüfe die Zeichen (npub1… oder 64 Hex-Zeichen).
+      </p>
+    );
+  }
+  return (
+    <p className="font-mono text-xs text-muted-foreground" data-testid="share-fingerprint">
+      Ziel: {shortNpub(pubkey)} · Schlüssel beginnt mit {pubkey.slice(0, 8)}
+    </p>
+  );
+}
 
 /** Delivery state of one invitation, shown next to the person. */
 function StatusBadge({ status }: { status: 'invited' | 'accepted' | undefined }) {
@@ -63,6 +90,7 @@ export function ShareCalendarDialog({
   onRole,
   onRemove,
   onResendKeys,
+  contacts = [],
 }: ShareCalendarDialogProps) {
   const [value, setValue] = useState('');
   const [role, setRole] = useState<ShareRole>('read');
@@ -108,6 +136,29 @@ export function ShareCalendarDialog({
         </DialogHeader>
 
         <div className="grid gap-4 py-2">
+          {contacts.filter((c) => c.npub).length > 0 ? (
+            <div className="grid gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Aus Kontakten</span>
+              <div className="flex flex-wrap gap-1.5">
+                {contacts
+                  .filter((c) => c.npub)
+                  .map((contact) => (
+                    <button
+                      key={contact.id}
+                      type="button"
+                      data-testid={`share-contact-${contact.id}`}
+                      className="rounded-full border border-border px-2.5 py-1 text-xs hover:bg-accent"
+                      onClick={() => {
+                        setValue(contact.npub ?? '');
+                        setError(null);
+                      }}
+                    >
+                      {contact.name} · {shortNpubFrom(contact.npub ?? '')}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          ) : null}
           <div className="grid gap-2">
             <Label htmlFor="share-npub">Person (npub)</Label>
             <Input
@@ -129,6 +180,9 @@ export function ShareCalendarDialog({
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? 'share-npub-error' : 'share-npub-hint'}
             />
+            {value.trim().length > 0 && !error ? (
+              <FingerprintHint input={value} />
+            ) : null}
             {error ? (
               <p id="share-npub-error" role="alert" className="text-xs text-destructive">
                 {error}

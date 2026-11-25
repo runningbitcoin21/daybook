@@ -9,15 +9,25 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useContacts } from '@/hooks/useContacts';
 import { cn } from '@/lib/utils';
 
+/** Kürzt eine npub für die Anzeige; ungültige Eingaben bleiben unverändert. */
+function shortNpubFrom(value: string): string {
+  if (value.startsWith('npub1') && value.length > 20) {
+    return `${value.slice(0, 10)}…${value.slice(-6)}`;
+  }
+  return value;
+}
+
 interface Draft {
   name: string;
   note: string;
+  npub: string;
 }
 
-const EMPTY_DRAFT: Draft = { name: '', note: '' };
+const EMPTY_DRAFT: Draft = { name: '', note: '', npub: '' };
 
-export function ContactsPanel() {
-  const { ready, contacts, addContact, updateContact, removeContact } = useContacts();
+export function ContactsPanel({ api }: { api?: ReturnType<typeof useContacts> } = {}) {
+  const internal = useContacts();
+  const { ready, contacts, addContact, updateContact, removeContact } = api ?? internal;
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -84,6 +94,20 @@ export function ContactsPanel() {
             autoComplete="off"
           />
         </div>
+        <div className="space-y-1">
+          <Label htmlFor="contact-npub" className="text-xs font-medium">
+            npub <span className="font-normal text-muted-foreground">(optional — für das Teilen)</span>
+          </Label>
+          <Input
+            id="contact-npub"
+            value={draft.npub}
+            onChange={(event) => setDraft((prev) => ({ ...prev, npub: event.target.value }))}
+            placeholder="npub1…"
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono text-xs"
+          />
+        </div>
         <div className="flex items-center gap-2">
           <Button type="submit" size="sm" disabled={!draft.name.trim()}>
             {editingId ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
@@ -129,6 +153,11 @@ export function ContactsPanel() {
                 {contact.note ? (
                   <span className="block truncate text-xs text-muted-foreground">{contact.note}</span>
                 ) : null}
+                {contact.npub ? (
+                  <span className="block truncate font-mono text-xs text-muted-foreground">
+                    {shortNpubFrom(contact.npub)}
+                  </span>
+                ) : null}
               </span>
               <span className="flex shrink-0 items-center gap-1">
                 <Button
@@ -136,7 +165,7 @@ export function ContactsPanel() {
                   size="icon"
                   className="size-8"
                   aria-label={`${contact.name} bearbeiten`}
-                  onClick={() => startEdit(contact.id, { name: contact.name, note: contact.note })}
+                  onClick={() => startEdit(contact.id, { name: contact.name, note: contact.note, npub: contact.npub ?? '' })}
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>

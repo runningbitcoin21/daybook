@@ -85,4 +85,29 @@ describe('ShareCalendarDialog', () => {
     setup({ calendar: { ...calendar, sharedWith: [], shared: false } });
     expect(screen.queryByTestId('resend-keys')).toBeNull();
   });
+
+  it('zeigt beim Tippen den Ziel-Fingerprint (npub + Schlüssel-Anfang)', () => {
+    setup();
+    const npub = nip19.npubEncode(FRIEND);
+    fireEvent.change(screen.getByLabelText('Person (npub)'), { target: { value: npub } });
+    const hint = screen.getByTestId('share-fingerprint');
+    expect(hint).toHaveTextContent('Schlüssel beginnt mit aaaaaaaa');
+    expect(hint).toHaveTextContent('npub1');
+  });
+
+  it('warnt beim Tippen, wenn die Eingabe keine npub ist', () => {
+    setup();
+    fireEvent.change(screen.getByLabelText('Person (npub)'), { target: { value: 'npub1quatsch' } });
+    expect(screen.getByTestId('share-fingerprint')).toHaveTextContent(/Keine gültige npub/);
+  });
+
+  it('füllt das npub-Feld per Ein-Klick aus den Kontakten', () => {
+    const npub = nip19.npubEncode(FRIEND);
+    setup({
+      contacts: [{ id: 'k1', name: 'Familie', note: '', npub, createdAt: 1, updatedAt: 1 }],
+    });
+    fireEvent.click(screen.getByTestId('share-contact-k1'));
+    expect((screen.getByLabelText('Person (npub)') as HTMLInputElement).value).toBe(npub);
+    expect(screen.getByTestId('share-fingerprint')).toHaveTextContent('Schlüssel beginnt mit aaaaaaaa');
+  });
 });

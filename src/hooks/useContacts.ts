@@ -7,8 +7,8 @@ import { newId, type Contact } from '@/lib/types';
 export interface Contacts {
   ready: boolean;
   contacts: Contact[];
-  addContact: (input: { name: string; note?: string }) => Contact | null;
-  updateContact: (id: string, patch: { name?: string; note?: string }) => void;
+  addContact: (input: { name: string; note?: string; npub?: string }) => Contact | null;
+  updateContact: (id: string, patch: { name?: string; note?: string; npub?: string }) => void;
   removeContact: (id: string) => void;
 }
 
@@ -38,7 +38,7 @@ export function useContacts(): Contacts {
   }, []);
 
   const addContact = useCallback(
-    (input: { name: string; note?: string }): Contact | null => {
+    (input: { name: string; note?: string; npub?: string }): Contact | null => {
       const name = input.name.trim();
       if (!name) return null;
       const now = Date.now();
@@ -46,6 +46,7 @@ export function useContacts(): Contacts {
         id: newId(),
         name,
         note: input.note?.trim() ?? '',
+        npub: input.npub?.trim() || undefined,
         createdAt: now,
         updatedAt: now,
       };
@@ -57,7 +58,7 @@ export function useContacts(): Contacts {
   );
 
   const updateContact = useCallback(
-    (id: string, patch: { name?: string; note?: string }) => {
+    (id: string, patch: { name?: string; note?: string; npub?: string }) => {
       setContacts((prev) => {
         const next = prev
           .map((contact) =>
@@ -66,6 +67,7 @@ export function useContacts(): Contacts {
                   ...contact,
                   name: patch.name !== undefined ? patch.name.trim() || contact.name : contact.name,
                   note: patch.note !== undefined ? patch.note.trim() : contact.note,
+                  npub: patch.npub !== undefined ? patch.npub.trim() || undefined : contact.npub,
                   updatedAt: Date.now(),
                 }
               : contact,
