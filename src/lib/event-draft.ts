@@ -6,6 +6,8 @@ export interface EventDraft {
   calendarId: string;
   title: string;
   date: string;
+  /** Optional inclusive last day of a multi-day entry ('' = single day). */
+  endDate: string;
   allDay: boolean;
   startTime: string;
   endTime: string;
@@ -20,6 +22,7 @@ export function blankDraft(defaultDate: string, defaultCalendarId: string): Even
     calendarId: defaultCalendarId,
     title: '',
     date: defaultDate,
+    endDate: '',
     allDay: false,
     startTime: '09:00',
     endTime: '10:00',
@@ -35,6 +38,7 @@ export function draftFromManualEvent(event: ManualEvent, defaultCalendarId: stri
     calendarId: event.calendarId ?? defaultCalendarId,
     title: event.title,
     date: event.date,
+    endDate: event.endDate ?? '',
     allDay: event.allDay,
     startTime: event.startTime ?? '09:00',
     endTime: event.endTime ?? '',
@@ -53,6 +57,9 @@ export function draftFromOccurrence(event: CalEvent): EventDraft {
     calendarId: event.calendarId,
     title: event.title,
     date,
+    // An imported occurrence edits ONE day of its series — a span field would
+    // be meaningless here (the master lives in the ICS source).
+    endDate: '',
     allDay: event.allDay,
     startTime: timed ? event.start.slice(11, 16) || '09:00' : '09:00',
     endTime: timed && event.end ? event.end.slice(11, 16) : '',

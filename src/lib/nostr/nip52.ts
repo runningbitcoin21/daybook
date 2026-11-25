@@ -142,7 +142,9 @@ export function eventToNip52(
     // The kind stays the authority for the shape; the flag is a convenience.
     allDay: event.allDay,
     start: event.date,
-    end: addDays(event.date, 1),
+    end: event.endDate && event.endDate > event.date
+      ? addDays(event.endDate, 1) // ICS-Semantik: DTEND exklusiv → Spanne inkl. Bis-Tag
+      : addDays(event.date, 1),
   };
 
   if (event.rule) payload.rule = event.rule;
@@ -205,9 +207,18 @@ export function parseNip52(
   let date: string;
   let startTime: string | null = null;
   let endTime: string | null = null;
+  // Mehrtägige Einträge (Runde 39a): das inklusive Enddatum aus der Spanne
+  // ableiten — vorher klemmte der Empfänger alles auf den ersten Tag.
+  let endDate: string | undefined;
 
   if (allDay) {
     date = start.slice(0, 10);
+    const end = shape2 ? (typeof payload.end === 'string' ? payload.end : undefined) : tagValue(ev.tags, 'end');
+    if (end && /^\d{4}-\d{2}-\d{2}/.test(end)) {
+      // ICS-Semantik: DTEND exklusiv → das inklusive Ende liegt einen Tag davor.
+      const lastDay = addDays(end.slice(0, 10), -1);
+      if (lastDay > date) endDate = lastDay;
+    }
   } else if (!Number.isFinite(Number(start))) {
     // Date-shaped start on a time-based kind (a writer disagreeing with itself):
     // keep the day, drop the clock. Never lose the event over it.
@@ -220,8 +231,9 @@ export function parseNip52(
     const end = shape2 ? (typeof payload.end === 'string' ? payload.end : undefined) : tagValue(ev.tags, 'end');
     if (end && Number.isFinite(Number(end))) {
       const endWall = unixToWall(Number(end), zone, true);
-      // An end on another day is clamped to the clock time; Daybook entries are single-day.
       endTime = endWall.slice(11, 16);
+      // Ein Ende an einem späteren Tag = mehrtägig (inklusives Enddatum).
+      if (endWall.slice(0, 10) > date) endDate = endWall.slice(0, 10);
     }
   }
 
@@ -248,6 +260,7 @@ export function parseNip52(
     calendarId,
     title: payload.title ?? tagValue(ev.tags, 'title') ?? 'Termin',
     date,
+    ...(endDate ? { endDate } : {}),
     startTime,
     endTime,
     allDay,

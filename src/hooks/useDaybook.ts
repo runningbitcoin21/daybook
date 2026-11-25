@@ -110,6 +110,8 @@ export interface NewEventInput {
   calendarId?: string;
   title: string;
   date: string;
+  /** Optional inclusive last day of a multi-day entry. */
+  endDate?: string;
   allDay: boolean;
   startTime?: string | null;
   endTime?: string | null;
@@ -186,7 +188,7 @@ export interface Daybook {
   removeImportedEvent: (event: CalEvent) => void;
   /** Drops a local override/tombstone — the imported version shows again. */
   resetEventOverride: (key: string) => void;
-  importIcs: (name: string, raw: string) => Promise<string[]>;
+  importIcs: (name: string, raw: string, targetCalendarId?: string) => Promise<string[]>;
   removeSource: (id: string) => Promise<void>;
   addCalendar: (input: NewCalendarInput) => Calendar;
   updateCalendar: (id: string, patch: Partial<Omit<Calendar, 'id' | 'createdAt'>>) => void;
@@ -1105,40 +1107,45 @@ export function useDaybook(): Daybook {
   );
 
   const importIcs = useCallback(
-    async (name: string, raw: string): Promise<string[]> => {
-      // One calendar per import: X-WR-CALNAME, else the file name. The import
-      // never lands in the shared pile, so it can be hidden or deleted alone.
+    async (name: string, raw: string, targetCalendarId?: string): Promise<string[]> => {
       const parsedAll = parseIcs(raw);
-      // Der Schlüssel wird HIER erzeugt und am Kalender getragen: Core (Zeile)
-      // und History (Einträge) würden sonst unabhängig voneinander je einen
-      // eigenen generieren und sich in der DB überschreiben — die Einträge
-      // wären mit einem Schlüssel verschlüsselt, den kein Record mehr kennt
-      // (Runde 37: genau das lieferte B 0/35 entschlüsselbar).
-      const calendar = normalizeCalendar({
-        ...newCalendar(
-          importCalendarName(parsedAll.calendarName, name),
-          nextCalendarColor(calendars),
-        ),
-        key: generateCalendarKey(),
-      });
-      setCalendars((prev) => [...prev, calendar]);
-      await db.saveCalendar(calendar);
-      // Die Kalender-Zeile (kind 31924) geht mit dem Import raus, nicht erst
-      // beim Teilen oder beim nächsten Login: Ohne Zeile kann ein frisches
-      // Gerät den Kalender beim Login nicht wiederfinden — die Einträge lägen
-      // verwaist auf den Relays und wären für den Besitzer verloren (Runde 37, FIX B).
-      // GEWARTET, nicht fire-and-forget: die Zeile muss auf dem Relay sein,
-      // BEVOR die Einträge losgehen — sonst überlebt bei einem Abbruch die
-      // Event-Welle ohne die Zeile, und ihr Schlüssel ist fort (Runde 37).
-      if (user) {
-        await publishCalendarCore(calendar);
-      } else {
-        void publishCalendarRow(calendar);
+      // Zielwahl (Runde 39a): OHNE Ziel legt der Import einen eigenen Kalender
+      // an (X-WR-CALNAME, sonst Dateiname) — der alte Weg. MIT Ziel laufen die
+      // Einträge in einen bestehenden EIGENEN Kalender (kein neuer Kalender,
+      // kein neuer Schlüssel, keine zweite Zeile) — genau das fehlte, als die
+      // Kopien-Chaos-Wochen entstanden: Jeder Re-Import legte eine Kopie an.
+      const target = targetCalendarId
+        ? calendars.find((c) => c.id === targetCalendarId && !c.sharedFrom)
+        : undefined;
+      const calendar = target
+        ? target
+        : normalizeCalendar({
+            ...newCalendar(
+              importCalendarName(parsedAll.calendarName, name),
+              nextCalendarColor(calendars),
+            ),
+            key: generateCalendarKey(),
+          });
+      if (!target) {
+        setCalendars((prev) => [...prev, calendar]);
+        await db.saveCalendar(calendar);
+        // Die Kalender-Zeile (kind 31924) geht mit dem Import raus, nicht erst
+        // beim Teilen oder beim nächsten Login: Ohne Zeile kann ein frisches
+        // Gerät den Kalender beim Login nicht wiederfinden — die Einträge lägen
+        // verwaist auf den Relays und wären für den Besitzer verloren (Runde 37, FIX B).
+        // GEWARTET, nicht fire-and-forget: die Zeile muss auf dem Relay sein,
+        // BEVOR die Einträge losgehen — sonst überlebt bei einem Abbruch die
+        // Event-Welle ohne die Zeile, und ihr Schlüssel ist fort (Runde 37).
+        if (user) {
+          await publishCalendarCore(calendar);
+        } else {
+          void publishCalendarRow(calendar);
+        }
       }
 
       const source: IcsSource = {
         id: newId(),
-        name: calendar.name,
+        name,
         raw,
         uploadedAt: Date.now(),
         calendarId: calendar.id,
@@ -1917,6 +1924,7 @@ export function useDaybook(): Daybook {
         calendarId: input.calendarId || defaultCalendarForEntry(calendars),
         title: input.title.trim(),
         date: input.date,
+        endDate: input.endDate && input.endDate > input.date ? input.endDate : undefined,
         allDay: input.allDay,
         startTime: input.allDay ? null : (input.startTime ?? '09:00'),
         endTime: input.allDay ? null : (input.endTime ?? null),

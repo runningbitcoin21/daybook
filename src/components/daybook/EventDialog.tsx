@@ -129,15 +129,33 @@ export function EventDialog({
             </div>
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="event-date">Datum</Label>
-            <Input
-              id="event-date"
-              type="date"
-              value={draft.date}
-              onChange={(e) => patch({ date: e.target.value })}
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2">
+              <Label htmlFor="event-date">Datum</Label>
+              <Input
+                id="event-date"
+                type="date"
+                value={draft.date}
+                onChange={(e) => patch({ date: e.target.value })}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="event-enddate">Bis (mehrtägig)</Label>
+              <Input
+                id="event-enddate"
+                type="date"
+                value={draft.endDate}
+                min={draft.date}
+                aria-label="Bis (mehrtägig, optional)"
+                onChange={(e) => patch({ endDate: e.target.value })}
+              />
+            </div>
           </div>
+          {draft.endDate && draft.endDate <= draft.date ? (
+            <p className="text-xs text-destructive" role="alert">
+              „Bis" muss nach dem Startdatum liegen — sonst bleibt der Termin eintägig.
+            </p>
+          ) : null}
 
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 px-3 py-2.5">
             <Label htmlFor="event-allday" className="cursor-pointer">

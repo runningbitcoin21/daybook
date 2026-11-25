@@ -13,9 +13,11 @@ import { LoginArea } from '@/components/auth/LoginArea';
 import { CalendarDialog, type CalendarDraft } from '@/components/daybook/CalendarDialog';
 import { CalendarList } from '@/components/daybook/CalendarList';
 import { ContactsPanel } from '@/components/daybook/ContactsPanel';
+import { useContacts } from '@/hooks/useContacts';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { EventDialog } from '@/components/daybook/EventDialog';
 import { IcsControls } from '@/components/daybook/IcsControls';
+import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
@@ -189,6 +191,8 @@ const Index = () => {
       calendarId: draft.calendarId,
       title: draft.title,
       date: draft.date,
+      // Mehrtägig: „Bis" nur übernehmen, wenn es wirklich hinter dem Start liegt.
+      endDate: draft.endDate > draft.date ? draft.endDate : undefined,
       allDay: draft.allDay,
       startTime: draft.allDay ? null : draft.startTime || null,
       endTime: draft.allDay ? null : draft.endTime || null,
@@ -273,10 +277,13 @@ const Index = () => {
     daybook.setSubtasks(task.id, subtasks);
   };
 
-  const handleImport = (name: string, raw: string) => {
-    void daybook.importIcs(name, raw).then((warnings) => {
+  const handleImport = (name: string, raw: string, targetCalendarId?: string) => {
+    void daybook.importIcs(name, raw, targetCalendarId).then((warnings) => {
+      const targetName = targetCalendarId
+        ? daybook.calendars.find((c) => c.id === targetCalendarId)?.name
+        : undefined;
       toast({
-        title: `Kalender importiert: ${name}`,
+        title: targetName ? `In „${targetName}“ importiert: ${name}` : `Kalender importiert: ${name}`,
         description:
           warnings.length > 0
             ? warnings.slice(0, 3).join(' · ')
@@ -285,6 +292,7 @@ const Index = () => {
     });
   };
 
+  const contactsApi = useContacts();
   const handleExport = () => {
     const ics = tasksToIcs(daybook.tasks);
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
@@ -317,6 +325,7 @@ const Index = () => {
 
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
+      <UpdateBanner />
       <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
         {/* Sidebar (desktop): brand, mini calendar with real navigation, areas */}
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-border/60 bg-card/40 px-4 py-5 md:flex">
@@ -394,6 +403,7 @@ const Index = () => {
                 <IcsControls
                   sources={daybook.sources}
                   taskCount={daybook.tasks.length}
+                  ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
                   onImport={handleImport}
                   onRemoveSource={daybook.removeSource}
                   onExport={handleExport}
@@ -509,7 +519,7 @@ const Index = () => {
                 id="pane-contacts"
                 className={cn('min-w-0 space-y-4', activePane === 'contacts' ? 'block' : 'hidden')}
               >
-                <ContactsPanel />
+                <ContactsPanel api={contactsApi} />
               </div>
 
               <div
@@ -609,6 +619,7 @@ const Index = () => {
           onRole={daybook.setCalendarShareRole}
           onRemove={daybook.removeCalendarShare}
           onResendKeys={daybook.resendCalendarKeys}
+          contacts={contactsApi.contacts}
         />
       ) : null}
 

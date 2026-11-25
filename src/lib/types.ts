@@ -49,6 +49,12 @@ export interface ManualEvent {
   title: string;
   /** 'YYYY-MM-DD' — the day the entry sits on. */
   date: string;
+  /**
+   * Optional inclusive last day of a multi-day entry ('YYYY-MM-DD'). Absent
+   * or equal to `date` = single day. The views render one entry per day of
+   * the span, exactly like imported multi-day ICS events.
+   */
+  endDate?: string;
   /** 'HH:mm' wall time; null for all-day entries. */
   startTime: string | null;
   endTime: string | null;
@@ -170,6 +176,9 @@ export interface Contact {
   id: string;
   name: string;
   note: string;
+  /** Öffentliche Adresse der Person (npub1…), wenn bekannt — der Teilen-Dialog
+   *  bietet Kontakte mit npub als Ein-Klick-Auswahl (Runde 39a). */
+  npub?: string;
   createdAt: number;
   updatedAt: number;
 }

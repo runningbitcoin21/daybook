@@ -2,7 +2,7 @@
 // recurrence over the visible period.
 import type { Bucket, CalEvent, EventOverride, IcsSource, ManualEvent, Task } from './types';
 import { MANUAL_SOURCE_ID } from './types';
-import { addDays, todayISO } from './date';
+import { addDays, diffDays, todayISO } from './date';
 import { expandEvents, parseIcs, parseStoredRrule, type ParsedEvent } from './ics';
 import { DEFAULT_CALENDAR_ID } from './calendars';
 import { uidOf } from './base-events';
@@ -11,6 +11,39 @@ import { nextDue } from './recurrence';
 export interface BuiltCalendar {
   events: CalEvent[];
   warnings: string[];
+}
+
+/** One manual entry as display events. A multi-day entry (endDate after the
+ *  start day) expands into one entry PER DAY of the span — the same shape the
+ *  ICS expander produces for imported multi-day events, so every view shows
+ *  the entry on each day it covers. Single-day entries keep the exact shape
+ *  manualEventToCalEvent produced (one entry, key without a day suffix). */
+export function manualEventToCalEvents(event: ManualEvent): CalEvent[] {
+  const lastDay = event.endDate && event.endDate > event.date ? event.endDate : event.date;
+  const spanDays = diffDays(event.date, lastDay) + 1;
+  if (spanDays <= 1) return [manualEventToCalEvent(event)];
+  const timed = !event.allDay && event.startTime !== null;
+  const entries: CalEvent[] = [];
+  for (let k = 0; k < spanDays; k++) {
+    const day = addDays(event.date, k);
+    const start = timed ? `${day}T${event.startTime}` : day;
+    const end = timed ? (event.endTime ? `${day}T${event.endTime}` : null) : addDays(day, 1);
+    entries.push({
+      key: `${MANUAL_SOURCE_ID}-${event.id}#${day}`,
+      uid: event.id,
+      title: event.title,
+      start,
+      end,
+      allDay: !timed,
+      location: event.location ?? '',
+      description: event.notes,
+      sourceId: MANUAL_SOURCE_ID,
+      calendarId: event.calendarId || DEFAULT_CALENDAR_ID,
+      categories: event.category.trim() ? [event.category.trim()] : [],
+      manual: true,
+    });
+  }
+  return entries;
 }
 
 /** One manual entry as a display event (all-day entries span the whole day). */
@@ -214,7 +247,7 @@ export function buildCalendar(
       continue;
     }
     if (manual.date < from || manual.date > to) continue;
-    events.push(manualEventToCalEvent(manual));
+    events.push(...manualEventToCalEvents(manual));
   }
   return { events: events.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0)), warnings };
 }
