@@ -115,7 +115,7 @@ describe.skipIf(!live)('Einladungs-Entscheide gegen echte Relays (DoD Runde 33)'
         updatedAt: Date.now(),
       });
       await send(calendarToNip52(calendar, key, OWNER), SK_A);
-      const msg: InviteMessage = { v: 1, type: 'invite', calendarId, calendarName: calendar.name, key, role: 'read' };
+      const msg: InviteMessage = { v: 1, type: 'invite', calendarId, calendarName: calendar.name, key, role: 'read', sentAt: Date.now() };
       const wrap = await buildInviteWrap(signerFrom(SK_A), GUEST, msg);
       await sendEvent(wrap);
       return { calendarId, calendarName: calendar.name };

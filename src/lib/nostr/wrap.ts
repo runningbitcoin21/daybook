@@ -49,6 +49,10 @@ export const WrappedInviteSchema = z.discriminatedUnion('type', [
     calendarName: z.string().min(1),
     key: z.string().regex(/^[0-9a-f]{64}$/),
     role: z.enum(['read', 'write']),
+    // Die Nonce pro Versand (Runde 39): macht jeden Wrap einzigartig, damit
+    // der Ablehnungs-Beleg nie die ERNEUTE Einladung blockiert. Optional
+    // gelesen: alte Wraps (vor Runde 39) tragen sie nicht.
+    sentAt: z.number().optional(),
   }),
   z.object({
     v: z.literal(1),

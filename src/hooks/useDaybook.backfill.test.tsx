@@ -117,6 +117,7 @@ async function inviteToGuest(): Promise<void> {
     calendarName: 'Geteilter Plan',
     key: KEY,
     role: 'read',
+    sentAt: Date.now(),
   };
   // An offerable invitation always has the owner's live kind 31924 behind it —
   // without one the invite is dead and (correctly) never offered.

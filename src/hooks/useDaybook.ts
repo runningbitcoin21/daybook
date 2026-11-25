@@ -924,6 +924,14 @@ export function useDaybook(): Daybook {
 
       for (const invite of newest.values()) {
         const own = local.find((c) => c.id === invite.calendarId);
+        postDebug({
+          step: 'wrap-round',
+          wrap: invite.id.slice(0, 10),
+          calendar: invite.calendarId.slice(0, 8),
+          known: knownInvites.has(invite.id),
+          local: Boolean(own),
+          wrapAt: invite.createdAt,
+        });
         if (own) {
           // Only the owner we already follow may speak for this calendar.
           if (!isReceivedCalendar(own) || own.sharedFrom !== invite.sender) continue;
@@ -1674,6 +1682,10 @@ export function useDaybook(): Daybook {
         calendarName: calendar.name,
         key,
         role,
+        // Die Nonne macht jeden Wrap einzigartig (Runde 39): der
+        // Ablehnungs-Beleg des Empfängers blockt nur den Wrap, auf den er
+        // antwortet — nie die erneute Einladung.
+        sentAt: Date.now(),
       };
       const wrap = await buildInviteWrap(signer, pubkey, message).catch((err) => {
         postDebug({ step: 'share', phase: 'wrap-build-error', error: String(err).slice(0, 140) });

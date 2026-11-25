@@ -266,6 +266,14 @@ export type InviteMessage =
       /** Calendar key, hex — rotated on every removal. */
       key: string;
       role: ShareRole;
+      /**
+       * Eindeutige Nonce pro Versand (Runde 39): ohne sie konnten zwei Wraps
+       * mit identischem Inhalt kollidieren, und der Ablehnungs-Beleg des
+       * Empfängers blockte dann die ERNEUTE Einladung für immer (der
+       * Beleg hash't die Wrap-Id — gleiche Id, gleicher Block).
+       * Optional gelesen: alte Wraps (vor Runde 39) tragen sie nicht.
+       */
+      sentAt?: number;
     }
   | {
       v: 1;

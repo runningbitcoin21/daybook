@@ -199,7 +199,7 @@ describe('second device accepting the invite itself', () => {
       calendarId: 'cal-freund',
       calendarName: 'Geteilter Plan',
       key: KEY,
-      role: 'read',
+      role: 'read', sentAt: Date.now(),
     });
     // An offerable invitation always has the owner's live kind 31924 behind it.
     relayEvents.push(

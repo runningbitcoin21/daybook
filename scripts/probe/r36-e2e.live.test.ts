@@ -240,7 +240,7 @@ describe.skipIf(!live)('Runde 36: verifizierte Vollkette gegen echte Relays', ()
     });
     collect(await verifiedSend(calendarToNip52(calendar, k1, OWNER), SK_A));
 
-    const inviteMsg: InviteMessage = { v: 1, type: 'invite', calendarId, calendarName: NAME_1, key: k1, role: 'write' };
+    const inviteMsg: InviteMessage = { v: 1, type: 'invite', calendarId, calendarName: NAME_1, key: k1, role: 'write', sentAt: Date.now() };
     await sendSigned(await buildInviteWrap(signerOf(SK_A), GUEST, inviteMsg));
     expect(await inviteForKey(k1)).toBe(true);
     console.log('owner: Einladungs-Wrap zugestellt (B hat K1)');
@@ -399,6 +399,7 @@ describe.skipIf(!live)('Runde 36: verifizierte Vollkette gegen echte Relays', ()
           calendarName: NAME_2,
           key: k2,
           role: 'write',
+        sentAt: Date.now(),
         }),
       );
       expect(await inviteForKey(k2)).toBe(true);

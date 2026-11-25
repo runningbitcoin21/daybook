@@ -33,7 +33,7 @@ const message: InviteMessage = {
   calendarId: 'cal-1',
   calendarName: 'Familie',
   key: 'a'.repeat(64),
-  role: 'read',
+  role: 'read', sentAt: Date.now(),
 };
 
 describe('gift wrap invite', () => {

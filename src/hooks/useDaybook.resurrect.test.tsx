@@ -205,4 +205,35 @@ describe('gelöschte empfangene Kalender bleiben gelöscht', () => {
     expect((await db.loadInvites()).filter((i) => i.calendarId === 'cal-r' && !i.declined)).toHaveLength(0);
     second.unmount();
   });
+
+  it('Eine ERNEUTE Einladung (frischer Wrap) nach der Ablehnung wird angeboten', { timeout: 30000 }, async () => {
+    relayEvents.push(ownerCalendar('cal-n', 1_700_000_000));
+    wraps.push(await wrapInvite('cal-n', 1_700_000_001, 'write'));
+
+    const first = await ready();
+    await waitFor(() => expect(first.result.current.d.invites).toHaveLength(1));
+    await act(async () => {
+      first.result.current.d.acceptInvite(first.result.current.d.invites[0]);
+    });
+    await waitFor(() => expect(first.result.current.d.calendars.some((c) => c.id === 'cal-n')).toBe(true), { timeout: 8000 });
+    await act(async () => {
+      first.result.current.d.removeCalendar('cal-n', false);
+    });
+    await waitFor(async () => {
+      expect((await db.loadInvites()).some((i) => i.calendarId === 'cal-n' && i.declined)).toBe(true);
+    }, { timeout: 8000 });
+    first.unmount();
+
+    // Der Besitzer teilt ERNEUT: ein frischer Wrap (andere Id, der
+    // NIP-59-Zeitstempel liegt absichtlich in der Vergangenheit — hier sogar
+    // ÄLTER als der erste, der Privacy-Zufall kann so liegen).
+    wraps.push(await wrapInvite('cal-n', 1_690_000_001, 'write'));
+
+    const second = await ready();
+    await settle(900);
+    // Die NEUE Einladung muss angeboten werden — die alte Ablehnung blockt
+    // nur den ALTEN Wrap, nicht die bewusste Neu-Einladung des Besitzers.
+    expect(second.result.current.d.invites.some((i) => i.calendarId === 'cal-n')).toBe(true);
+    second.unmount();
+  });
 });

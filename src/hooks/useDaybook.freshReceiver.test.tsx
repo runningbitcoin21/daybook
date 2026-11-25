@@ -159,7 +159,7 @@ async function seedInvite() {
     calendarId: CAL_ID,
     calendarName: ORIGINAL_NAME,
     key: KEY,
-    role: 'write',
+    role: 'write', sentAt: Date.now(),
   };
   wrapMail.push(await buildInviteWrap(signerFrom(OWNER_SK), GUEST, message));
 }

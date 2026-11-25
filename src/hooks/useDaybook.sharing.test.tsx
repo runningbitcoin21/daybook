@@ -128,6 +128,7 @@ async function inviteToGuest(role: 'read' | 'write', key = KEY, calendarId = 'ca
     calendarName: 'Geteilter Plan',
     key,
     role,
+    sentAt: Date.now(),
   };
   // An offerable invitation always has the owner's live kind 31924 behind it —
   // without one the invite is dead and (correctly) never offered.

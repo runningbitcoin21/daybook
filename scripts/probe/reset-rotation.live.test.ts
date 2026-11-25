@@ -193,7 +193,7 @@ describe.skipIf(!live)('Reset-Rotation gegen echte Relays', () => {
     const invite = await buildInviteWrap(
       signerOf(SK),
       GUEST,
-      { v: 1, type: 'invite', calendarId: calendar.id, calendarName: calendar.name, key: k1, role: 'read' },
+      { v: 1, type: 'invite', calendarId: calendar.id, calendarName: calendar.name, key: k1, role: 'read', sentAt: Date.now() },
     );
     await sendSigned(invite);
     expect(await inviteForKey(k1)).toBe(true);
@@ -240,7 +240,7 @@ describe.skipIf(!live)('Reset-Rotation gegen echte Relays', () => {
     const rotationWrap = await buildInviteWrap(
       signerOf(SK),
       GUEST,
-      { v: 1, type: 'invite', calendarId: calendar.id, calendarName: calendar.name, key: k2, role: 'read' },
+      { v: 1, type: 'invite', calendarId: calendar.id, calendarName: calendar.name, key: k2, role: 'read', sentAt: Date.now() },
     );
     await sendSigned(rotationWrap);
 

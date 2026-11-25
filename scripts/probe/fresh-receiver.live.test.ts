@@ -148,7 +148,7 @@ describe.skipIf(!live)('Frischer Empfaenger gegen echte Relays (DoD Runde 32)', 
     trash.addresses.push(`${calDraft.kind}:${OWNER}:${calendarId}`);
     await send(calDraft, SK_A);
 
-    const inviteMsg: InviteMessage = { v: 1, type: 'invite', calendarId, calendarName: NAME_1, key, role: 'write' };
+    const inviteMsg: InviteMessage = { v: 1, type: 'invite', calendarId, calendarName: NAME_1, key, role: 'write', sentAt: Date.now() };
     const wrap = await buildInviteWrap(signerFrom(SK_A), GUEST, inviteMsg);
     await pool.publish(RELAYS, wrap);
 
