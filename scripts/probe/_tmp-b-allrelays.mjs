@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 import { readFileSync } from 'node:fs';
 
 const B = readFileSync('/tmp/b-pubkey.txt', 'utf8').trim();
-const SINCE = Math.floor(Date.now() / 1000) - 3 * 86400;
+const SINCE = Math.floor(Date.now() / 1000) - 4 * 86400;
 
 function query(relay, filter, ms = 15000) {
   return new Promise((resolve) => {
