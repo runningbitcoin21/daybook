@@ -1658,8 +1658,12 @@ export function useDaybook(): Daybook {
         key,
         role,
       };
-      const wrap = await buildInviteWrap(signer, pubkey, message).catch(() => null);
+      const wrap = await buildInviteWrap(signer, pubkey, message).catch((err) => {
+        postDebug({ step: 'share', phase: 'wrap-build-error', error: String(err).slice(0, 140) });
+        return null;
+      });
       if (wrap) await publishSigned(wrap);
+      else postDebug({ step: 'share', phase: 'wrap-build-failed', calendar: calendar.id.slice(0, 8) });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [user, ensureCalendarKey],
@@ -1704,10 +1708,21 @@ export function useDaybook(): Daybook {
       void (async () => {
         await db.saveCalendar(next);
         publishCalendarRow(next);
-        // Everything this calendar holds has to exist on the relays before the
-        // other side can read it.
-        await publishCalendarHistory(next);
-        await sendInvite(next, pubkey, role);
+        // Der Wrap ZUERST (Runde 39, Nachtschicht): er trägt den Schlüssel und
+        // ist das Kritische — die Historie-Welle darf ihn nicht blockieren.
+        // Vorher starb die Kette still, wenn die Welle scheiterte (der
+        // beobachtete Fall: die UI zeigte „eingeladen", es war nie gesendet).
+        // Jeder Fehler wird geloggt statt verschluckt.
+        try {
+          await sendInvite(next, pubkey, role);
+        } catch (err) {
+          postDebug({ step: 'share', phase: 'invite-error', error: String(err).slice(0, 140) });
+        }
+        try {
+          await publishCalendarHistory(next);
+        } catch (err) {
+          postDebug({ step: 'share', phase: 'history-error', error: String(err).slice(0, 140) });
+        }
       })();
     },
     [calendars, persistCalendar, publishCalendarRow, publishCalendarHistory, sendInvite],
