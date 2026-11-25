@@ -15,6 +15,7 @@
 // Vorkommens-Überschreibungen (Zeilen, deren logische Identität von ihrer
 // Adresse abweicht) sind keine Basis-Events und zählen nicht.
 import { parseIcs, serializeRrule, type ParsedEvent } from './ics';
+import { addDays } from './date';
 import type { EventOverride, IcsSource, ManualEvent } from './types';
 
 /**
@@ -96,12 +97,21 @@ function rowOf(
   const date = ev.start.slice(0, 10);
   const timed = !ev.allDay;
   const endTime = timed && ev.end && ev.end.slice(0, 10) === date ? ev.end.slice(11, 16) : null;
+  // Mehrtägige Importe (Runde 39a): DTEND exklusiv → inklusives Ende minus
+  // ein Tag. Nur setzen, wenn wirklich mehr als ein Tag abgedeckt ist.
+  let endDate: string | undefined;
+  if (ev.end) {
+    const endDay = ev.end.slice(0, 10);
+    const inclusive = ev.allDay ? addDays(endDay, -1) : endDay;
+    if (inclusive > date) endDate = inclusive;
+  }
   return {
     id,
     logicalId,
     calendarId,
     title: ev.title,
     date,
+    ...(endDate ? { endDate } : {}),
     startTime: timed ? (ev.start.slice(11, 16) || '09:00') : null,
     endTime: ev.allDay ? null : endTime,
     allDay: ev.allDay,

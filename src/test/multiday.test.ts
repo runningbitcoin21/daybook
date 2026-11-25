@@ -10,6 +10,8 @@ import type { EventTemplate } from 'nostr-tools';
 import type { ManualEvent } from '@/lib/types';
 import { DEFAULT_CALENDAR_ID } from '@/lib/calendars';
 import { manualEventToCalEvents, buildCalendar } from '@/lib/calendar';
+import { baseRows } from '@/lib/base-events';
+import type { IcsSource } from '@/lib/types';
 import { eventToNip52, parseNip52 } from '@/lib/nostr/nip52';
 import { generateCalendarKey } from '@/lib/nostr/nip44';
 
@@ -64,6 +66,43 @@ describe('mehrtägige Termine: Auseinanderfaltung', () => {
     for (const day of ['2026-12-24', '2026-12-25', '2026-12-26']) {
       expect(built.events.some((e) => e.start.slice(0, 10) === day && e.title === 'Urlaub')).toBe(true);
     }
+  });
+});
+
+describe('mehrtägige Termine: Import übernimmt die Spanne', () => {
+  it('baseRows setzt endDate aus DTEND (exklusiv → inklusiv)', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:span@test',
+      'DTSTART;VALUE=DATE:20261220',
+      'DTEND;VALUE=DATE:20261223',
+      'SUMMARY:Import Spanne',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const source: IcsSource = { id: 's1', name: 'span.ics', raw: ics, uploadedAt: 1, calendarId: 'cal-1' };
+    const rows = baseRows([source], 'cal-1');
+    const span = rows.find((r) => r.title === 'Import Spanne');
+    expect(span?.date).toBe('2026-12-20');
+    expect(span?.endDate).toBe('2026-12-22');
+  });
+
+  it('Eintägige Importe bleiben ohne endDate', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:ein@test',
+      'DTSTART;VALUE=DATE:20261220',
+      'SUMMARY:Import Einzeltag',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const source: IcsSource = { id: 's2', name: 'ein.ics', raw: ics, uploadedAt: 1, calendarId: 'cal-1' };
+    const rows = baseRows([source], 'cal-1');
+    expect(rows.find((r) => r.title === 'Import Einzeltag')?.endDate).toBeUndefined();
   });
 });
 
