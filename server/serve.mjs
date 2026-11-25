@@ -12,6 +12,8 @@ import { readFile, stat, appendFile } from 'node:fs/promises';
 import { join, resolve, sep, extname } from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { handleSyncRequest } from './sync-api.mjs';
+import { createStore, ensureDirs, resolveStoreDir } from './sync-store.mjs';
 
 function defaultDistDir() {
   try {
@@ -117,6 +119,13 @@ function loginPage({ error = false } = {}) {
 
 export function createApp({ user, pass, secret, dist = DIST }) {
   const expected = Buffer.from(`Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`);
+  // VPS-Sync-Speicher (Runde 38): dauerhaft unter /opt/data/sync-data; das
+  // Anlegen ist idempotent. Schlägt es fehl (read-only FS), bleibt die App
+  // trotzdem bedienbar — die Sync-Routen antworten dann mit 500.
+  const syncStore = createStore(resolveStoreDir());
+  void ensureDirs(resolveStoreDir()).catch((err) =>
+    console.error('daybook: sync-data Verzeichnis nicht anlegbar', err),
+  );
 
   function authOk(header) {
     if (!header) return false;
@@ -216,6 +225,18 @@ export function createApp({ user, pass, secret, dist = DIST }) {
         'Cache-Control': 'no-store',
       });
       return res.end();
+    }
+
+    // VPS-Sync (Runde 38, Option A): /sync/* authentifiziert sich per
+    // NIP-98-Token (der Nostr-pubkey IST der Account), NICHT per Cookie/Basic —
+    // der Account braucht Geräte-übergreifende Identität, nicht Browser-Sitzung.
+    // Muss VOR dem Auth-Gate laufen: der Token ersetzt hier Cookie und Basic.
+    if (requestUrl.pathname.startsWith('/sync/')) {
+      const handled = await handleSyncRequest(req, res, syncStore);
+      if (handled) return;
+      // Unbekannte /sync/-Route: 404 statt in die Static-Behandlung zu fallen.
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'unknown sync route' }));
     }
 
     // Auth gate: valid session cookie OR basic auth. A present but wrong basic
