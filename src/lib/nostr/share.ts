@@ -61,6 +61,7 @@ export async function receiveWraps(
   signer: NostrSigner,
   ownPubkey: string,
   signal?: AbortSignal,
+  opts?: { knownWrapIds?: Set<string>; timeBudgetMs?: number },
 ): Promise<WrapRound> {
   const wraps = await nostr.query(
     // Wraps are the only way an invitation reaches a new device, so read the
@@ -72,9 +73,22 @@ export async function receiveWraps(
   const invites: CalendarInvite[] = [];
   const acks: Ack[] = [];
   const resets: ResetNotice[] = [];
+  // Jedes Öffnen eines Wraps kostet beim Bunker-Signer ZWEI NIP-46-RPCs zur
+  // Signer-App. Bekannte Wraps (ihre Einladung steht schon im Store) dürfen
+  // daher ÜBERSPRUNGEN werden, und ein Zeit-Budget begrenzt die Runde — sonst
+  // hängt die komplette Sync in der Warteschleife einer abwesenden
+  // Signer-App (Runde 37: genau das war der Amber-Hänger).
+  const deadline = Date.now() + (opts?.timeBudgetMs ?? 8000);
 
   for (const wrap of wraps) {
-    const opened = await unwrapWrap(wrapSigner, ownPubkey, wrap);
+    if (opts?.knownWrapIds?.has(wrap.id)) continue;
+    if (Date.now() > deadline) break;
+    // Pro Wrap hart begrenzen: ein hängender Bunker-RPC blockiert sonst die
+    // ganze Runde (Amber abwesend = kein RPC-Ergebnis, Runde 37).
+    const opened = await Promise.race([
+      unwrapWrap(wrapSigner, ownPubkey, wrap),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+    ]);
     if (!opened) continue;
     const { sender, message } = opened;
 

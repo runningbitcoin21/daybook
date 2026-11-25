@@ -160,7 +160,13 @@ export function unwrapWithSigner(signer: NostrSigner | undefined, pubkey: string
   return async (wrapped: string): Promise<string | null> => {
     if (!signer?.nip44) return null;
     try {
-      return await signer.nip44.decrypt(pubkey, wrapped);
+      // Hart begrenzen: ein Bunker-RPC an eine abwesende Signer-App (Amber
+      // geschlossen/hintergrundiert) sonst ewig — und die ganze Sync-Runde
+      // mit sich (Runde 37, Amber-Hänger).
+      return await Promise.race([
+        signer.nip44.decrypt(pubkey, wrapped),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+      ]);
     } catch {
       return null;
     }

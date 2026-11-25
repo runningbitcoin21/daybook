@@ -809,9 +809,15 @@ export function useDaybook(): Daybook {
   const syncWraps = useCallback(
     async (signal?: AbortSignal) => {
       if (!user?.signer.nip44) return;
+      // Die bekannten Wrap-Ids VOR dem Öffnen laden: für sie kostet das
+      // Entschlüsseln beim Bunker-Signer zwei RPCs zur Signer-App — pro Runde
+      // und Wrap. Bekannte überspringen (Runde 37, Amber-Hänger).
+      const knownInvites = new Map((await db.loadInvites()).map((i) => [i.id, i]));
       let round: Awaited<ReturnType<typeof receiveWraps>>;
       try {
-        round = await receiveWraps(nostr as never, user.signer, user.pubkey, signal);
+        round = await receiveWraps(nostr as never, user.signer, user.pubkey, signal, {
+          knownWrapIds: new Set(knownInvites.keys()),
+        });
       } catch (error) {
         postDebug({
           step: 'wrap-backfill',
@@ -830,7 +836,7 @@ export function useDaybook(): Daybook {
       }
 
       const local = (await db.loadCalendars()).map(normalizeCalendar);
-      const knownInvites = new Map((await db.loadInvites()).map((i) => [i.id, i]));
+      // knownInvites ist oben schon geladen (für den Wrap-Skip) — wiederverwenden.
 
       // Decisions taken on ANY device govern every device. The receipts are
       // read back before a single wrap is offered: declined suppresses the
