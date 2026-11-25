@@ -187,11 +187,15 @@ export interface Daybook {
   /** Drops a local override/tombstone — the imported version shows again. */
   resetEventOverride: (key: string) => void;
   importIcs: (name: string, raw: string) => Promise<string[]>;
-  removeSource: (id: string) => void;
+  removeSource: (id: string) => Promise<void>;
   addCalendar: (input: NewCalendarInput) => Calendar;
   updateCalendar: (id: string, patch: Partial<Omit<Calendar, 'id' | 'createdAt'>>) => void;
-  /** Deletes the calendar and moves its events to the default calendar. */
-  removeCalendar: (id: string) => void;
+  /**
+   * Deletes the calendar. `keepEvents` decides the fate of its entries:
+   * true (default) moves them to the default calendar — hand-made entries
+   * survive; false removes them for good (ICS cleanup, no duplicates).
+   */
+  removeCalendar: (id: string, keepEvents?: boolean) => void;
   toggleCalendarVisible: (id: string) => void;
   /** Invites received but not answered yet (newest first). */
   invites: CalendarInvite[];
@@ -1199,10 +1203,30 @@ export function useDaybook(): Daybook {
     [calendars, overrides, sources, publishCalendarCore, publishCalendarHistory, publishCalendarRow, user],
   );
 
-  const removeSource = useCallback((id: string) => {
+  const removeSource = useCallback(async (id: string) => {
+    const source = sources.find((s) => s.id === id);
     setSources((prev) => prev.filter((s) => s.id !== id));
     db.deleteSource(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
-  }, []);
+    if (!source) return;
+    // Die Termine der Quelle sind abgeleitet und verschwinden mit ihr; ihre
+    // Bearbeitungs-Overrides hängen an UIDs aus genau dieser ICS und müssen
+    // mit weg — sonst bleiben Geister-Overrides zurück (Runde 37, Aufräumen
+    // nach dem Zusammenfalt-Unfall: zusammengefaltete Quellen sauber entfernen).
+    const unfolded = source.raw.replace(/\r?\n[ \t]/g, '');
+    const uids = new Set(
+      (unfolded.match(/^UID:(.+)$/gm) ?? []).map((line) =>
+        line.slice(4).trim().replace(/\\;/g, ';').replace(/\\,/g, ','),
+      ),
+    );
+    // Frisch aus der DB lesen: der State kann älter sein als der Speicher.
+    const doomed = (await db.loadEventOverrides()).filter((o) => uids.has(o.uid));
+    for (const override of doomed) {
+      db.deleteEventOverride(override.key).catch((err) =>
+        console.error('daybook: Override-Löschen fehlgeschlagen', err),
+      );
+    }
+    if (doomed.length > 0) setOverrides((prev) => prev.filter((o) => !uids.has(o.uid)));
+  }, [sources]);
 
 
   /** Publishes a NIP-09 deletion for the given event ids. */
@@ -1791,7 +1815,7 @@ export function useDaybook(): Daybook {
    * (deleting a calendar should never silently drop appointments).
    */
   const removeCalendar = useCallback(
-    (id: string) => {
+    (id: string, keepEvents = true) => {
       if (id === DEFAULT_CALENDAR_ID) return;
       const target = DEFAULT_CALENDAR_ID;
       const victim = calendars.find((c) => c.id === id);
@@ -1819,22 +1843,50 @@ export function useDaybook(): Daybook {
       setCalendars((prev) => prev.filter((c) => c.id !== id));
       db.deleteCalendar(id).catch((err) => console.error('daybook: Kalender löschen fehlgeschlagen', err));
       if (!(victim && isReceivedCalendar(victim))) {
-        setSources((prev) => {
-          const next = prev.map((s) => (s.calendarId === id ? { ...s, calendarId: target } : s));
-          for (const source of next) if (source.calendarId === target && prev.some((s) => s.id === source.id && s.calendarId === id)) {
-            db.saveSource(source).catch(() => undefined);
-          }
-          return next;
-        });
-        setManualEvents((prev) => {
-          const next = prev.map((e) => (e.calendarId === id ? { ...e, calendarId: target } : e));
-          for (const event of next) if (event.calendarId === target && prev.some((e) => e.id === event.id && e.calendarId === id)) {
-            db.saveManualEvent(event).catch(() => undefined);
-          }
-          return next;
-        });
+        if (keepEvents) {
+          setSources((prev) => {
+            const next = prev.map((s) => (s.calendarId === id ? { ...s, calendarId: target } : s));
+            for (const source of next) if (source.calendarId === target && prev.some((s) => s.id === source.id && s.calendarId === id)) {
+              db.saveSource(source).catch(() => undefined);
+            }
+            return next;
+          });
+          setManualEvents((prev) => {
+            const next = prev.map((e) => (e.calendarId === id ? { ...e, calendarId: target } : e));
+            for (const event of next) if (event.calendarId === target && prev.some((e) => e.id === event.id && e.calendarId === id)) {
+              db.saveManualEvent(event).catch(() => undefined);
+            }
+            return next;
+          });
+        } else {
+          // Aufräumen ohne Rückstand: die Quellen (und damit ihre abgeleiteten
+          // Termine) und alle manuellen Zeilen dieses Kalenders endgültig
+          // löschen — der Nutzer will den Kalender KOMPLETT loswerden, nicht
+          // seinen Inhalt im Privat wiederfinden (Runde 37, ICS-Neustart).
+          void (async () => {
+            for (const source of await db.loadSources()) {
+              if (source.calendarId === id) await db.deleteSource(source.id).catch(() => undefined);
+            }
+            for (const row of await db.loadManualEvents()) {
+              if (row.calendarId === id) await db.deleteManualEvent(row.id).catch(() => undefined);
+            }
+          })();
+          setSources((prev) => prev.filter((s) => s.calendarId !== id));
+          setManualEvents((prev) => prev.filter((e) => e.calendarId !== id));
+        }
       }
       setOverrides((prev) => {
+        // Empfangene Kalender falten nie (ihr Inhalt wird gelöscht), und beim
+        // Aufräumen (keepEvents=false) werden die Overrides mitgelöscht.
+        if (!keepEvents || (victim && isReceivedCalendar(victim))) {
+          // Frisch aus der DB löschen: der State kann älter sein als der Speicher.
+          void (async () => {
+            for (const override of await db.loadEventOverrides()) {
+              if (override.calendarId === id) await db.deleteEventOverride(override.key).catch(() => undefined);
+            }
+          })();
+          return prev.filter((o) => o.calendarId !== id);
+        }
         const next = prev.filter((o) => o.calendarId !== id);
         for (const override of next) {
           if (override.calendarId === target && prev.some((o) => o.key === override.key && o.calendarId === id)) {

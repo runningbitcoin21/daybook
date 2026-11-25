@@ -123,7 +123,11 @@ it('renames and deletes a calendar in the dialog', async () => {
   await waitFor(() => expect(within(list()).getByText('Job')).toBeInTheDocument());
 
   fireEvent.click(within(list()).getByRole('button', { name: 'Kalender Job bearbeiten' }));
+  // Zweistufiges Löschen (Runde 37): erst fragen, was mit den Terminen
+  // passiert, dann handeln. Der Test wählt „In Privat verschieben" (der
+  // alte Schutz für hand angelegte Termine).
   fireEvent.click(within(dialog()).getByRole('button', { name: 'Löschen' }));
+  fireEvent.click(within(dialog()).getByTestId('calendar-delete-keep'));
   await waitFor(() => expect(within(list()).queryByText('Job')).toBeNull());
   expect((await db.loadCalendars()).map((c) => c.name)).toEqual(['Privat']);
 });
@@ -191,12 +195,31 @@ it('moves the events of a deleted calendar into the default calendar', async () 
   await createEventIn('Meeting', 'Arbeit');
 
   fireEvent.click(within(list()).getByRole('button', { name: 'Kalender Arbeit bearbeiten' }));
+  // Zweistufiges Löschen (Runde 37): „In Privat verschieben" ist der
+  // Schutzmodus — hand angelegte Termine überleben das Löschen.
   fireEvent.click(within(dialog()).getByRole('button', { name: 'Löschen' }));
+  fireEvent.click(within(dialog()).getByTestId('calendar-delete-keep'));
   await waitFor(() => expect(within(list()).queryByText('Arbeit')).toBeNull());
 
   // Entry survives, now in "Privat", and stays visible.
   expect(within(screen.getByLabelText('Kalender')).getByText('Meeting')).toBeInTheDocument();
   expect((await db.loadManualEvents())[0].calendarId).toBe(DEFAULT_CALENDAR_ID);
+});
+
+it('deletes a calendar WITH its events when the purge choice is picked', async () => {
+  await renderApp();
+  await createCalendar('Temp');
+  await createEventIn('Weg damit', 'Temp');
+
+  fireEvent.click(within(list()).getByRole('button', { name: 'Kalender Temp bearbeiten' }));
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Löschen' }));
+  // Aufräumen (Runde 37): „Termine löschen" räumt den Inhalt mit weg —
+  // nichts davon taucht im Standard-Privat wieder auf.
+  fireEvent.click(within(dialog()).getByTestId('calendar-delete-purge'));
+  await waitFor(() => expect(within(list()).queryByText('Temp')).toBeNull());
+
+  expect(within(screen.getByLabelText('Kalender')).queryByText('Weg damit')).toBeNull();
+  expect((await db.loadManualEvents()).find((e) => e.title === 'Weg damit')).toBeUndefined();
 });
 
 // --- Shares ---------------------------------------------------------------

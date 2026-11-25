@@ -33,7 +33,12 @@ export interface CalendarDialogProps {
   defaultColor: string;
   onOpenChange: (open: boolean) => void;
   onSave: (draft: CalendarDraft) => void;
-  onRemove: (id: string) => void;
+  /**
+   * Deletes the calendar. `keepEvents` decides the fate of its entries:
+   * true folds them into the default calendar (hand-made entries survive),
+   * false removes them for good (ICS cleanup — no duplicates left behind).
+   */
+  onRemove: (id: string, keepEvents?: boolean) => void;
   /** Opens the share dialog for this (already saved) calendar. */
   onShare: (calendar: Calendar) => void;
   /**
@@ -63,6 +68,9 @@ export function CalendarDialog({
   // Two-step confirmation: the reset deletes published data, so a wrong tap
   // must not start it.
   const [confirmReset, setConfirmReset] = useState(false);
+  // Zweistufiges Löschen: erst fragen, was mit den Terminen passiert
+  // (verschieben oder mitlöschen), dann handeln (Runde 37, Aufräumen).
+  const [deleteAsk, setDeleteAsk] = useState(false);
   const resetting = resetReport?.phase !== undefined && !['publish-done', 'error'].includes(resetReport.phase);
 
   const patch = (partial: Partial<CalendarDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
@@ -238,15 +246,37 @@ export function CalendarDialog({
 
         <DialogFooter className="gap-2 sm:justify-between">
           {removable ? (
-            <Button
-              variant="destructive"
-              onClick={() => {
-                onRemove(calendar.id);
-                onOpenChange(false);
-              }}
-            >
-              Löschen
-            </Button>
+            deleteAsk ? (
+              <div className="flex flex-col gap-1" data-testid="calendar-delete-choice">
+                <span className="text-xs text-muted-foreground">Was soll mit den Terminen passieren?</span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="destructive"
+                    data-testid="calendar-delete-purge"
+                    onClick={() => {
+                      onRemove(calendar.id, false);
+                      onOpenChange(false);
+                    }}
+                  >
+                    Termine löschen
+                  </Button>
+                  <Button
+                    variant="outline"
+                    data-testid="calendar-delete-keep"
+                    onClick={() => {
+                      onRemove(calendar.id, true);
+                      onOpenChange(false);
+                    }}
+                  >
+                    In Privat verschieben
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button variant="destructive" onClick={() => setDeleteAsk(true)}>
+                Löschen
+              </Button>
+            )
           ) : (
             <span className="text-xs text-muted-foreground">
               {calendar ? 'Standardkalender' : ''}
