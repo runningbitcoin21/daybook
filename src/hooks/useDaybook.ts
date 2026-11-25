@@ -846,7 +846,24 @@ export function useDaybook(): Daybook {
       // One wrap per calendar — the newest (the list is sorted newest first).
       const newest = new Map<string, CalendarInvite>();
       for (const invite of round.invites) {
-        if (!newest.has(invite.calendarId)) newest.set(invite.calendarId, invite);
+        const existing = newest.get(invite.calendarId);
+        if (!existing) {
+          newest.set(invite.calendarId, invite);
+          continue;
+        }
+        // Ein unbekannter Wrap schlägt einen bekannten (Runde 39, Nachtschicht):
+        // NIP-59 randomisiert created_at bis 2 Tage in die Vergangenheit — die
+        // Neu-Einladung konnte dadurch ÄLTER aussehen als der Original-Wrap und
+        // wurde im Dedupe verworfen. Die Ablehnung des Nutzers blockte dann
+        // für immer, weil die erneute Einladung nie verarbeitet wurde.
+        const existingKnown = knownInvites.has(existing.id);
+        const inviteKnown = knownInvites.has(invite.id);
+        if (existingKnown && !inviteKnown) {
+          newest.set(invite.calendarId, invite);
+          continue;
+        }
+        if (!existingKnown && inviteKnown) continue;
+        if (invite.createdAt > existing.createdAt) newest.set(invite.calendarId, invite);
       }
 
       const local = (await db.loadCalendars()).map(normalizeCalendar);
@@ -1712,14 +1729,17 @@ export function useDaybook(): Daybook {
         // ist das Kritische — die Historie-Welle darf ihn nicht blockieren.
         // Vorher starb die Kette still, wenn die Welle scheiterte (der
         // beobachtete Fall: die UI zeigte „eingeladen", es war nie gesendet).
-        // Jeder Fehler wird geloggt statt verschluckt.
+        // Jeder Schritt wird geloggt — die Kette darf nie wieder stumm sterben.
+        postDebug({ step: 'share', phase: 'start', calendar: id.slice(0, 8), to: pubkey.slice(0, 8) });
         try {
           await sendInvite(next, pubkey, role);
+          postDebug({ step: 'share', phase: 'invite-done', calendar: id.slice(0, 8) });
         } catch (err) {
           postDebug({ step: 'share', phase: 'invite-error', error: String(err).slice(0, 140) });
         }
         try {
           await publishCalendarHistory(next);
+          postDebug({ step: 'share', phase: 'history-done', calendar: id.slice(0, 8) });
         } catch (err) {
           postDebug({ step: 'share', phase: 'history-error', error: String(err).slice(0, 140) });
         }
