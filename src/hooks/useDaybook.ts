@@ -872,13 +872,11 @@ export function useDaybook(): Daybook {
           if (receipt?.decision === 'declined') return false;
           if (receipt?.decision === 'accepted') sawAccepted = true;
         }
-        if (sawAccepted) return true;
-        // Lokale Weisung ohne Beleg (Publish ruckte): der Grabstein im Store
-        // blockt ebenfalls — sonst lebt der Kalender bis zum Beleg wieder.
-        for (const known of knownInvites.values()) {
-          if (known.calendarId === calendarId && known.declined) return false;
-        }
-        return false;
+        // Die lokale Weisung blockt nur den ALTEN Wrap (dessen Id im Store
+        // liegt und vom Wrap-Skip übersprungen wird) — eine NEUE Einladung
+        // des Besitzers (frische Wrap-Id) muss durchkommen, sonst könnte der
+        // Besitzer nach einer Ablehnung nie wieder erfolgreich teilen.
+        return sawAccepted;
       };
 
       // Dead invitations: a wrap outlives its calendar. Offered invites and
