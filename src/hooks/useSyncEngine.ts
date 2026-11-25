@@ -11,6 +11,7 @@ import { publishToRelays } from '@/lib/nostr/relayReport';
 import { getWriteRelays } from '@/lib/nostr/writeRelays';
 import { publishVerified } from '@/lib/nostr/verifiedSend';
 import { postDebug } from '@/lib/debugLog';
+import { withSignerTimeout } from '@/lib/signerGuard';
 import {
   describePublishStatus,
   getPublishStatus,
@@ -115,7 +116,10 @@ export function useSyncEngine(): SyncEngine {
     };
 
     setSender(async (draft) => {
-      const event = await user.signer.signEvent({ ...draft });
+      // Hart begrenzt (Runde 39): ein Bunker-signEvent ohne Antwort sonst
+      // ewig — der Timeout wirft, publishDraft parkt den Entwurf in der
+      // Warteschleife, und der Retry holt ihn, sobald der Signer antwortet.
+      const event = await withSignerTimeout(user.signer.signEvent({ ...draft }), 12_000, 'signEvent');
       await publishEvent(event);
       return event.id;
     });

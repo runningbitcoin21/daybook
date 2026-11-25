@@ -225,6 +225,13 @@ export interface CalendarInvite {
   /** Declined invites stay stored, so the same wrap never re-appears. */
   declined?: boolean;
   /**
+   * The invitation was accepted and the calendar adopted. The row stays as a
+   * tombstone: the wrap id must stay KNOWN, or the next mailbox run re-opens
+   * the old wrap and the accept receipt resurrects the calendar the user just
+   * deleted (Runde 39, the iPad resurrection loop).
+   */
+  adopted?: boolean;
+  /**
    * The owner's calendar no longer resolves to a live kind 31924 (deleted or
    * replaced). Dead invites stay stored but are never offered.
    */

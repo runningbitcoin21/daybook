@@ -28,6 +28,7 @@ import {
   withAdditionalKey,
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
+import { withSignerTimeout } from '@/lib/signerGuard';
 import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
 import { generateCalendarKey, isValidCalendarKey } from '@/lib/nostr/nip44';
@@ -339,7 +340,7 @@ export function useDaybook(): Daybook {
         setCalendars(withDefault.map(normalizeCalendar));
         // Answered and dead invitations are stored records, not offers — they
         // must not pop up at start and wait for the first sync to vanish.
-        setInvites(loadedInvites.filter((i) => !i.declined && !i.stale));
+        setInvites(loadedInvites.filter((i) => !i.declined && !i.stale && !i.adopted));
         setReady(true);
         // Persist what the migration changed (idempotent, one write per row).
         if (withDefault.length !== loadedCalendars.length) {
@@ -384,9 +385,11 @@ export function useDaybook(): Daybook {
     async (task: Task) => {
       const nip44 = user?.signer?.nip44;
       if (!user || !nip44) return;
-      const content = await nip44
-        .encrypt(user.pubkey, taskSync.taskPayload(task))
-        .catch(() => null);
+      const content = await withSignerTimeout(
+        nip44.encrypt(user.pubkey, taskSync.taskPayload(task)),
+        8_000,
+        'task-encrypt',
+      ).catch(() => null);
       if (!content) return;
       await publishDraft(taskSync.taskDraft(task, content)).catch(() => undefined);
     },
@@ -737,9 +740,12 @@ export function useDaybook(): Daybook {
         updatedAt: now,
       });
       await db.saveCalendar(calendar);
-      await db.deleteInvite(invite.id);
+      // Grabstein statt Löschen (Runde 39): die Wrap-Id muss BEKANNT bleiben,
+      // sonst öffnet der nächste Mailbox-Lauf den alten Wrap neu und der
+      // Accept-Beleg belebt den Kalender nach einem späteren Löschen wieder.
+      await db.saveInvite({ ...invite, adopted: true });
       setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
-      setInvites((await db.loadInvites()).filter((i) => !i.declined && !i.stale));
+      setInvites((await db.loadInvites()).filter((i) => !i.declined && !i.stale && !i.adopted));
 
       // Everything published before the invitation is only reachable now that
       // we hold the key: read the history in right away.
@@ -770,12 +776,14 @@ export function useDaybook(): Daybook {
       // ids and the debug log would lie about duplicates.
       if (receiptPublished.current.has(hash)) return true;
       receiptPublished.current.add(hash);
-      const content = await nip44
-        .encrypt(
+      const content = await withSignerTimeout(
+        nip44.encrypt(
           user.pubkey,
           receiptPayload({ decision, calendar: invite.calendarId, wrap: invite.id, decidedAt: Date.now() }),
-        )
-        .catch(() => null);
+        ),
+        8_000,
+        'receipt-encrypt',
+      ).catch(() => null);
       if (!content) return false;
       const result = await publishReceiptConfirmed(receiptDraft(hash, content), {
         publish: publishDraft,
@@ -854,10 +862,21 @@ export function useDaybook(): Daybook {
 
       /** Accepted receipt for ANY wrap of this calendar (the freshest key comes from the newest wrap). */
       const acceptedFor = async (calendarId: string): Promise<boolean> => {
+        let sawAccepted = false;
         for (const other of round.invites) {
           if (other.calendarId !== calendarId) continue;
           const receipt = receipts.get(await receiptKeyOf(other.id));
-          if (receipt?.decision === 'accepted') return true;
+          // Die Ablehnung gewinnt (Runde 39): ein späterer Decline-Beleg für
+          // IRGENDEINEN Wrap dieses Kalenders blockt die Adoption — der alte
+          // Accept-Beleg eines anderen Wraps darf nicht dagegen halten.
+          if (receipt?.decision === 'declined') return false;
+          if (receipt?.decision === 'accepted') sawAccepted = true;
+        }
+        if (sawAccepted) return true;
+        // Lokale Weisung ohne Beleg (Publish ruckte): der Grabstein im Store
+        // blockt ebenfalls — sonst lebt der Kalender bis zum Beleg wieder.
+        for (const known of knownInvites.values()) {
+          if (known.calendarId === calendarId && known.declined) return false;
         }
         return false;
       };
@@ -1026,7 +1045,7 @@ export function useDaybook(): Daybook {
         });
       }
       setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
-      setInvites((await db.loadInvites()).filter((i) => !i.declined && !i.stale));
+      setInvites((await db.loadInvites()).filter((i) => !i.declined && !i.stale && !i.adopted));
       if (rotated > 0 || resets > 0) setManualEvents(await db.loadManualEvents());
     },
     [user, nostr, runBackfill, adoptReceivedInvite, publishDecisionReceipt],
@@ -1079,7 +1098,7 @@ export function useDaybook(): Daybook {
         await db.saveCalendar(withKey);
       }
       const wrapped = user.signer.nip44
-        ? await user.signer.nip44.encrypt(user.pubkey, key).catch(() => undefined)
+        ? await withSignerTimeout(user.signer.nip44.encrypt(user.pubkey, key), 8_000, 'key-self').catch(() => undefined)
         : undefined;
       const result = await publishDraft(calendarToNip52(calendar, key, user.pubkey, wrapped));
       if (result.outcome === 'sent' || result.outcome === 'queued') {
@@ -1286,7 +1305,9 @@ export function useDaybook(): Daybook {
       const local = await db.loadTasks();
       const snapshot = await taskSync.fetchTasks(nostr as never, user.pubkey, {
         signal,
-        decrypt: (ciphertext) => nip44.decrypt(user.pubkey, ciphertext),
+        // Hart begrenzt (Runde 39): ein Bunker-Entschlüsseln ohne Antwort
+        // blockt sonst die Aufgaben-Synchronisierung für Minuten.
+        decrypt: (ciphertext) => withSignerTimeout(nip44.decrypt(user.pubkey, ciphertext), 5_000, 'task-decrypt'),
       });
       const merged = taskSync.mergeTasks(local, snapshot);
       const before = new Map(local.map((task) => [task.id, task]));
@@ -1617,7 +1638,7 @@ export function useDaybook(): Daybook {
     return {
       getPublicKey: () => user.signer.getPublicKey(),
       nip44: user.signer.nip44,
-      signEvent: (draft) => user.signer.signEvent(draft),
+      signEvent: (draft) => withSignerTimeout(user.signer.signEvent(draft), 10_000, 'wrap-sign'),
     };
   };
 
@@ -1837,7 +1858,13 @@ export function useDaybook(): Daybook {
           const mine = invites.filter((i) => i.calendarId === id);
           for (const invite of mine) {
             await publishDecisionReceipt(invite, 'declined').catch(() => undefined);
-            await db.deleteInvite(invite.id).catch(() => undefined);
+            // Grabstein BLEIBT (Runde 39): declined:true im Store ist die lokale
+            // Weisung, die den alten Wrap beim nächsten Mailbox-Lauf stumm
+            // hält — auch wenn der Beleg noch nicht auf dem Relay liegt oder
+            // der Publish ruckte. deleteInvite hier war der Auferstehungs-Bug:
+            // die Wrap-Id wurde "unbekannt", der alte Wrap wurde neu geöffnet,
+            // und der Accept-Beleg von damals holte den Kalender zurück.
+            await db.saveInvite({ ...invite, declined: true });
           }
           for (const row of await db.loadManualEvents()) {
             if (row.calendarId === id) await db.deleteManualEvent(row.id).catch(() => undefined);

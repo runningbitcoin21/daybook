@@ -18,6 +18,7 @@
 import { finalizeEvent, generateSecretKey, nip44, verifyEvent } from 'nostr-tools';
 import type { NostrEvent } from '@nostrify/nostrify';
 import { z } from 'zod';
+import { withSignerTimeout } from '../signerGuard';
 import type { InviteMessage } from '../types';
 
 export const GIFT_WRAP_KIND = 1059;
@@ -102,7 +103,9 @@ export async function buildInviteWrap(
   const seal = await signer.signEvent({
     kind: SEAL_KIND,
     tags: [],
-    content: await signer.nip44.encrypt(recipient, JSON.stringify(rumor)),
+    // Beide Signer-Schritte hart begrenzt (Runde 39): ein abwesender
+    // Bunker-Signer blockt sonst das Teilen für Minuten.
+    content: await withSignerTimeout(signer.nip44.encrypt(recipient, JSON.stringify(rumor)), 8_000, 'wrap-encrypt'),
     created_at: pastTimestamp(),
   });
 
