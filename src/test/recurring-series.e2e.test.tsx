@@ -313,6 +313,11 @@ it('ICS-imported series: re-import with a changed interval keeps the old task (d
     await act(async () => {
       fireEvent.change(input, { target: { files: [file] } });
     });
+    // Zielwahl (Runde 39a): der Test wählt den neuen Kalender.
+    await screen.findByTestId('import-target-dialog');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('import-target-new'));
+    });
   };
 
   // v1: daily without INTERVAL → task with interval 1 (shows every day).

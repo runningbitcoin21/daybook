@@ -54,6 +54,10 @@ async function importIcs(raw: string, name = 'tunia.ics') {
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   const file = new File([raw], name, { type: 'text/calendar' });
   fireEvent.change(input, { target: { files: [file] } });
+  // Zielwahl (Runde 39a): der Dialog fragt, wohin der Import läuft — der
+  // Test wählt den neuen Kalender (das alte Standardverhalten).
+  await screen.findByTestId('import-target-dialog');
+  fireEvent.click(screen.getByTestId('import-target-new'));
 }
 
 function singleEventIcs(title = 'Zahnarzt'): string {
