@@ -72,13 +72,13 @@ vi.mock('@/hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: USER }
 const { useDaybook } = await import('./useDaybook');
 const { useSyncEngine } = await import('./useSyncEngine');
 
-async function wrapInvite(calendarId: string, createdAt: number, role: ShareRole = 'write', sentAt?: number): Promise<NostrEvent> {
+async function wrapInvite(calendarId: string, createdAt: number, role: ShareRole = 'write', sentAt?: number, key: string = KEY): Promise<NostrEvent> {
   const rumor = {
     kind: 14,
     pubkey: OWNER,
     created_at: createdAt,
     tags: [['p', GUEST]],
-    content: JSON.stringify({ v: 1, type: 'invite', calendarId, calendarName: 'Geteilter Plan', key: KEY, role, ...(sentAt ? { sentAt } : {}) }),
+    content: JSON.stringify({ v: 1, type: 'invite', calendarId, calendarName: 'Geteilter Plan', key, role, ...(sentAt ? { sentAt } : {}) }),
   };
   const seal = finalizeEvent(
     {
@@ -234,6 +234,40 @@ describe('gelöschte empfangene Kalender bleiben gelöscht', () => {
     await settle(900);
     expect(second.result.current.d.calendars.some((c) => c.id === 'cal-s')).toBe(false);
     expect(second.result.current.d.invites.some((i) => i.calendarId === 'cal-s')).toBe(false);
+    second.unmount();
+  });
+
+  it('Auch nach einer Schlüssel-Rotation blockt die Ablehnung die Alt-Wraps (K1 und K2)', { timeout: 30000 }, async () => {
+    // Der Ablauf des echten Geräts: Annehmen mit K1 → der Besitzer rotiert
+    // (ein zweiter Wrap mit K2) → der Nutzer löscht → BEIDE Wraps müssen
+    // blockiert bleiben, sonst lebt der Kalender über den Alt-Key wieder.
+    relayEvents.push(ownerCalendar('cal-rot', 1_700_000_000));
+    wraps.push(await wrapInvite('cal-rot', 1_700_000_001, 'write'));
+
+    const first = await ready();
+    await waitFor(() => expect(first.result.current.d.invites).toHaveLength(1));
+    await act(async () => {
+      first.result.current.d.acceptInvite(first.result.current.d.invites[0]);
+    });
+    await waitFor(() => expect(first.result.current.d.calendars.some((c) => c.id === 'cal-rot')).toBe(true), { timeout: 8000 });
+
+    // Die Rotation: ein zweiter Wrap mit einem ANDEREN Schlüssel.
+    const KEY2 = KEY.slice(0, 62) + (KEY.endsWith('a') ? 'b' : 'a');
+    wraps.push(await wrapInvite('cal-rot', 1_700_000_050, 'write', Date.now(), KEY2));
+
+    await act(async () => {
+      first.result.current.d.removeCalendar('cal-rot', false);
+    });
+    await waitFor(async () => {
+      expect((await db.loadInvites()).some((i) => i.calendarId === 'cal-rot' && i.declined)).toBe(true);
+    }, { timeout: 8000 });
+    first.unmount();
+
+    const second = await ready();
+    await settle(900);
+    // Weder der K1-Wrap noch der K2-Wrap darf den Kalender zurückholen.
+    expect(second.result.current.d.calendars.some((c) => c.id === 'cal-rot')).toBe(false);
+    expect(second.result.current.d.invites.some((i) => i.calendarId === 'cal-rot')).toBe(false);
     second.unmount();
   });
 
