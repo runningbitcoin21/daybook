@@ -896,6 +896,46 @@ export function useDaybook(): Daybook {
         return sawAccepted;
       };
 
+      // Kalenderweite Ablehnung (Runde 39, der Sibling-Wrap-Kreis): Jede
+      // Freigabe hat HISTORISCH MEHRERE Wraps (Rollenwechsel, erneutes Teilen).
+      // Der Decline-Beleg deckt nur den Wrap ab, den das Gerät kannte — die
+      // Geschwister-Wraps haben keinen Beleg und belebten den Kalender immer
+      // wieder (das iPad live, 26.11.). Regel: die neueste Ablehnung des
+      // Kalenders blockt ALLE Wraps ohne Versand-Nonce (die Alt-Wraps sind
+      // per Definition älter als die Ablehnung) und Nonce-Wraps, die VOR der
+      // Ablehnung gesendet wurden. Nur eine NACH der Ablehnung gesendete
+      // Einladung (die bewusste Neu-Einladung des Besitzers) kommt durch.
+      const declineAt = new Map<string, number>();
+      const noteDecline = (calendarId: string, at: number) => {
+        declineAt.set(calendarId, Math.max(declineAt.get(calendarId) ?? 0, at));
+      };
+      // (a) Die Belege der in dieser Runde geöffneten Wraps.
+      for (const invite of round.invites) {
+        const receipt = receipts.get(await receiptKeyOf(invite.id));
+        if (receipt?.decision !== 'declined') continue;
+        noteDecline(invite.calendarId, Number(receipt.decidedAt ?? 0));
+      }
+      // (b+c) Die Belege und Grabsteine der BEKANNTEN Einladungen — auch der
+      // übersprungenen: deren Ablehnungen zählen für den ganzen Kalender,
+      // sonst belebt ein Geschwister-Wrap den gelöschten Kalender wieder.
+      for (const known of knownInvites.values()) {
+        if (!known.declined) continue;
+        const receipt = receipts.get(await receiptKeyOf(known.id));
+        if (receipt && receipt.decision === 'declined') {
+          noteDecline(known.calendarId, Number(receipt.decidedAt ?? 0));
+        } else {
+          // Kein Beleg auf dem Relay (der Publish ruckte): der Grabstein selbst
+          // ist die Weisung — die Löschzeit als Untergrenze.
+          noteDecline(known.calendarId, Number(known.updatedAt ?? 0));
+        }
+      }
+      const blockedByCalendarDecline = (invite: CalendarInvite): boolean => {
+        const lastDecline = declineAt.get(invite.calendarId);
+        if (lastDecline === undefined) return false;
+        const sentAt = Number(invite.sentAt ?? 0);
+        return sentAt < lastDecline;
+      };
+
       // Dead invitations: a wrap outlives its calendar. Offered invites and
       // known pending ones are checked against the owner's live kind 31924.
       const livenessWanted = new Map<string, Set<string>>();
@@ -966,6 +1006,13 @@ export function useDaybook(): Daybook {
           // Answered elsewhere: never offer it again, on any device.
           const known = knownInvites.get(invite.id);
           if (known && !known.declined) await db.saveInvite({ ...known, declined: true });
+          suppressed += 1;
+          continue;
+        }
+        if (blockedByCalendarDecline(invite)) {
+          // Die kalenderweite Ablehnung (Runde 39): dieser Wrap ist älter als
+          // die Ablehnung des Nutzers — ein Geschwister-Wrap derselben
+          // Freigabe, der sonst den gelöschten Kalender wiederbelebt hätte.
           suppressed += 1;
           continue;
         }
@@ -1901,7 +1948,9 @@ export function useDaybook(): Daybook {
             // der Publish ruckte. deleteInvite hier war der Auferstehungs-Bug:
             // die Wrap-Id wurde "unbekannt", der alte Wrap wurde neu geöffnet,
             // und der Accept-Beleg von damals holte den Kalender zurück.
-            await db.saveInvite({ ...invite, declined: true });
+            // updatedAt = die Löschzeit: die Untergrenze der kalenderweiten
+            // Sperre, wenn der Beleg (noch) nicht lesbar ist.
+            await db.saveInvite({ ...invite, declined: true, updatedAt: Date.now() });
           }
           for (const row of await db.loadManualEvents()) {
             if (row.calendarId === id) await db.deleteManualEvent(row.id).catch(() => undefined);

@@ -109,6 +109,9 @@ export async function receiveWraps(
       role: message.role,
       sender,
       createdAt: wrap.created_at,
+      // Die Versand-Nonce (Runde 39): die Ordnung gegen kalenderweite
+      // Ablehnungen — Alt-Wraps ohne Nonce gelten als älter.
+      ...(typeof message.sentAt === 'number' ? { sentAt: message.sentAt } : {}),
     };
     invites.push(invite);
   }

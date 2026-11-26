@@ -224,6 +224,15 @@ export interface CalendarInvite {
   createdAt: number;
   /** Declined invites stay stored, so the same wrap never re-appears. */
   declined?: boolean;
+  /** Wann die Entscheidung lokal geändert wurde (ms) — die Untergrenze für
+   *  die kalenderweite Ablehnung, wenn der Beleg noch nicht auf dem Relay ist. */
+  updatedAt?: number;
+  /**
+   * Die Versand-Nonce des Wraps (Runde 39): ms zum Sendezeitpunkt. Alt-Wraps
+   * (vor Runde 39) tragen sie nicht — sie gelten als älter als jede spätere
+   * Ablehnung und werden von der kalenderweiten Sperre blockt.
+   */
+  sentAt?: number;
   /**
    * The invitation was accepted and the calendar adopted. The row stays as a
    * tombstone: the wrap id must stay KNOWN, or the next mailbox run re-opens

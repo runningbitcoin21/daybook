@@ -3,6 +3,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { AccountPanel } from '@/components/daybook/AccountPanel';
 import { useAppContext } from '@/hooks/useAppContext';
+import { loadedBundleName } from '@/lib/updateCheck';
 
 /**
  * Settings content of the "Einstellungen" tab (desktop sidebar item and
@@ -10,6 +11,7 @@ import { useAppContext } from '@/hooks/useAppContext';
  * localStorage-backed config the theme uses.
  */
 export function SettingsPanel() {
+  const versionLabel = loadedBundleName()?.replace(/^index-/, '').replace(/\.js$/, '') ?? 'unbekannt';
   const { config, updateConfig } = useAppContext();
 
   return (
@@ -45,6 +47,15 @@ export function SettingsPanel() {
       <div className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
         <Lock className="size-3" aria-hidden="true" />
         Lokal zuerst — gesichert wird nur verschlüsselt.
+      </div>
+
+      {/* Die laufende Programm-Version (Runde 39): sichtbar statt stumm —
+          bei Rückfragen ("läuft bei dir das neue Programm?") zählt der Hash. */}
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <SettingsIcon className="size-3" aria-hidden="true" />
+        <span>
+          Programm-Version: <span className="font-mono">{versionLabel}</span>
+        </span>
       </div>
     </section>
   );
