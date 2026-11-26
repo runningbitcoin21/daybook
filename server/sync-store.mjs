@@ -40,7 +40,9 @@ function validRecord(r) {
     r && typeof r === 'object' &&
     typeof r.id === 'string' && r.id.length > 0 && r.id.length <= 128 &&
     typeof r.ref === 'string' && r.ref.length <= 128 &&
-    typeof r.ct === 'string' && r.ct.length > 0 && r.ct.length <= 65536 &&
+    // Grabsteine tragen keinen Ciphertext — der leere ct ist bei
+    // deleted:true gültig (sonst würde jede Löschung still verworfen).
+    typeof r.ct === 'string' && r.ct.length <= 65536 && (r.ct.length > 0 || r.deleted === true) &&
     Number.isFinite(r.updatedAt) &&
     (r.deleted === undefined || typeof r.deleted === 'boolean')
   );

@@ -61,9 +61,11 @@ describe('sync-store: push/pull', () => {
     expect(pull.changed.events[0].ct).toBe('neu');
   });
 
-  it('Tombstones wandern mit — Löschungen propagieren', async () => {
+  it('Tombstones wandern mit — auch OHNE Ciphertext (der Engine-Grabstein)', async () => {
     await store.push(A, { events: [rec('e1', 'cal-1', 100)] });
-    await store.push(A, { events: [rec('e1', 'cal-1', 200, 'ct-e1', true)] });
+    // Der echte Grabstein der Engine trägt ct:'' — genau daran ist die
+    // Löschung vorher still verworfen worden.
+    await store.push(A, { events: [rec('e1', '', 200, '', true)] });
     const pull = await store.pull(A, 0);
     expect(pull.changed.events[0].deleted).toBe(true);
   });
