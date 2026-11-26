@@ -1,0 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { finalizeEvent, nip19 } from 'nostr-tools';
+const nsec = readFileSync('/opt/data/secrets/daybook-test.nsec','utf8').trim();
+const sk = nip19.decode(nsec).data;
+const ev = finalizeEvent({ kind: 27235, created_at: Math.floor(Date.now()/1000), tags: [['u','sync']], content: '' }, sk);
+const tok = 'Nostr ' + Buffer.from(JSON.stringify(ev)).toString('base64url');
+const r = await fetch('https://daybook.srv1804058.hstgr.cloud/sync/v1/state?since=0', { headers: { Authorization: tok } });
+const j = await r.json();
+console.log('mit gültigem Token:', r.status, 'rev=', j.rev, 'Datensätze=', (j.changed?.events?.length ?? 0) + (j.changed?.calendars?.length ?? 0));
+const r2 = await fetch('https://daybook.srv1804058.hstgr.cloud/sync/v1/state?since=0', { headers: { Authorization: 'Nostr kaputt' } });
+console.log('mit kaputtem Token:', r2.status, (await r2.text()).slice(0,60));

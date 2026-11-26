@@ -11,7 +11,7 @@
 
 import * as db from './db';
 import type { Calendar, Contact, EventOverride, IcsSource, ManualEvent, Task } from './types';
-import { encryptWithKey, tryDecryptWithKey } from './nostr/nip44';
+import { packWithKey, unpackWithKey } from './vpsCodec';
 import type { NostrSigner } from '@nostrify/nostrify';
 import {
   SYNC_COLS,
@@ -143,6 +143,18 @@ export async function ensureAccountKey(
 // Die Runde
 // ---------------------------------------------------------------------------
 
+
+/** Verpackt eine Zeile; ein Fehler kostet die Zeile, nie die Runde. */
+async function safePack(key: string | undefined, value: unknown): Promise<string> {
+  if (!key) return '';
+  try {
+    return await packWithKey(key, value);
+  } catch (err) {
+    console.error('daybook: VPS-Datensatz übersprungen', err);
+    return '';
+  }
+}
+
 export interface VpsRoundResult {
   pulled: number;
   pushed: number;
@@ -176,7 +188,7 @@ export async function applyServerChanges(
   for (const record of col('calendars')) {
     if (record.deleted || !record.id.startsWith('key-self:')) continue;
     const calendarId = record.id.slice('key-self:'.length);
-    const opened = tryDecryptWithKey(accountKey, record.ct);
+    const opened = await unpackWithKey(accountKey, record.ct);
     if (opened) keySelfById.set(calendarId, (JSON.parse(opened) as { key?: string }).key ?? '');
   }
   const calendarKey = new Map<string, string>();
@@ -197,7 +209,7 @@ export async function applyServerChanges(
     }
     const key = calendarKey.get(record.ref) ?? calendarKey.get(record.id);
     if (!key) continue; // der Schlüssel fehlt noch (die Einladung ist unterwegs)
-    const body = tryDecryptWithKey(key, record.ct);
+    const body = await unpackWithKey(key, record.ct);
     if (!body) continue;
     const row = calendarCodec.decode(record.id, record.ref, body);
     if (!row) continue;
@@ -230,7 +242,7 @@ export async function applyServerChanges(
       }
       const key = calendarKey.get(record.ref);
       if (!key) continue;
-      const body = tryDecryptWithKey(key, record.ct);
+      const body = await unpackWithKey(key, record.ct);
       if (!body) continue;
       const row = codecDecode(record.id, record.ref, body);
       if (!row) continue;
@@ -262,7 +274,7 @@ export async function applyServerChanges(
     }
     const key = calendarKey.get(record.ref);
     if (!key) continue;
-    const body = tryDecryptWithKey(key, record.ct);
+    const body = await unpackWithKey(key, record.ct);
     if (!body) continue;
     const row = overrideCodec.decode(record.id, record.ref, body);
     if (!row) continue;
@@ -299,7 +311,7 @@ export async function applyServerChanges(
         await remove(record.id).catch(() => undefined);
         continue;
       }
-      const body = tryDecryptWithKey(accountKey, record.ct);
+      const body = await unpackWithKey(accountKey, record.ct);
       if (!body) continue;
       const row = codecDecode(record.id, record.ref, body);
       if (!row) continue;
@@ -350,19 +362,20 @@ export async function collectLocalChanges(
       calendarRows.push({
         id: row.id,
         ref: row.id,
-        ct: encryptWithKey(key, JSON.stringify(body)),
+        ct: (await safePack(key, body)) || '',
         updatedAt: row.updatedAt,
       });
       // Der Schlüssel für die eigene Wiederherstellung (Wipe-Schutz).
       calendarRows.push({
         id: keySelfId(row.id),
         ref: '',
-        ct: encryptWithKey(accountKey, JSON.stringify({ key })),
+        ct: (await safePack(accountKey, { key })) || '',
         updatedAt: row.updatedAt,
       });
     }
   }
-  if (calendarRows.length) changes.calendars = calendarRows;
+  const okCalendarRows = calendarRows.filter((r) => r.ct);
+  if (okCalendarRows.length) changes.calendars = okCalendarRows;
 
   const events = await db.loadManualEvents();
   const eventRows: VpsRecord[] = [];
@@ -373,12 +386,13 @@ export async function collectLocalChanges(
       eventRows.push({
         id: row.id,
         ref: row.calendarId ?? '',
-        ct: encryptWithKey(key, JSON.stringify(row)),
+        ct: (await safePack(key, row)) || '',
         updatedAt: row.updatedAt,
       });
     }
   }
-  if (eventRows.length) changes.events = eventRows;
+  const okEventRows = eventRows.filter((r) => r.ct);
+  if (okEventRows.length) changes.events = okEventRows;
 
   const overrides = await db.loadEventOverrides();
   const overrideRows: VpsRecord[] = [];
@@ -390,12 +404,13 @@ export async function collectLocalChanges(
       overrideRows.push({
         id: row.key,
         ref: row.calendarId ?? '',
-        ct: encryptWithKey(key, JSON.stringify(row)),
+        ct: (await safePack(key, row)) || '',
         updatedAt: changedAt,
       });
     }
   }
-  if (overrideRows.length) changes.overrides = overrideRows;
+  const okOverrideRows = overrideRows.filter((r) => r.ct);
+  if (okOverrideRows.length) changes.overrides = okOverrideRows;
 
   const sources = await db.loadSources();
   const sourceRows: VpsRecord[] = [];
@@ -406,12 +421,13 @@ export async function collectLocalChanges(
       sourceRows.push({
         id: row.id,
         ref: row.calendarId ?? '',
-        ct: encryptWithKey(key, JSON.stringify(row)),
+        ct: (await safePack(key, row)) || '',
         updatedAt: row.uploadedAt,
       });
     }
   }
-  if (sourceRows.length) changes.sources = sourceRows;
+  const okSourceRows = sourceRows.filter((r) => r.ct);
+  if (okSourceRows.length) changes.sources = okSourceRows;
 
   const tasks = await db.loadTasks();
   const taskRows: VpsRecord[] = [];
@@ -420,12 +436,13 @@ export async function collectLocalChanges(
       taskRows.push({
         id: row.id,
         ref: '',
-        ct: encryptWithKey(accountKey, JSON.stringify(row)),
+        ct: (await safePack(accountKey, row)) || '',
         updatedAt: row.updatedAt,
       });
     }
   }
-  if (taskRows.length) changes.tasks = taskRows;
+  const okTaskRows = taskRows.filter((r) => r.ct);
+  if (okTaskRows.length) changes.tasks = okTaskRows;
 
   const contacts = await db.loadContacts();
   const contactRows: VpsRecord[] = [];
@@ -434,12 +451,13 @@ export async function collectLocalChanges(
       contactRows.push({
         id: row.id,
         ref: '',
-        ct: encryptWithKey(accountKey, JSON.stringify(row)),
+        ct: (await safePack(accountKey, row)) || '',
         updatedAt: row.updatedAt,
       });
     }
   }
-  if (contactRows.length) changes.contacts = contactRows;
+  const okContactRows = contactRows.filter((r) => r.ct);
+  if (okContactRows.length) changes.contacts = okContactRows;
 
   // Die Grabsteine in die passenden Spalten.
   for (const stone of tombstones) {
@@ -458,9 +476,17 @@ export async function runVpsRound(
   const accountKey = await ensureAccountKey(pubkey, signer);
   const token = await vpsAuthToken(signer);
 
-  // 1) Pull + anwenden.
-  const since = loadLastRev(pubkey);
-  const pulled = await vpsPull(token, since);
+  // 1) Pull + anwenden. Liegt der Server-Stand HINTER der lokalen Marke
+  // (Server neu aufgesetzt, Datenbank ersetzt), würde ein Pull mit der alten
+  // Marke nichts liefern — dann von 0 lesen (das Pendant zum "410 Gone" der
+  // sync-token-Verfahren; ohne ihn bleibt ein Gerät stumm leer).
+  let since = loadLastRev(pubkey);
+  let pulled = await vpsPull(token, since);
+  if (pulled.rev < since) {
+    since = 0;
+    saveLastRev(pubkey, 0);
+    pulled = await vpsPull(token, 0);
+  }
   const applied = await applyServerChanges(pubkey, accountKey, pulled.changed, hooks);
   if (pulled.rev > since) saveLastRev(pubkey, pulled.rev);
 

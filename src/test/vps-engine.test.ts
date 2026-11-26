@@ -12,7 +12,7 @@ import type { VpsChanges, VpsRecord } from '@/lib/vpsSync';
 
 interface ServerState {
   rev: number;
-  accounts: Map<string, { records: Map<string, VpsRecord>; lastRev: number }>;
+  accounts: Map<string, { records: Map<string, { col: string; rec: VpsRecord }>; lastRev: number }>;
 }
 
 const server: ServerState = { rev: 0, accounts: new Map() };
@@ -29,13 +29,13 @@ function accountOf(pubkey: string) {
 function applyPush(pubkey: string, changes: VpsChanges): number {
   const acc = accountOf(pubkey);
   let applied = 0;
-  for (const list of Object.values(changes)) {
+  for (const [col, list] of Object.entries(changes)) {
     if (!list) continue;
     for (const record of list) {
-      const local = acc.records.get(record.id);
+      const local = acc.records.get(record.id)?.rec;
       // LWW je Datensatz; der Grabstein schlägt die ältere Zeile.
       if (local && local.updatedAt >= record.updatedAt) continue;
-      acc.records.set(record.id, { ...record });
+      acc.records.set(record.id, { col, rec: { ...record } });
       server.rev += 1;
       acc.lastRev = server.rev;
       applied += 1;
@@ -48,9 +48,9 @@ function servePull(pubkey: string, since: number): { rev: number; changed: Parti
   const acc = accountOf(pubkey);
   const changed: Record<string, VpsRecord[]> = {};
   let count = 0;
-  for (const record of acc.records.values()) {
-    if (record.updatedAt <= since) continue;
-    (changed.calendars ??= []).push(record);
+  for (const { col, rec } of acc.records.values()) {
+    if (rec.updatedAt <= since) continue;
+    (changed[col] ??= []).push(rec);
     count += 1;
   }
   return { rev: acc.lastRev, changed, count };
@@ -116,10 +116,32 @@ describe('Die VPS-Motor-Verdrahtung (Runde 40)', () => {
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     // Der Server hält die Zeilen.
     const acc = server.accounts.get(pubkey);
-    expect(acc?.records.get('cal-1')).toBeDefined();
-    expect(acc?.records.get('ev-1')?.ref).toBe('cal-1');
+    expect(acc?.records.get('cal-1')?.rec).toBeDefined();
+    expect(acc?.records.get('ev-1')?.rec.ref).toBe('cal-1');
     // Der Kalender-Schlüssel liegt als key-self-Datensatz vor (Wipe-Schutz).
-    expect(acc?.records.get('key-self:cal-1')).toBeDefined();
+    expect(acc?.records.get('key-self:cal-1')?.rec).toBeDefined();
+  });
+
+
+  it('Eine Quelle über 64 KB (die Familie-ICS) überlebt den Rundlauf (Kompression)', { timeout: 30_000 }, async () => {
+    const pubkey = CURRENT_PUBKEY;
+    await db.saveCalendar(calendarRow('cal-big', 'Familie'));
+    // 108 KB ICS — NIP-44 allein kann nur 64 KB, ohne Packen stirbt die Runde.
+    const raw = `BEGIN:VCALENDAR\n${Array.from({ length: 1400 }, (_, i) => `SUMMARY:Termin ${i} mit etwas Text zur Größe\nDTSTART;VALUE=DATE:2026120${i % 10}\n`).join('')}END:VCALENDAR`;
+    expect(raw.length).toBeGreaterThan(65_535);
+    await db.saveSource({ id: 'src-big', name: 'Familie-export.ics', raw, uploadedAt: Date.now(), calendarId: 'cal-big' });
+
+    const pushed = await runVpsRound(pubkey, fakeSigner);
+    expect(pushed.pushed).toBeGreaterThan(0);
+
+    // Zweites Gerät: die Quelle kommt vollständig und byte-gleich an.
+    localStorage.clear();
+    for (const c of await db.loadCalendars()) await db.deleteCalendar(c.id);
+    for (const src of await db.loadSources()) await db.deleteSource(src.id);
+    await ensureAccountKey(pubkey, fakeSigner);
+    await runVpsRound(pubkey, fakeSigner);
+    const got = (await db.loadSources()).find((s) => s.id === 'src-big');
+    expect(got?.raw).toBe(raw);
   });
 
   it('Der zweite Gerätewechsel: der Konto-Schlüssel kommt vom Server', async () => {
@@ -145,7 +167,7 @@ describe('Die VPS-Motor-Verdrahtung (Runde 40)', () => {
     expect(loadTombstones(pubkey)).toHaveLength(0);
     // Der Server hält den Grabstein (deleted: true).
     const acc = server.accounts.get(pubkey);
-    expect(acc?.records.get('cal-1')?.deleted).toBe(true);
+    expect(acc?.records.get('cal-1')?.rec.deleted).toBe(true);
   });
 
   it('Der Pull wendet die Grabsteine des Servers an (das Gerät bleibt gelöscht)', async () => {
@@ -169,8 +191,8 @@ describe('Die VPS-Motor-Verdrahtung (Runde 40)', () => {
     // Der Server hält die Zeile mit updatedAt T. Ein zweiter Push derselben
     // Zeile (dieselbe Marke) ändert nichts — LWW hält den Stand.
     const acc = server.accounts.get(pubkey);
-    const before = acc?.records.get('cal-1')?.updatedAt;
+    const before = acc?.records.get('cal-1')?.rec.updatedAt;
     applyPush(pubkey, { calendars: [{ id: 'cal-1', ref: 'cal-1', ct: 'alt', updatedAt: (before ?? 0) - 1000 }] });
-    expect(acc?.records.get('cal-1')?.ct).not.toBe('alt');
+    expect(acc?.records.get('cal-1')?.rec.ct).not.toBe('alt');
   });
 });
