@@ -13,6 +13,8 @@ import { join, resolve, sep, extname } from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { handleSyncRequest } from './sync-api.mjs';
+import { handleV2 } from './v2/api.mjs';
+import { createV2Store } from './v2/store.mjs';
 import { createStore, ensureDirs, resolveStoreDir } from './sync-store.mjs';
 
 function defaultDistDir() {
@@ -123,6 +125,8 @@ export function createApp({ user, pass, secret, dist = DIST }) {
   // Anlegen ist idempotent. Schlägt es fehl (read-only FS), bleibt die App
   // trotzdem bedienbar — die Sync-Routen antworten dann mit 500.
   const syncStore = createStore(resolveStoreDir());
+  // v2 (Neuaufbau): eigener SQLite-Speicher, träge angelegt.
+  let v2Store = null;
   void ensureDirs(resolveStoreDir()).catch((err) =>
     console.error('daybook: sync-data Verzeichnis nicht anlegbar', err),
   );
@@ -231,6 +235,14 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // NIP-98-Token (der Nostr-pubkey IST der Account), NICHT per Cookie/Basic —
     // der Account braucht Geräte-übergreifende Identität, nicht Browser-Sitzung.
     // Muss VOR dem Auth-Gate laufen: der Token ersetzt hier Cookie und Basic.
+    if (requestUrl.pathname.startsWith('/sync/v2/')) {
+      v2Store ??= createV2Store(join(resolveStoreDir(), 'v2.sqlite'));
+      const handled = await handleV2(req, res, requestUrl.pathname, requestUrl.searchParams, v2Store);
+      if (handled) return;
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'unknown sync route' }));
+    }
+
     if (requestUrl.pathname.startsWith('/sync/')) {
       const handled = await handleSyncRequest(req, res, syncStore);
       if (handled) return;
