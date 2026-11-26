@@ -35,6 +35,13 @@ export interface AppConfig {
    * day view, week view and task panel. When false they are filtered out.
    */
   showCompleted: boolean;
+  /**
+   * Runde 40: der VPS-Sync als primärer Kanal. Der Server hält den Stand
+   * (nur verschlüsselte Blobs), bestätigt jeden Push, liefert die definitive
+   * Kalenderliste — der Koordinator, den das Nostr-Log nicht hat. Nostr
+   * bleibt als Fallback-Kanal hinter diesem Schalter.
+   */
+  vpsSync: boolean;
 }
 
 export interface AppContextType {

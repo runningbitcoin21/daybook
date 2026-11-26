@@ -44,6 +44,7 @@ const defaultConfig: AppConfig = {
   },
   useAppBlossomServers: true,
   showCompleted: true,
+  vpsSync: true,
 };
 
 export function App() {

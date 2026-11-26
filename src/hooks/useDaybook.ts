@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNostr } from '@nostrify/react';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
+import { useAppContext } from '@/hooks/useAppContext';
 import * as db from '@/lib/db';
 import { buildCalendar, expansionRange, occurrenceKey, type BuiltCalendar } from '@/lib/calendar';
 import {
@@ -28,6 +29,8 @@ import {
   withAdditionalKey,
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
+import { runVpsRound, recordTombstone, ensureAccountKey, applyServerChanges, type VpsApplyHooks } from '@/lib/vpsEngine';
+import { vpsAuthToken, vpsPostInvite, vpsSetInviteStatus, vpsPullShared, type SyncCol } from '@/lib/vpsSync';
 import { withSignerTimeout } from '@/lib/signerGuard';
 import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
 import { advanceSeries } from '@/lib/recurrence';
@@ -264,6 +267,16 @@ function useOptionalNostr() {
   }
 }
 
+/** Der VPS-Sync-Schalter (Runde 40): aus der App-Konfiguration, im
+ *  Test-Harness ohne Provider an (der Standard ist an). */
+function useOptionalVpsSync(): boolean {
+  try {
+    return useAppContext().config.vpsSync !== false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Normalizes loaded task rows one by one: a single damaged record must cost
  * that record only, never the whole list (tasks have no server copy to fall
@@ -293,6 +306,58 @@ export function useDaybook(): Daybook {
   const [backfillReports, setBackfillReports] = useState<Record<string, BackfillReport>>({});
   const [resetReports, setResetReports] = useState<Record<string, ResetReport>>({});
   const [ready, setReady] = useState(false);
+  const vpsOn = useOptionalVpsSync();
+  /** Runde 40: der lokale Grabstein-Schreiber — jede Löschung landet im
+   *  VPS-Grabstein-Log, damit der Pull sie nicht zurückholt. */
+  const noteVpsDelete = useCallback(
+    (col: SyncCol, id: string) => {
+      if (!user || !vpsOn) return;
+      recordTombstone(user.pubkey, col, id);
+    },
+    [user, vpsOn],
+  );
+  /** Runde 40: die Engine-Runde. Der Server hält den Stand (nur
+   *  verschlüsselte Blobs), bestätigt jeden Push — der Koordinator, den das
+   *  Nostr-Log nicht hat. Nostr läuft parallel als Fallback weiter. */
+  useEffect(() => {
+    if (!user?.signer || !vpsOn || !ready) return;
+    let alive = true;
+    let running = false;
+    const hooks: VpsApplyHooks = {
+      calendars: async () => {
+        setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+      },
+      events: async () => setManualEvents(await db.loadManualEvents()),
+      overrides: async () => setOverrides(await db.loadEventOverrides()),
+      tasks: async () => setTasks(loadTasksSafely(await db.loadTasks())),
+      // Die Kontakte leben im eigenen Hook (useContacts) — die Engine schreibt
+      // sie in die Datenbank; die Anzeige folgt beim nächsten Neuaufbau.
+      sources: async () => setSources(await db.loadSources()),
+    };
+    const round = async () => {
+      if (running || !alive) return;
+      running = true;
+      try {
+        const result = await runVpsRound(user.pubkey, user.signer, hooks);
+        postDebug({ step: 'vps-round', pulled: result.pulled, pushed: result.pushed, rev: result.rev });
+      } catch (err) {
+        postDebug({ step: 'vps-round-error', message: err instanceof Error ? err.message : String(err) });
+      } finally {
+        running = false;
+      }
+    };
+    void round();
+    const timer = setInterval(() => void round(), 60_000);
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') void round();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user, vpsOn, ready]);
   /** Receipt publishes attempted this session, by wrap hash (dedupe across effects). */
   const receiptPublished = useRef(new Set<string>());
   /**
@@ -456,6 +521,7 @@ export function useDaybook(): Daybook {
   const removeTask = useCallback(
     (id: string) => {
       setTasks((prev) => prev.filter((t) => t.id !== id));
+      noteVpsDelete('tasks', id);
       db.deleteTask(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
       publishTaskDeletion(id);
     },
@@ -614,6 +680,7 @@ export function useDaybook(): Daybook {
         if (keep.has(identityOf(row))) continue;
         if (!sourceUids.has(uidOf(row.id))) continue;
         if (row.nostrId) await deleteVersion(row, owner);
+        noteVpsDelete('events', row.id);
         await db.deleteManualEvent(row.id);
       }
 
@@ -1294,6 +1361,7 @@ export function useDaybook(): Daybook {
   const removeSource = useCallback(async (id: string) => {
     const source = sources.find((s) => s.id === id);
     setSources((prev) => prev.filter((s) => s.id !== id));
+    noteVpsDelete('sources', id);
     db.deleteSource(id).catch((err) => console.error('daybook: Löschen fehlgeschlagen', err));
     if (!source) return;
     // Die Termine der Quelle sind abgeleitet und verschwinden mit ihr; ihre
@@ -1309,6 +1377,7 @@ export function useDaybook(): Daybook {
     // Frisch aus der DB lesen: der State kann älter sein als der Speicher.
     const doomed = (await db.loadEventOverrides()).filter((o) => uids.has(o.uid));
     for (const override of doomed) {
+      noteVpsDelete('overrides', override.key);
       db.deleteEventOverride(override.key).catch((err) =>
         console.error('daybook: Override-Löschen fehlgeschlagen', err),
       );
@@ -1382,6 +1451,7 @@ export function useDaybook(): Daybook {
         const survivors = new Set(merged.tasks.map((task) => task.id));
         for (const task of local) {
           if (!survivors.has(task.id)) {
+            noteVpsDelete('tasks', task.id);
             await db.deleteTask(task.id).catch((err) =>
               console.error('daybook: Löschen nach Tombstone fehlgeschlagen', err),
             );
@@ -1788,6 +1858,24 @@ export function useDaybook(): Daybook {
         } catch (err) {
           postDebug({ step: 'share', phase: 'invite-error', error: String(err).slice(0, 140) });
         }
+        // Runde 40: die Freigabe auch am VPS registrieren — dort läuft der
+        // ACL-geprüfte Datenzugriff des Empfängers (der Schlüssel geht
+        // verschlüsselt an den Empfänger, der Server sieht nur Ciphertext).
+        if (user?.signer && vpsOn) {
+          try {
+            const token = await vpsAuthToken(user.signer);
+            const inviteCt = await withSignerTimeout(
+              user.signer.nip44?.encrypt(pubkey, JSON.stringify({ key, calendarId: id, role })) ?? Promise.resolve(undefined),
+              8_000,
+              'vps-invite-encrypt',
+            );
+            if (!inviteCt) throw new Error('Der Signer kann nicht an den Empfänger verschlüsseln.');
+            await vpsPostInvite(token, { to: pubkey, calendarId: id, role, ct: inviteCt });
+            postDebug({ step: 'share', phase: 'vps-invite-done', calendar: id.slice(0, 8) });
+          } catch (err) {
+            postDebug({ step: 'share', phase: 'vps-invite-error', error: String(err).slice(0, 140) });
+          }
+        }
         try {
           await publishCalendarHistory(next);
           postDebug({ step: 'share', phase: 'history-done', calendar: id.slice(0, 8) });
@@ -1889,6 +1977,38 @@ export function useDaybook(): Daybook {
         // The decision is account-wide: no other device asks again, it just
         // finds the calendar.
         await publishDecisionReceipt(invite, 'accepted');
+        // Runde 40: der Status am VPS + der ACL-geprüfte Datenzugug — die
+        // Termine des Kalenders kommen vom Koordinator, nicht aus dem Log.
+        if (user?.signer && vpsOn) {
+          void (async () => {
+            try {
+              const token = await vpsAuthToken(user.signer);
+              await vpsSetInviteStatus(token, {
+                from: invite.sender,
+                calendarId: invite.calendarId,
+                status: 'accepted',
+              });
+              const accountKey = await ensureAccountKey(user.pubkey, user.signer);
+              const shared = await vpsPullShared(token, invite.sender, invite.calendarId);
+              const applied = await applyServerChanges(user.pubkey, accountKey, shared.changed, {
+                calendars: async () => {
+                  setCalendars(sortCalendars((await db.loadCalendars()).map(normalizeCalendar)));
+                },
+                events: async () => setManualEvents(await db.loadManualEvents()),
+                overrides: async () => setOverrides(await db.loadEventOverrides()),
+                tasks: async () => setTasks(loadTasksSafely(await db.loadTasks())),
+                sources: async () => setSources(await db.loadSources()),
+              });
+              postDebug({ step: 'vps-accept', calendar: invite.calendarId.slice(0, 8), applied });
+            } catch (err) {
+              postDebug({
+                step: 'vps-accept-error',
+                calendar: invite.calendarId.slice(0, 8),
+                error: String(err).slice(0, 140),
+              });
+            }
+          })();
+        }
       })();
     },
     // `wrapSigner` only reads the current signer through `user`.
@@ -1953,7 +2073,10 @@ export function useDaybook(): Daybook {
             await db.saveInvite({ ...invite, declined: true, updatedAt: Date.now() });
           }
           for (const row of await db.loadManualEvents()) {
-            if (row.calendarId === id) await db.deleteManualEvent(row.id).catch(() => undefined);
+            if (row.calendarId === id) {
+              noteVpsDelete('events', row.id);
+              await db.deleteManualEvent(row.id).catch(() => undefined);
+            }
           }
           setManualEvents((prev) => prev.filter((e) => e.calendarId !== id));
         })();
@@ -1961,6 +2084,7 @@ export function useDaybook(): Daybook {
         publishDeletion([], [`${CALENDAR_KIND}:${user.pubkey}:${id}`]);
       }
       setCalendars((prev) => prev.filter((c) => c.id !== id));
+      noteVpsDelete('calendars', id);
       db.deleteCalendar(id).catch((err) => console.error('daybook: Kalender löschen fehlgeschlagen', err));
       if (!(victim && isReceivedCalendar(victim))) {
         if (keepEvents) {
@@ -1985,10 +2109,16 @@ export function useDaybook(): Daybook {
           // seinen Inhalt im Privat wiederfinden (Runde 37, ICS-Neustart).
           void (async () => {
             for (const source of await db.loadSources()) {
-              if (source.calendarId === id) await db.deleteSource(source.id).catch(() => undefined);
+              if (source.calendarId === id) {
+                noteVpsDelete('sources', source.id);
+                await db.deleteSource(source.id).catch(() => undefined);
+              }
             }
             for (const row of await db.loadManualEvents()) {
-              if (row.calendarId === id) await db.deleteManualEvent(row.id).catch(() => undefined);
+              if (row.calendarId === id) {
+                noteVpsDelete('events', row.id);
+                await db.deleteManualEvent(row.id).catch(() => undefined);
+              }
             }
           })();
           setSources((prev) => prev.filter((s) => s.calendarId !== id));
@@ -2002,7 +2132,10 @@ export function useDaybook(): Daybook {
           // Frisch aus der DB löschen: der State kann älter sein als der Speicher.
           void (async () => {
             for (const override of await db.loadEventOverrides()) {
-              if (override.calendarId === id) await db.deleteEventOverride(override.key).catch(() => undefined);
+              if (override.calendarId === id) {
+                noteVpsDelete('overrides', override.key);
+                await db.deleteEventOverride(override.key).catch(() => undefined);
+              }
             }
           })();
           return prev.filter((o) => o.calendarId !== id);
@@ -2077,6 +2210,7 @@ export function useDaybook(): Daybook {
         if (removed?.nostrId && mayPublishIn(removed.calendarId)) publishDeletion([removed.nostrId]);
         return prev.filter((e) => e.id !== id);
       });
+      noteVpsDelete('events', id);
       db.deleteManualEvent(id).catch((err) => console.error('daybook: Termin löschen fehlgeschlagen', err));
     },
     [publishDeletion, mayPublishIn],

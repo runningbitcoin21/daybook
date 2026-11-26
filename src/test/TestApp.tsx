@@ -34,6 +34,7 @@ export function TestApp({ children }: TestAppProps) {
     },
     useAppBlossomServers: true,
     showCompleted: true,
+    vpsSync: true,
   };
 
   return (
