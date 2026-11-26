@@ -65,16 +65,20 @@ function makeDevice(name: string, identity: { sk: Uint8Array } = IDENTITY): Devi
 /** Auf ein Gerät umschalten: eigener localStorage. */
 function switchTo(_dev: Device) {
   const map = new Map<string, string>();
-  (globalThis as Record<string, unknown>).localStorage = {
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => void map.set(k, String(v)),
-    removeItem: (k: string) => void map.delete(k),
-    clear: () => map.clear(),
-    key: (i: number) => [...map.keys()][i] ?? null,
-    get length() {
-      return map.size;
-    },
-  };
+  // localStorage ist in der Testumgebung ein Getter — Zuweisung wirkt nicht.
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get: () => ({
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, String(v)),
+      removeItem: (k: string) => void map.delete(k),
+      clear: () => map.clear(),
+      key: (i: number) => [...map.keys()][i] ?? null,
+      get length() {
+        return map.size;
+      },
+    }),
+  });
 }
 
 const depsFor = (dev: Device) => ({
