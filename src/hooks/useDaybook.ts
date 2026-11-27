@@ -19,6 +19,13 @@ export interface CalendarDraftShape {
 
 const VISIBLE = 'ui:visible';
 
+/** Kalendertag lokal verschieben (kein UTC-Versatz). */
+function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
 export function useDaybookState(identity: Identity | null) {
   const [rows, setRows] = useState<Row[]>([]);
   const [status, setStatus] = useState('');
@@ -201,6 +208,7 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('calendars', id, id);
     await db.deleteRow('calendars', id);
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   function toggleCalendarVisible(id: string) {
@@ -231,6 +239,9 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('events', id, row?.ref ?? '');
     await db.deleteRow('events', id);
     await refresh();
+    // Sofort senden: sonst erfährt die Gegenseite es erst beim nächsten Takt
+    // (oder nie, wenn die App vorher geschlossen wird).
+    if (identity) void sync.round(identity);
   }
 
   async function overrideEvent(occurrence: CalEvent, patch: Partial<CalEvent>) {
@@ -290,9 +301,10 @@ export function useDaybookState(identity: Identity | null) {
   async function moveTask(id: string, bucket: 'today' | 'tomorrow' | 'someday') {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    const due = bucket === 'today' ? todayISO() : bucket === 'tomorrow' ? new Date(Date.now() + 86_400_000).toISOString().slice(0, 10) : null;
+    const due = bucket === 'today' ? todayISO() : bucket === 'tomorrow' ? addDaysIso(todayISO(), 1) : null;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, due } });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function setSubtasks(id: string, subtasks: Subtask[]) {
