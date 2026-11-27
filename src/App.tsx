@@ -3,6 +3,7 @@ import { deriveIdentity, randomHex, newContentKey, exportKey, wrapKey, type Iden
 import * as db from './lib/db';
 import type { Row } from './lib/db';
 import * as sync from './lib/sync';
+import { importIcs } from './lib/icsImport';
 
 const META_SALT = 'account:salt';
 const META_ID = 'account:id';
@@ -24,10 +25,13 @@ export default function App() {
   const [month, setMonth] = useState(() => new Date());
   const [selected, setSelected] = useState(() => iso(new Date()));
   const [active, setActive] = useState<string>('');
-  const [dialog, setDialog] = useState<null | 'event' | 'calendar' | 'share'>(null);
+  const [dialog, setDialog] = useState<null | 'event' | 'calendar' | 'share' | 'import'>(null);
   const [draft, setDraft] = useState({ title: '', start: '09:00', end: '10:00', notes: '' });
   const [calName, setCalName] = useState('');
   const [invite, setInvite] = useState('');
+  const [icsText, setIcsText] = useState('');
+  const [importTarget, setImportTarget] = useState('');
+  const [importNote, setImportNote] = useState('');
   const [roles, setRoles] = useState<Record<string, string>>({});
   const [inviteOut, setInviteOut] = useState('');
   const [status, setStatus] = useState('');
@@ -211,6 +215,26 @@ export default function App() {
     await refresh();
   }
 
+  async function runImport() {
+    const target = importTarget || active;
+    setBusy(true);
+    setImportNote('');
+    try {
+      if (!target) throw new Error('Erst einen Kalender anlegen oder auswählen.');
+      if (!icsText.trim()) throw new Error('Keine Datei-Inhalte.');
+      const out = await importIcs(target, icsText);
+      await refresh();
+      setImportNote(
+        `${out.added} Termine übernommen, ${out.skipped} bereits vorhanden.` +
+          (out.warnings.length ? ` Hinweise: ${out.warnings.slice(0, 3).join('; ')}` : ''),
+      );
+    } catch (err) {
+      setImportNote(err instanceof Error ? err.message : 'Import fehlgeschlagen');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function removeCalendar(row: Row) {
     await sync.queueTombstone('calendars', row.id, row.id);
     await db.deleteRow('calendars', row.id);
@@ -352,6 +376,7 @@ export default function App() {
           ))}
         </ul>
         <div className="mt-3 flex gap-1">
+          <button className="btn ghost text-xs" onClick={() => setDialog('import')}>Import</button>
           <button className="btn ghost text-xs" onClick={() => setDialog('share')}>Code</button>
           <button className="btn ghost text-xs" onClick={logout}>Abmelden</button>
         </div>
@@ -412,6 +437,39 @@ export default function App() {
               </>
             ) : null}
 
+            {dialog === 'import' ? (
+              <>
+                <h2 className="mb-2 font-semibold">ICS importieren</h2>
+                <p className="muted mb-3 text-xs">
+                  Kalenderdatei (.ics) wählen oder einfügen. Vorhandene Termine bleiben unangetastet, gleiche Termine werden nicht doppelt angelegt.
+                </p>
+                <input
+                  className="mb-2 block w-full text-xs"
+                  type="file"
+                  accept=".ics,text/calendar"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setIcsText(await file.text());
+                  }}
+                />
+                <textarea
+                  className="input mb-2 h-24"
+                  placeholder="oder ICS-Text hier einfügen"
+                  value={icsText}
+                  onChange={(e) => setIcsText(e.target.value)}
+                />
+                <select className="input mb-2" value={importTarget || active} onChange={(e) => setImportTarget(e.target.value)}>
+                  {calendars.map((c) => (
+                    <option key={c.id} value={c.id}>in: {String(c.data.name)}</option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Schließen</button>
+                  <button className="btn primary flex-1" disabled={busy} onClick={runImport}>Importieren</button>
+                </div>
+                {importNote ? <p className="mt-2 text-xs">{importNote}</p> : null}
+              </>
+            ) : null}
             {dialog === 'share' ? (
               <>
                 <h2 className="mb-2 font-semibold">Teilen</h2>
