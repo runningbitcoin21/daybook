@@ -225,6 +225,17 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       return db.prepare('SELECT owner, stream, role FROM members WHERE account=?').all(guest);
     },
 
+    /** Alle Mitglieder eines meiner Kalender (für die Anzeige/Entzug). */
+    membersOfStream(owner, stream) {
+      return db.prepare('SELECT account, role FROM members WHERE owner=? AND stream=?').all(owner, stream);
+    },
+
+    /** Nimmt jemandem den Zugriff auf einen meiner Kalender. */
+    removeMember(owner, stream, account) {
+      const info = db.prepare('DELETE FROM members WHERE owner=? AND stream=? AND account=?').run(owner, stream, account);
+      return { removed: info.changes };
+    },
+
     /** Wer schreibt in MEINE Kalender (für die Gegenrichtung nötig). */
     guestsOf(owner) {
       return db.prepare('SELECT account, stream, role FROM members WHERE owner=?').all(owner);

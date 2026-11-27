@@ -45,7 +45,7 @@ export function forgetToken(): void {
   localStorage.removeItem('daybook4:token');
 }
 
-async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const raw = body === undefined ? '' : JSON.stringify(body);
   const url = new URL(`${BASE}${path}`, location.href);
   url.username = '';
@@ -331,3 +331,20 @@ export async function pullKeyForInvite(identity: Identity, calendarId: string): 
 }
 
 export type { Row };
+
+export interface Member {
+  account: string;
+  role: string;
+}
+
+/** Wer hat Zugriff auf einen meiner Kalender? */
+export async function membersOf(stream: string): Promise<Member[]> {
+  const res = await call<{ members: Member[] }>('GET', `/shares/members?stream=${stream}`);
+  return res.members;
+}
+
+/** Zugriff entziehen. */
+export async function revokeAccess(stream: string, account: string): Promise<number> {
+  const res = await call<{ removed: number }>('DELETE', `/shares/members?stream=${stream}&account=${account}`);
+  return res.removed;
+}

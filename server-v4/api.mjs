@@ -108,6 +108,21 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/api/v1/shares/members') {
+      const account = store.accountOf(bearer(req));
+      const stream = String(query.get('stream') ?? '');
+      json(res, 200, { members: store.membersOfStream(account, stream) });
+      return true;
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/v1/shares/members') {
+      const account = store.accountOf(bearer(req));
+      const stream = String(query.get('stream') ?? '');
+      const guest = String(query.get('account') ?? '');
+      json(res, 200, store.removeMember(account, stream, guest));
+      return true;
+    }
+
     return false;
   } catch (err) {
     const status = err instanceof ApiError ? err.status : 500;

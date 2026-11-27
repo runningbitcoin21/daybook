@@ -181,6 +181,7 @@ export function useDaybookState(identity: Identity | null) {
     await db.setMeta(`key:${id}`, sealed);
     await db.putRow({ kind: 'keys', id: `cal:${id}`, ref: id, updatedAt: Date.now(), data: { sealed } });
     await writeCalendarRow(id, draft.name, draft.color || nextCalendarColor(calendars));
+    if (identity) void sync.round(identity);
   }
 
   async function updateCalendar(id: string, draft: CalendarDraftShape) {

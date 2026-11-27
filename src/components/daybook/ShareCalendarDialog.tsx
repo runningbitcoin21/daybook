@@ -1,5 +1,5 @@
 // Teilen über Einladungscode (v4): Code erzeugen, Code einlösen.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -33,11 +33,18 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange }: ShareCalen
   const [code, setCode] = useState('');
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
+  const [members, setMembers] = useState<{ account: string; role: string }[]>([]);
+
+  const loadMembers = () =>
+    void sync.membersOf(calendar.id).then(setMembers).catch(() => setMembers([]));
+
+  useEffect(loadMembers, [calendar.id]);
 
   async function make() {
     setBusy(true);
     try {
       setCode(await sync.createInvite(window.__daybookIdentity!, calendar.id, 'write'));
+      await sync.round(window.__daybookIdentity!);
     } catch (err) {
       toast({ title: 'Code fehlgeschlagen', description: err instanceof Error ? err.message : '' });
     } finally {
@@ -71,6 +78,24 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange }: ShareCalen
         <div className="flex flex-col gap-2">
           <Button onClick={() => void make()} disabled={busy}>Code erzeugen</Button>
           {code ? <p className="rounded bg-muted p-2 text-center font-mono text-lg">{code}</p> : null}
+          {members.length > 0 ? (
+            <div className="space-y-1 rounded border border-border/60 p-2">
+              <p className="text-xs font-medium">Zugriff ({members.length})</p>
+              {members.map((m) => (
+                <div key={m.account} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-mono">{m.account.slice(0, 10)}…</span>
+                  <span className="text-muted-foreground">{m.role === 'write' ? 'schreiben' : 'lesen'}</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void sync.revokeAccess(calendar.id, m.account).then(loadMembers)}
+                  >
+                    entfernen
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <div className="flex gap-2">
             <input
               className="h-9 w-full rounded-md border bg-background px-2 text-sm"

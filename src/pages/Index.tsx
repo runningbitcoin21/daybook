@@ -524,6 +524,12 @@ const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => v
                     <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild ?? '—'}</dd></div>
                     <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || '—'}</dd></div>
                   </dl>
+                  <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
+                    <p className="font-medium">Gerät oder Person?</p>
+                    <p className="text-muted-foreground">
+                      Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase und ein Code je Kalender.
+                    </p>
+                  </div>
                   <Button variant="outline" size="sm" onClick={onLogout}>Abmelden</Button>
                 </section>
               </div>
