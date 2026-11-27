@@ -14,7 +14,10 @@ import { enqueue } from '@/sync/store';
 
 const BASE = process.env.V2_BASE ?? 'http://127.0.0.1:8611';
 const realFetch = globalThis.fetch;
-globalThis.fetch = ((input: string, init?: RequestInit) => realFetch(new URL(String(input), BASE), init)) as typeof fetch;
+globalThis.fetch = ((input: string, init?: RequestInit) => {
+    const url = new URL(String(input), BASE);
+    return realFetch(new URL(url.pathname + url.search, BASE), init);
+  }) as typeof fetch;
 
 let sk: Uint8Array = new Uint8Array();
 let pubkey = '';

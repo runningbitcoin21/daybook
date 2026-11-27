@@ -11,7 +11,6 @@
 // NIP-44 deckelt 64 KB Klartext; ohne die Stückelung bricht jede große ICS.
 
 import { encryptWithKey, decryptWithKey } from '@/lib/nostr/nip44';
-import { randomBytes } from 'node:crypto';
 
 const PART_SIZE = 48_000;
 export const ENVELOPE_VERSION = 2;
@@ -28,9 +27,14 @@ function hex(bytes: Uint8Array): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Neuer Zufallsschlüssel (32 B, hex) — Konto-Master oder Kalender. */
+/** Neuer Zufallsschlüssel (32 B, hex) — Konto-Master oder Kalender.
+ *  WebCrypto, nicht `node:crypto`: das Bündel im Browser hat kein
+ *  `randomBytes` (Feldbefund: „randomBytes is not a function", jede Runde
+ *  starb daran). */
 export function newKey(): string {
-  return hex(randomBytes(32));
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return hex(bytes);
 }
 
 export function isKey(value: unknown): value is string {

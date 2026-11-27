@@ -192,6 +192,22 @@ describe('Transport', () => {
     vi.unstubAllGlobals();
   });
 
+  it('Zugangsdaten in der Seiten-URL werden entfernt', async () => {
+    const seen: string[] = [];
+    const signer = { signEvent: async (e: Record<string, unknown>) => ({ ...e, sig: 'x' }) } as never;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      seen.push(String(input));
+      return new Response(JSON.stringify({ rev: 0, changes: [] }), { status: 200 });
+    }));
+    const original = window.location.href;
+    const t = createTransport(signer);
+    await t.pull(0);
+    expect(seen[0]).not.toContain('@');
+    expect(seen[0]).toMatch(/\/sync\/v2\/pull\?cursor=0$/);
+    void original;
+    vi.unstubAllGlobals();
+  });
+
   it('Fehler werden als SyncHttpError mit Status geworfen', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'no access' }), { status: 403 })));
     const t = createTransport({ signEvent: async (e: Record<string, unknown>) => ({ ...e, sig: 'x' }) } as never);

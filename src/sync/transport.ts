@@ -68,7 +68,13 @@ async function request<T>(signer: TransportSigner, method: 'GET' | 'POST', path:
   const send = async () => {
     const headers: Record<string, string> = { Authorization: await token(signer, bodyHash) };
     if (raw) headers['Content-Type'] = 'application/json';
-    return fetch(`${BASE}${path}`, { method, headers, body: raw || undefined });
+    // Ohne Zugangsdaten in der URL bauen: Chrome wirft sonst „Request cannot
+    // be constructed from a URL that includes credentials" (Feldbefund, wenn
+    // die Seite als https://user:pass@host geöffnet wurde).
+    const url = new URL(`${BASE}${path}`, location.href);
+    url.username = '';
+    url.password = '';
+    return fetch(url.toString(), { method, headers, body: raw || undefined });
   };
   let res = await send();
   // 401 auf einen geteilten Token (Fenster knapp, Nutzungsgrenze): einmal

@@ -169,8 +169,12 @@ beforeEach(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   realFetch = globalThis.fetch;
-  globalThis.fetch = ((input: string, init?: RequestInit) =>
-    realFetch(new URL(input, base), init)) as typeof fetch;
+  globalThis.fetch = ((input: string, init?: RequestInit) => {
+    // Der Transport baut absolute URLs aus location.href (jsdom: localhost) —
+    // hier auf den Testserver umbiegen, Pfad bleibt erhalten.
+    const url = new URL(String(input), base);
+    return realFetch(new URL(url.pathname + url.search, base), init);
+  }) as typeof fetch;
   for (const c of await db.loadCalendars()) await db.deleteCalendar(c.id);
   for (const e of await db.loadManualEvents()) await db.deleteManualEvent(e.id);
 });
