@@ -64,9 +64,17 @@ export function createV2Store(path, { now = () => Date.now() } = {}) {
       pubkey TEXT NOT NULL,
       jti TEXT NOT NULL,
       ts INTEGER NOT NULL,
+      uses INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (pubkey, jti)
     );
   `);
+
+  // Migrationen: bestehende Dateien kennen neue Spalten nicht, CREATE TABLE
+  // IF NOT EXISTS ändert nichts nachträglich.
+  const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!columns('seen_jti').includes('uses')) {
+    db.exec('ALTER TABLE seen_jti ADD COLUMN uses INTEGER NOT NULL DEFAULT 1');
+  }
 
   const account = (pubkey) => {
     db.prepare('INSERT OR IGNORE INTO accounts (pubkey) VALUES (?)').run(pubkey);
@@ -89,12 +97,20 @@ export function createV2Store(path, { now = () => Date.now() } = {}) {
   return {
     close: () => db.close(),
 
-    /** Jti gegen Wiederverwendung im Zeitfenster merken. */
+    /** Jti merken; `useJti` zählt eine weitere Nutzung (Lesezugriffe teilen
+     *  einen Token, damit Amber nicht pro Anfrage signieren muss). */
     rememberJti(pubkey, jti, ts) {
       db.prepare('INSERT OR IGNORE INTO seen_jti (pubkey, jti, ts) VALUES (?,?,?)').run(pubkey, jti, ts);
     },
     seenJti(pubkey, jti) {
       return Boolean(db.prepare('SELECT 1 AS x FROM seen_jti WHERE pubkey = ? AND jti = ?').get(pubkey, jti));
+    },
+    usesOf(pubkey, jti) {
+      const row = db.prepare('SELECT uses FROM seen_jti WHERE pubkey = ? AND jti = ?').get(pubkey, jti);
+      return row ? row.uses : 0;
+    },
+    useJti(pubkey, jti) {
+      db.prepare('UPDATE seen_jti SET uses = uses + 1 WHERE pubkey = ? AND jti = ?').run(pubkey, jti);
     },
     pruneJti(olderThan) {
       db.prepare('DELETE FROM seen_jti WHERE ts < ?').run(olderThan);

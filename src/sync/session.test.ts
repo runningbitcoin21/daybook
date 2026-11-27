@@ -2,12 +2,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { runRound, singleFlight, type RoundDeps } from '@/sync/session';
 import { enqueue, getOutbox, getCursor, setCursor, getBackoff, clearOutbox } from '@/sync/store';
-import { SyncHttpError, createTransport, type Change, type Transport } from '@/sync/transport';
+import { SyncHttpError, createTransport, invalidateToken, type Change, type Transport } from '@/sync/transport';
 
 const PUB = 'a'.repeat(64);
 
 beforeEach(() => {
   localStorage.clear();
+  invalidateToken();
 });
 
 function change(id: string, updatedAt = 100): Change {
@@ -171,6 +172,23 @@ describe('Transport', () => {
     const event = JSON.parse(atob(call.headers.Authorization.slice(6).replace(/-/g, '+').replace(/_/g, '/')));
     expect(event.tags.find((tag: string[]) => tag[0] === 'jti')[1].length).toBeGreaterThan(8);
     expect(event.tags.find((tag: string[]) => tag[0] === 'u')[1]).toBe('sync');
+    vi.unstubAllGlobals();
+  });
+
+  it('Zwei Lesezugriffe teilen einen Token (ein Signer-Aufruf)', async () => {
+    let signed = 0;
+    const signer = {
+      signEvent: async (e: Record<string, unknown>) => {
+        signed += 1;
+        return { ...e, sig: 'x' };
+      },
+    } as never;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ rev: 0, changes: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const t = createTransport(signer);
+    await t.pull(0);
+    await t.pull(0);
+    expect(signed).toBe(1);
     vi.unstubAllGlobals();
   });
 

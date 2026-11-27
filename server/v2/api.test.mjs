@@ -77,12 +77,12 @@ describe('Auth', () => {
     expect(res.status).toBe(401);
   });
 
-  it('derselbe Token zweimal ist 401 (Replay)', async () => {
+  it('derselbe Lese-Token darf geteilt werden (Runden-Token), POST nicht', async () => {
     const header = await authHeader({ signer: signerOf('a') });
     const one = await fetch(`${base}/sync/v2/pull?cursor=0`, { headers: { Authorization: header } });
     const two = await fetch(`${base}/sync/v2/pull?cursor=0`, { headers: { Authorization: header } });
     expect(one.status).toBe(200);
-    expect(two.status).toBe(401);
+    expect(two.status).toBe(200);
   });
 
   it('falscher Payload-Hash ist 401', async () => {
@@ -93,6 +93,26 @@ describe('Auth', () => {
       body: '{"changes":{"tasks":[]}}',
     });
     expect(res.status).toBe(401);
+  });
+
+  it('Lese-Token darf 8-mal genutzt werden, dann nicht mehr', async () => {
+    const header = await authHeader({ signer: signerOf('a') });
+    const statuses = [];
+    for (let i = 0; i < 9; i += 1) {
+      const res = await fetch(`${base}/sync/v2/pull?cursor=0`, { headers: { Authorization: header } });
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 8).every((s) => s === 200)).toBe(true);
+    expect(statuses[8]).toBe(401);
+  });
+
+  it('POST-Token bleibt einmalig (Payload-gebunden)', async () => {
+    const body = JSON.stringify({ changes: { tasks: [] } });
+    const header = await authHeader({ signer: signerOf('a'), body });
+    const one = await fetch(`${base}/sync/v2/push`, { method: 'POST', headers: { Authorization: header, 'Content-Type': 'application/json' }, body });
+    const two = await fetch(`${base}/sync/v2/push`, { method: 'POST', headers: { Authorization: header, 'Content-Type': 'application/json' }, body });
+    expect(one.status).toBe(200);
+    expect(two.status).toBe(401);
   });
 
   it('abgelaufener Token ist 401', async () => {

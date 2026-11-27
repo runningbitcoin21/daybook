@@ -372,6 +372,28 @@ export function useDaybook(): Daybook {
           },
           shares: async () => {
             const listed = await transport.shares();
+            // Server-Einladungen gehören in die Einladungsliste — damit hängt
+            // das Annehmen nicht mehr an der Zustellung eines Nostr-Wraps.
+            const open = listed.invites.filter((i) => i.status === 'invited');
+            if (open.length > 0) {
+              setInvites((prev) => {
+                const known = new Set(prev.map((i) => i.calendarId));
+                const extra: CalendarInvite[] = [];
+                for (const row of open) {
+                  if (known.has(row.stream)) continue;
+                  extra.push({
+                    id: `v2:${row.owner}:${row.stream}`,
+                    calendarId: row.stream,
+                    calendarName: 'Geteilter Kalender',
+                    key: '',
+                    role: row.role,
+                    sender: row.owner,
+                    createdAt: Math.floor(row.updated_at / 1000),
+                  });
+                }
+                return extra.length ? [...prev, ...extra] : prev;
+              });
+            }
             return listed.invites.filter((i) => i.status === 'accepted').map((i) => ({ owner: i.owner, stream: i.stream }));
           },
         });
@@ -1994,7 +2016,41 @@ export function useDaybook(): Daybook {
   /** Adopts an invited calendar locally, acks it back — and receipts the decision for the other devices. */
   const acceptInvite = useCallback(
     (invite: CalendarInvite) => {
-      if (!user || !nostr) return;
+      if (!user) return;
+      // Server-Einladung (v2): kein Wrap nötig — Schlüssel vom Server holen,
+      // ACL-Status setzen, Stream ziehen.
+      if (invite.id.startsWith('v2:')) {
+        setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+        void (async () => {
+          try {
+            const transport = createTransport(user.signer as never);
+            await transport.decide(invite.sender, invite.calendarId, 'accepted');
+            const listed = await transport.shares();
+            const row = listed.invites.find((i) => i.owner === invite.sender && i.stream === invite.calendarId);
+            if (row?.wrap) await acceptCalendarKey(user.pubkey, invite.calendarId, user.signer as never, invite.sender, row.wrap);
+            const accountKey = await ensureAccountKey(user.pubkey, user.signer as never, transport, async () => {
+              const pull = await transport.pull(0);
+              return pull.changes.filter((c) => c.stream === 'keys' && c.env && !c.deleted).map((c) => ({ id: c.id, env: c.env! }));
+            });
+            const shared = await transport.pullShared(invite.sender, invite.calendarId, 0);
+            const applied = await applyChanges(shared.changes, {
+              pubkey: user.pubkey,
+              accountKey: () => accountKey,
+              notify: (kind) => {
+                if (kind === 'calendars') void db.loadCalendars().then((rows) => setCalendars(sortCalendars(rows.map(normalizeCalendar))));
+                if (kind === 'events') void db.loadManualEvents().then(setManualEvents);
+                if (kind === 'overrides') void db.loadEventOverrides().then(setOverrides);
+                if (kind === 'sources') void db.loadSources().then(setSources);
+              },
+            });
+            postDebug({ step: 'v2-accept', calendar: invite.calendarId.slice(0, 8), applied });
+          } catch (err) {
+            postDebug({ step: 'v2-accept-error', error: String(err).slice(0, 140) });
+          }
+        })();
+        return;
+      }
+      if (!nostr) return;
       void (async () => {
         await adoptReceivedInvite(invite);
 
@@ -2060,13 +2116,19 @@ export function useDaybook(): Daybook {
   const declineInvite = useCallback(
     (invite: CalendarInvite) => {
       setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+      if (invite.id.startsWith('v2:') && user?.signer) {
+        void createTransport(user.signer as never)
+          .decide(invite.sender, invite.calendarId, 'declined')
+          .catch(() => undefined);
+        return;
+      }
       const declinedInvite: CalendarInvite = { ...invite, declined: true };
       db.saveInvite(declinedInvite).catch(() => undefined);
       // Same rule as accepting: the answer goes to the relays (confirmed), so
       // a fresh login or another device never offers this wrap again.
       void publishDecisionReceipt(declinedInvite, 'declined');
     },
-    [publishDecisionReceipt],
+    [publishDecisionReceipt, user],
   );
 
   const toggleCalendarVisible = useCallback(

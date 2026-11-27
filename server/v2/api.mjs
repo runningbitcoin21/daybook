@@ -48,7 +48,15 @@ export function verifyAuth(header, { store, now = () => Math.floor(Date.now() / 
     ok = false;
   }
   if (!ok) throw new SyncError(401, 'bad signature');
-  if (store.seenJti(event.pubkey, jti)) throw new SyncError(401, 'replayed token');
+  // Ein Token je Runde statt je Anfrage: Lesezugriffe dürfen denselben jti
+  // bis zur Nutzungsgrenze teilen (sonst vier Amber-RPCs pro Minute). POST
+  // bleibt zusätzlich über den Payload-Hash gebunden.
+  if (store.seenJti(event.pubkey, jti)) {
+    const uses = store.usesOf(event.pubkey, jti);
+    if (uses >= 8 || bodyHash) throw new SyncError(401, 'replayed token');
+    store.useJti(event.pubkey, jti);
+    return event.pubkey;
+  }
   store.rememberJti(event.pubkey, jti, now());
   return event.pubkey;
 }

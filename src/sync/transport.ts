@@ -36,11 +36,25 @@ function b64url(text: string): string {
   return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** Ein Token je Lese-Runde: Amber soll nicht pro Anfrage signieren.
+ *  Der Cache hängt am Signer (Geräte dürfen sich nicht fremde Token leihen). */
+const tokenCache = new WeakMap<TransportSigner, { value: string; until: number }>();
+
+export function invalidateToken(signer?: TransportSigner): void {
+  if (signer) tokenCache.delete(signer);
+}
+
 async function token(signer: TransportSigner, bodyHash?: string): Promise<string> {
+  const now = Date.now();
+  const cached = tokenCache.get(signer);
+  // Nur Lesezugriffe teilen sich einen Token (60 s < 90 s Serverfenster).
+  if (!bodyHash && cached && cached.until > now) return cached.value;
   const tags: string[][] = [['u', 'sync'], ['jti', crypto.randomUUID()]];
   if (bodyHash) tags.push(['payload', bodyHash]);
   const event = await signer.signEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), tags, content: '' });
-  return `Nostr ${b64url(JSON.stringify(event))}`;
+  const value = `Nostr ${b64url(JSON.stringify(event))}`;
+  if (!bodyHash) tokenCache.set(signer, { value, until: now + 60_000 });
+  return value;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -50,9 +64,19 @@ async function sha256Hex(text: string): Promise<string> {
 
 async function request<T>(signer: TransportSigner, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   const raw = body === undefined ? '' : JSON.stringify(body);
-  const headers: Record<string, string> = { Authorization: await token(signer, raw ? await sha256Hex(raw) : undefined) };
-  if (raw) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${BASE}${path}`, { method, headers, body: raw || undefined });
+  const bodyHash = raw ? await sha256Hex(raw) : undefined;
+  const send = async () => {
+    const headers: Record<string, string> = { Authorization: await token(signer, bodyHash) };
+    if (raw) headers['Content-Type'] = 'application/json';
+    return fetch(`${BASE}${path}`, { method, headers, body: raw || undefined });
+  };
+  let res = await send();
+  // 401 auf einen geteilten Token (Fenster knapp, Nutzungsgrenze): einmal
+  // frisch signieren und wiederholen — Amber-Nutzer merken davon nichts.
+  if (res.status === 401 && !bodyHash) {
+    invalidateToken(signer);
+    res = await send();
+  }
   let payload: unknown = null;
   try {
     payload = await res.json();

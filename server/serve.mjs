@@ -125,8 +125,28 @@ export function createApp({ user, pass, secret, dist = DIST }) {
   // Anlegen ist idempotent. Schlägt es fehl (read-only FS), bleibt die App
   // trotzdem bedienbar — die Sync-Routen antworten dann mit 500.
   const syncStore = createStore(resolveStoreDir());
-  // v2 (Neuaufbau): eigener SQLite-Speicher, träge angelegt.
+  // v2 (Neuaufbau): eigener SQLite-Speicher, träge angelegt, mit täglichem
+  // Aufräumen (Grabsteine nach 90 Tagen, alte jti-Einträge) — sonst wüchse
+  // der Speicher unbegrenzt und der Server hielte Historie für immer.
   let v2Store = null;
+  let v2Timer = null;
+  const getV2 = () => {
+    if (v2Store) return v2Store;
+    v2Store = createV2Store(join(resolveStoreDir(), 'v2.sqlite'));
+    const sweep = () => {
+      try {
+        v2Store.pruneJti(Math.floor(Date.now() / 1000) - 600);
+        const swept = v2Store.gcTombstones();
+        if (swept > 0) console.log(`daybook: ${swept} Grabsteine aufgeräumt`);
+      } catch (err) {
+        console.error('daybook: Aufräumen fehlgeschlagen', err);
+      }
+    };
+    v2Timer = setInterval(sweep, 24 * 3600 * 1000);
+    v2Timer.unref?.();
+    sweep();
+    return v2Store;
+  };
   void ensureDirs(resolveStoreDir()).catch((err) =>
     console.error('daybook: sync-data Verzeichnis nicht anlegbar', err),
   );
@@ -236,8 +256,8 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // der Account braucht Geräte-übergreifende Identität, nicht Browser-Sitzung.
     // Muss VOR dem Auth-Gate laufen: der Token ersetzt hier Cookie und Basic.
     if (requestUrl.pathname.startsWith('/sync/v2/')) {
-      v2Store ??= createV2Store(join(resolveStoreDir(), 'v2.sqlite'));
-      const handled = await handleV2(req, res, requestUrl.pathname, requestUrl.searchParams, v2Store);
+      const v2 = getV2();
+      const handled = await handleV2(req, res, requestUrl.pathname, requestUrl.searchParams, v2);
       if (handled) return;
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'unknown sync route' }));
