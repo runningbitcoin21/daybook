@@ -137,6 +137,23 @@ describe('Runde', () => {
     expect(res.pulled).toBe(1);
   });
 
+  it('Geteilter Cursor bleibt stehen, wenn Zeilen übersprungen wurden', async () => {
+    const { transport } = scripted({
+      pull: [{ rev: 1, changes: [] }],
+      pullShared: [
+        { rev: 5, changes: [{ id: 'a', stream: 'events', ref: 'c', updatedAt: 1 } as never] },
+        { rev: 5, changes: [{ id: 'a', stream: 'events', ref: 'c', updatedAt: 1 } as never] },
+      ],
+    });
+    // Erste Runde: apply wendet nichts an (Schlüssel fehlt) → Cursor bleibt 0.
+    await runRound(deps({ transport, shares: async () => [{ owner: 'b'.repeat(64), stream: 'c' }], apply: async () => 0 }));
+    const key = `daybook-v2:shared:${'b'.repeat(64)}:c:${PUB}`;
+    expect(localStorage.getItem(key)).toBeNull();
+    // Zweite Runde: apply greift → Cursor wandert.
+    await runRound(deps({ transport, shares: async () => [{ owner: 'b'.repeat(64), stream: 'c' }], apply: async (c) => c.length }));
+    expect(localStorage.getItem(key)).toBe('5');
+  });
+
   it('singleFlight lässt keinen zweiten Lauf parallel zu', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => {

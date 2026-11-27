@@ -322,6 +322,7 @@ export function useDaybook(): Daybook {
   );
   /** Sync v2: die Runde (Pull→Anwenden→Cursor→Push→nur Bestätigtes räumen). */
   useEffect(() => {
+    postDebug({ step: 'sync-guard', hasUser: Boolean(user), hasSigner: Boolean(user?.signer), vpsOn, ready });
     if (!user?.signer || !vpsOn || !ready) return;
     const transport = createTransport(user.signer as never);
     const kindRefresh: Record<SyncKind, () => Promise<void>> = {
@@ -348,11 +349,12 @@ export function useDaybook(): Daybook {
           pubkey: user.pubkey,
           signer: user.signer as never,
           transport,
-          apply: (changes) =>
+          apply: (changes, origin) =>
             applyChanges(changes, {
               pubkey: user.pubkey,
               accountKey: () => accountKey,
               notify: (kind) => void kindRefresh[kind](),
+              fromShared: origin === 'shared',
             }),
           collect: async () => {
             const out: Partial<Record<StreamName, SyncChange[]>> = {};
@@ -370,6 +372,7 @@ export function useDaybook(): Daybook {
             }
             return out;
           },
+          onSharedError: (message) => postDebug({ step: 'sync-shared-error', message }),
           shares: async () => {
             const listed = await transport.shares();
             // Server-Einladungen gehören in die Einladungsliste — damit hängt
@@ -394,7 +397,15 @@ export function useDaybook(): Daybook {
                 return extra.length ? [...prev, ...extra] : prev;
               });
             }
-            return listed.invites.filter((i) => i.status === 'accepted').map((i) => ({ owner: i.owner, stream: i.stream }));
+            const mine = listed.invites.filter((i) => i.status === 'accepted').map((i) => ({ owner: i.owner, stream: i.stream }));
+            // Gegenrichtung: was Gäste in MEINE Kalender schreiben, liegt in
+            // deren Konto — ohne diese Züge sähe ich es nie.
+            const guests = listed.granted
+              .filter((g) => g.status === 'accepted' && g.role === 'write')
+              .map((g) => ({ owner: g.recipient ?? '', stream: g.stream }))
+              .filter((g) => g.owner);
+            postDebug({ step: 'sync-shares', mine: mine.length, guests: guests.length });
+            return [...mine, ...guests];
           },
         });
         localStorage.setItem(markSlot, String(startedAt));
@@ -1927,6 +1938,7 @@ export function useDaybook(): Daybook {
             // dann, wenn die Nostr-Benachrichtigung verloren geht.
             const wrap = await withSignerTimeout(wrapKeyFor(user.signer as never, pubkey, key), 8_000, 'share-keywrap');
             const transport = createTransport(user.signer as never);
+    postDebug({ step: 'sync-effect', mounted: true, vpsOn, ready });
             await transport.share(pubkey, id, role, wrap);
             postDebug({ step: 'share', phase: 'v2-share-done', calendar: id.slice(0, 8) });
           } catch (err) {
@@ -2024,6 +2036,7 @@ export function useDaybook(): Daybook {
         void (async () => {
           try {
             const transport = createTransport(user.signer as never);
+    postDebug({ step: 'sync-effect', mounted: true, vpsOn, ready });
             await transport.decide(invite.sender, invite.calendarId, 'accepted');
             const listed = await transport.shares();
             const row = listed.invites.find((i) => i.owner === invite.sender && i.stream === invite.calendarId);
@@ -2074,6 +2087,7 @@ export function useDaybook(): Daybook {
           void (async () => {
             try {
               const transport = createTransport(user.signer as never);
+    postDebug({ step: 'sync-effect', mounted: true, vpsOn, ready });
               await transport.decide(invite.sender, invite.calendarId, 'accepted');
               // Schlüssel aus der Freigabe holen (der Wrap liegt am Server) und
               // den geteilten Stream sofort ACL-geprüft ziehen.

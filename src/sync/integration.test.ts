@@ -108,7 +108,11 @@ const depsFor = (dev: Device) => ({
   },
   shares: async () => {
     const listed = await dev.transport.shares();
-    return listed.invites.filter((i) => i.status === 'accepted').map((i) => ({ owner: i.owner, stream: i.stream }));
+    const mine = listed.invites.filter((i) => i.status === 'accepted').map((i) => ({ owner: i.owner, stream: i.stream }));
+    const guests = listed.granted
+      .filter((g) => g.status === 'accepted' && g.role === 'write' && g.recipient)
+      .map((g) => ({ owner: g.recipient as string, stream: g.stream }));
+    return [...mine, ...guests];
   },
   sleep: async () => {},
 });
@@ -288,6 +292,41 @@ describe('Zwei Geräte (Matrix)', () => {
 
     await b.transport.decide(a.pubkey, 'c1', 'declined');
     await expect(b.transport.pullShared(a.pubkey, 'c1', 0)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('Gast schreibt, Besitzer bekommt es (Gegenrichtung)', { timeout: 30_000 }, async () => {
+    const a = makeDevice('a');
+    switchTo(a);
+    await bootAccount(a);
+    await db.saveCalendar(cal('c1', 'Geteilt'));
+    await publishCalKey(a, 'c1', KEY);
+    await round(a);
+
+    const guestId = { sk: generateSecretKey() };
+    const b = makeDevice('b', guestId);
+    const wrap = await wrapKeyFor(a.signer, b.pubkey, KEY);
+    await a.transport.share(b.pubkey, 'c1', 'write', wrap);
+    switchTo(b);
+    await clearDb();
+    await bootAccount(b);
+    await b.transport.decide(a.pubkey, 'c1', 'accepted');
+    await acceptCalendarKey(b.pubkey, 'c1', b.signer, a.pubkey, wrap);
+    await round(b);
+
+    // B legt einen Termin an → landet in Bs Konto.
+    await db.saveManualEvent(ev('g1', 'c1', 'Vom Gast'));
+    expect((await round(b)).pushed).toBeGreaterThan(0);
+
+    // A zieht die Freigaben (granted) und damit Bs Stream. Der Schlüssel darf
+    // NUR in der Kalenderzeile liegen (wie in der App), nicht im Cache.
+    switchTo(a);
+    await clearDb();
+    localStorage.removeItem(`daybook-v2:calkey:${a.pubkey}:c1`);
+    const first = await round(a);
+    const second = await round(a);
+    void first;
+    void second;
+    expect((await db.loadManualEvents()).some((e) => e.title === 'Vom Gast')).toBe(true);
   });
 
   it('108-KB-Quelle kommt byte-gleich an', { timeout: 60_000 }, async () => {

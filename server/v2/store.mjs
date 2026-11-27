@@ -224,13 +224,20 @@ export function createV2Store(path, { now = () => Date.now() } = {}) {
       return { ok: true };
     },
 
-    /** ACL-Prüfung: darf `recipient` den Stream von `owner` lesen? */
-    access(owner, stream, recipient) {
-      const row = db
+    /** ACL: darf `reader` den Stream von `holder` lesen?
+     *  Zwei Richtungen: holder hat an reader freigegeben (reader ist Gast) ODER
+     *  reader hat an holder freigegeben (holder schreibt als Gast hinein) —
+     *  sonst sähe der Besitzer nie, was Gäste eintragen. */
+    access(holder, stream, reader) {
+      const asGuest = db
         .prepare('SELECT role, status FROM shares WHERE owner=? AND recipient=? AND stream=?')
-        .get(owner, recipient, stream);
-      if (!row || row.status !== 'accepted') return null;
-      return { role: row.role };
+        .get(holder, reader, stream);
+      if (asGuest && asGuest.status === 'accepted') return { role: asGuest.role };
+      const asHost = db
+        .prepare('SELECT role, status FROM shares WHERE owner=? AND recipient=? AND stream=?')
+        .get(reader, holder, stream);
+      if (asHost && asHost.status === 'accepted' && asHost.role === 'write') return { role: 'read' };
+      return null;
     },
 
     /** Für immer löschen (GC der Grabsteine). */

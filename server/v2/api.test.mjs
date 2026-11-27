@@ -217,6 +217,24 @@ describe('Freigaben (ACL)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('Gegenrichtung: der Besitzer darf die Schreibungen des Gastes lesen', async () => {
+    await call('a', 'POST', '/sync/v2/shares', { recipient: pubOf.b, stream: 'c1', role: 'write', wrap: 'w' });
+    await call('b', 'POST', '/sync/v2/shares/status', { owner: pubOf.a, stream: 'c1', status: 'accepted' });
+    // B schreibt in seinen Konto-Stream c1.
+    await call('b', 'POST', '/sync/v2/push', { changes: { events: [rec('e9', 'events', 'cte', 100, false, 'c1')] } });
+    // A liest Bs Stream c1 (früher: 403).
+    const res = await call('a', 'GET', `/sync/v2/shared?owner=${pubOf.b}&stream=c1&cursor=0`);
+    expect(res.status).toBe(200);
+    expect(res.body.changes.map((c) => c.id)).toEqual(['e9']);
+  });
+
+  it('Ohne Schreibrecht keine Gegenrichtung', async () => {
+    await call('a', 'POST', '/sync/v2/shares', { recipient: pubOf.b, stream: 'c1', role: 'read', wrap: 'w' });
+    await call('b', 'POST', '/sync/v2/shares/status', { owner: pubOf.a, stream: 'c1', status: 'accepted' });
+    const res = await call('a', 'GET', `/sync/v2/shared?owner=${pubOf.b}&stream=c1&cursor=0`);
+    expect(res.status).toBe(403);
+  });
+
   it('Der Besitzer sieht seine Freigaben', async () => {
     await call('a', 'POST', '/sync/v2/shares', { recipient: pubOf.b, stream: 'c1', role: 'read', wrap: 'w' });
     const res = await call('a', 'GET', '/sync/v2/shares');

@@ -7,7 +7,7 @@ import * as db from '@/lib/db';
 import type { Calendar, Contact, EventOverride, IcsSource, ManualEvent, Task } from '@/lib/types';
 import { open, seal } from './crypto';
 import type { Change, StreamName } from './transport';
-import { cachedCalendarKey } from './keys';
+import { cachedCalendarKey, rememberCalendarKey } from './keys';
 
 interface RowSpec<T> {
   stream: StreamName;
@@ -124,6 +124,22 @@ export interface ApplyDeps {
   accountKey: () => string;
   /** Meldet geänderte Kinds für die Anzeige. */
   notify: (kind: RowKind) => void;
+  /** true = Änderung kommt aus einem FREMDEN Konto (geteilter Stream). */
+  fromShared?: boolean;
+}
+
+/** Kalender-Schlüssel: Cache, sonst die lokale Kalenderzeile (der Besitzer
+ *  hält ihn dort — ohne diesen Fall blieben Gast-Schreibungen im eigenen
+ *  Kalender unlesbar). */
+async function keyForCalendar(pubkey: string, calendarId: string): Promise<string | undefined> {
+  const cached = cachedCalendarKey(pubkey, calendarId);
+  if (cached) return cached;
+  const row = (await db.loadCalendars()).find((c) => c.id === calendarId);
+  if (row?.key) {
+    rememberCalendarKey(pubkey, calendarId, row.key);
+    return row.key;
+  }
+  return undefined;
 }
 
 /** Server-Änderungen anwenden: keys zuerst (Schlüssel), dann LWW je Zeile. */
@@ -154,6 +170,11 @@ export async function applyChanges(changes: Change[], deps: ApplyDeps): Promise<
       // Lokal gewinnt nur, wenn die Löschung älter ist als die Zeile.
       const local = (await spec.load()).find((r) => spec.idOf(r) === change.id);
       if (local && spec.timeOf(local) > change.updatedAt) continue;
+      // Geteilter Stream: der Gast löscht nur SEINE Kopie. Sein Grabstein
+      // darf den eigenen Kalender des Besitzers nicht mitnehmen.
+      if (deps.fromShared && kind === 'calendars' && local && !('sharedFrom' in local && (local as { sharedFrom?: string }).sharedFrom)) {
+        continue;
+      }
       await spec.remove(change.id).catch(() => undefined);
       touched.add(kind);
       applied += 1;
@@ -163,7 +184,7 @@ export async function applyChanges(changes: Change[], deps: ApplyDeps): Promise<
     const key =
       kind === 'tasks' || kind === 'contacts'
         ? deps.accountKey()
-        : cachedCalendarKey(deps.pubkey, kind === 'calendars' ? change.id : change.ref);
+        : await keyForCalendar(deps.pubkey, kind === 'calendars' ? change.id : change.ref);
     if (!key) continue; // Schlüssel kommt in einer späteren Runde
     const row = await open<Record<string, unknown>>(key, change.env);
     if (!row) continue;

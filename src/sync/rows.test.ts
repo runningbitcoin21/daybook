@@ -79,6 +79,16 @@ describe('Anwenden (LWW + Grabsteine)', () => {
     expect((await db.loadCalendars())[0].name).toBe('Lokal neu');
   });
 
+  it('Geteilter Grabstein löscht nur die empfangene Kopie, nie den eigenen Kalender', async () => {
+    await db.saveCalendar(calendar('Mein eigener', 100) as never);
+    const sharedDeps = { ...deps, fromShared: true };
+    expect(await applyChanges([tombstoneChange('calendars', CAL_ID, CAL_ID)], sharedDeps)).toBe(0);
+    expect(await db.loadCalendars()).toHaveLength(1);
+    // Empfangene Kopie (sharedFrom gesetzt) wird dagegen gelöscht.
+    await db.saveCalendar({ ...calendar('Empfangen'), sharedFrom: 'b'.repeat(64) } as never);
+    expect(await applyChanges([{ ...tombstoneChange('calendars', CAL_ID, CAL_ID), updatedAt: 900 }], sharedDeps)).toBe(1);
+  });
+
   it('Grabstein löscht, ein neuerer lokaler Stand bleibt aber', async () => {
     await db.saveCalendar(calendar('Alt', 100) as never);
     expect(await applyChanges([tombstoneChange('calendars', CAL_ID, CAL_ID)], deps)).toBe(1);

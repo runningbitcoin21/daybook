@@ -163,6 +163,8 @@ export function createTransport(signer: TransportSigner) {
 
 export interface ShareRow {
   owner: string;
+  /** Nur in `granted`: an wen freigegeben wurde. */
+  recipient?: string;
   stream: string;
   role: 'read' | 'write';
   status: 'invited' | 'accepted' | 'declined';

@@ -19,7 +19,7 @@ export interface RoundDeps {
   pubkey: string;
   signer: Parameters<typeof createTransport>[0];
   /** Wendet Server-Änderungen an; Rückgabe = Anzahl. */
-  apply: (changes: Change[]) => Promise<number>;
+  apply: (changes: Change[], origin?: 'own' | 'shared') => Promise<number>;
   /** Was raus muss (dirty-Zeilen + Grabsteine). */
   collect: () => Promise<Partial<Record<StreamName, Change[]>>>;
   /** Geteilte Streams, die dieses Gerät lesen darf (owner+stream). */
@@ -27,6 +27,8 @@ export interface RoundDeps {
   transport?: Transport;
   /** Für Tests: Backoff-Verzögerung überspringen. */
   sleep?: (ms: number) => Promise<void>;
+  /** Fehler bei geteilten Zügen (Diagnose). */
+  onSharedError?: (message: string) => void;
 }
 
 export interface RoundResult {
@@ -60,7 +62,7 @@ export async function runRound(deps: RoundDeps): Promise<RoundResult> {
         throw err;
       }
     }
-    const appliedIncoming = await deps.apply(pulled.changes);
+    const appliedIncoming = await deps.apply(pulled.changes, 'own');
     setCursor(deps.pubkey, pulled.rev);
 
     // 6: Freigaben — nur angenommene, ACL-geprüft, je Stream eigener Cursor.
@@ -72,12 +74,19 @@ export async function runRound(deps: RoundDeps): Promise<RoundResult> {
         const since = Number(localStorage.getItem(`daybook-v2:${cursorKey}:${deps.pubkey}`) ?? 0);
         try {
           const shared = await transport.pullShared(owner, stream, since);
-          sharedApplied += await deps.apply(shared.changes);
-          localStorage.setItem(`daybook-v2:${cursorKey}:${deps.pubkey}`, String(shared.rev));
+          const appliedShared = await deps.apply(shared.changes, 'shared');
+          sharedApplied += appliedShared;
+          // Cursor nur setzen, wenn alles anwendbar war — sonst blieben
+          // übersprungene Zeilen (fehlender Schlüssel) für immer liegen.
+          if (appliedShared >= shared.changes.length) {
+            localStorage.setItem(`daybook-v2:${cursorKey}:${deps.pubkey}`, String(shared.rev));
+          }
         } catch (err) {
           if (err instanceof SyncHttpError && err.status === 409) {
             localStorage.setItem(`daybook-v2:${cursorKey}:${deps.pubkey}`, '0');
           }
+          (deps.onSharedError ??= undefined)?.(String(err));
+          console.warn('daybook: geteilter Zug fehlgeschlagen', owner.slice(0, 8), stream, err);
         }
       }
     }
