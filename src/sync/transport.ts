@@ -150,7 +150,7 @@ export function createTransport(signer: TransportSigner) {
       for (const [stream, list] of Object.entries(changes)) {
         if (list) wire[stream] = list.map(toWire);
       }
-      return request<{ rev: number; applied: string[]; quota?: boolean }>(signer, 'POST', '/push', { cursor, changes: wire });
+      return request<{ rev: number; applied: string[]; kept?: string[]; quota?: boolean }>(signer, 'POST', '/push', { cursor, changes: wire });
     },
     shares: () => request<{ invites: ShareRow[]; granted: ShareRow[] }>(signer, 'GET', '/shares'),
     share: (recipient: string, stream: string, role: 'read' | 'write', wrap: string) =>

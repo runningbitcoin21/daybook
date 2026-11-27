@@ -150,6 +150,14 @@ describe('Push/Pull', () => {
     expect(pull.body.changes[0].ct).toBe('neu');
   });
 
+  it('Bereits vorhandener Stand wird als `kept` quittiert (kein Dauerfeuer)', async () => {
+    await call('a', 'POST', '/sync/v2/push', { changes: { tasks: [rec('t1', 'tasks', 'ct1', 100)] } });
+    const again = await call('a', 'POST', '/sync/v2/push', { changes: { tasks: [rec('t1', 'tasks', 'ct1', 100)] } });
+    expect(again.status).toBe(200);
+    expect(again.body.applied).toEqual([]);
+    expect(again.body.kept).toEqual(['t1']);
+  });
+
   it('Grabstein schlägt die ältere Zeile und trägt keinen ct', async () => {
     await call('a', 'POST', '/sync/v2/push', { changes: { tasks: [rec('t1', 'tasks', 'ct1', 100)] } });
     const push = await call('a', 'POST', '/sync/v2/push', { changes: { tasks: [rec('t1', 'tasks', '', 200, true)] } });

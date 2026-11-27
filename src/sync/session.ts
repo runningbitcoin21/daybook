@@ -105,9 +105,10 @@ export async function runRound(deps: RoundDeps): Promise<RoundResult> {
     if (hasChanges) {
       const result = await transport.push(pulled.rev, collected);
       pushed = result.applied.length;
+      const kept = result.kept ?? [];
       quota = result.quota === true;
       const confirmed: { id: string; stream: StreamName; updatedAt: number }[] = [];
-      for (const id of result.applied) {
+      for (const id of [...result.applied, ...kept]) {
         const hit = Object.entries(collected).find(([, list]) => list?.some((c) => c.id === id));
         const change = hit?.[1]?.find((c) => c.id === id);
         if (hit && change) {

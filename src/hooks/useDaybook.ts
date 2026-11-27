@@ -356,8 +356,8 @@ export function useDaybook(): Daybook {
               notify: (kind) => void kindRefresh[kind](),
               fromShared: origin === 'shared',
             }),
-          collect: () =>
-            collectDirty({
+          collect: async () => {
+            const out = await collectDirty({
               pubkey: user.pubkey,
               signer: user.signer as never,
               accountKey,
@@ -365,7 +365,10 @@ export function useDaybook(): Daybook {
               pullKeys,
               keyResolver: (calendarId) =>
                 ensureSyncKey(user.pubkey, calendarId, accountKey, transport, pullKeys).catch(() => null),
-            }),
+            });
+            postDebug({ step: 'sync-collect', sizes: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v?.length ?? 0])) });
+            return out;
+          },
           onApplied: (ids) => {
             const kindOf = new Map(ROW_KINDS.map((k) => [SPECS[k].stream, k]));
             markSent(

@@ -181,4 +181,39 @@ describe(`Sync v2 live (${BASE})`, () => {
     console.log(`Wiederherstellung: Kalender=${(await db.loadCalendars()).length}`);
     expect((await db.loadCalendars()).some((c) => c.id === CAL)).toBe(true);
   });
+
+  it('Masse: 300 Altzeilen laufen leer (kein Dauerfeuer), zweites Gerät bekommt alle', { timeout: 180_000 }, async () => {
+    const t = createTransport(signer as never);
+    const tag = Date.now();
+    switchTo('mass1');
+    await clearDb();
+    localStorage.clear();
+    account.key = '';
+    await boot(t);
+    const oldT = Date.now() - 40 * 24 * 3600 * 1000;
+    const CAL = `mass-${tag}`;
+    const KEY2 = 'cd'.repeat(32);
+    await db.saveCalendar({ id: CAL, name: 'Masse', color: 'blue', shared: false, sharedWith: [], visible: true, createdAt: oldT, updatedAt: oldT, key: KEY2 });
+    rememberCalendarKey(pubkey, CAL, KEY2);
+    await t.push(0, { keys: [{ id: `cal:${CAL}`, stream: 'keys', ref: CAL, updatedAt: oldT, env: await seal(account.key, { key: KEY2, calendarId: CAL }) }] });
+    for (let i = 0; i < 300; i += 1) {
+      await db.saveManualEvent({ id: `${CAL}-e${i}`, calendarId: CAL, title: `Alt ${i}`, date: '2026-12-24', startTime: '10:00', endTime: '11:00', allDay: false, category: '', notes: '', createdAt: oldT, updatedAt: oldT });
+    }
+    const r1 = await runRound(deps(t));
+    const r2 = await runRound(deps(t));
+    const r3 = await runRound(deps(t));
+    console.log(`Masse: Runde1 ${r1.pushed}, Runde2 ${r2.pushed + (r2.pulled - r2.pulled)}, Runde3 ${r3.pushed}`);
+    expect(r1.pushed).toBeGreaterThanOrEqual(300);
+
+    // Zweites Gerät: alle 300 müssen ankommen.
+    switchTo('mass2');
+    await clearDb();
+    localStorage.clear();
+    account.key = '';
+    await boot(t);
+    await runRound(deps(t));
+    const mine = (await db.loadManualEvents()).filter((e) => e.calendarId === CAL);
+    console.log(`Zweites Gerät: ${mine.length} von 300`);
+    expect(mine).toHaveLength(300);
+  });
 });

@@ -129,6 +129,7 @@ export function createV2Store(path, { now = () => Date.now() } = {}) {
       if (!changes || typeof changes !== 'object') throw new SyncError(400, 'missing changes');
       const acc = account(pubkey);
       const applied = [];
+      const kept = [];
       let used = acc.used_bytes;
       let rev = acc.rev;
       let rejectedQuota = false;
@@ -142,7 +143,12 @@ export function createV2Store(path, { now = () => Date.now() } = {}) {
             const existing = db
               .prepare('SELECT updated_at, ct FROM records WHERE account = ? AND stream = ? AND id = ?')
               .get(pubkey, stream, rec.id);
-            if (existing && existing.updated_at >= rec.updatedAt) continue;
+            if (existing && existing.updated_at >= rec.updatedAt) {
+              // Der Server hat diesen Stand schon (oder einen neueren) — das
+              // muss der Client erfahren, sonst schickt er ihn ewig neu.
+              kept.push(rec.id);
+              continue;
+            }
             const size = rec.ct.length;
             const previous = existing ? existing.ct.length : 0;
             if (used - previous + size > QUOTA_BYTES) {
@@ -167,8 +173,8 @@ export function createV2Store(path, { now = () => Date.now() } = {}) {
         db.exec('ROLLBACK');
         throw err;
       }
-      if (rejectedQuota) return { rev, applied, quota: true };
-      return { rev, applied };
+      if (rejectedQuota) return { rev, applied, kept, quota: true };
+      return { rev, applied, kept };
     },
 
     /** Delta seit Cursor. Cursor hinter dem Stand → 409. */

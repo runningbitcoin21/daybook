@@ -17,7 +17,7 @@ export declare function createV2Store(
   pruneJti(olderThan: number): void;
   revOf(pubkey: string): number;
   usedBytes(pubkey: string): number;
-  push(pubkey: string, changes: Record<string, V2Record[]>): { rev: number; applied: string[]; quota?: boolean };
+  push(pubkey: string, changes: Record<string, V2Record[]>): { rev: number; applied: string[]; kept: string[]; quota?: boolean };
   pull(pubkey: string, cursor: number, filter?: { ref?: string }): { rev: number; changes: V2Record[] };
   share(owner: string, recipient: string, stream: string, role: string, wrap: string): { ok: true };
   sharesFor(recipient: string): unknown[];

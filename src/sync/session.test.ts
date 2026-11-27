@@ -91,6 +91,15 @@ describe('Runde', () => {
     expect(res.pulled).toBe(1);
   });
 
+  it('Vom Server gehaltene (kept) Ids zählen als bestätigt', async () => {
+    enqueue(PUB, change('t1'));
+    const applied: string[] = [];
+    const { transport } = scripted({ push: [{ rev: 5, applied: [], kept: ['t1'] }] });
+    await runRound(deps({ transport, onApplied: (ids) => applied.push(...ids.map((i) => i.id)) }));
+    expect(applied).toContain('t1');
+    expect(getOutbox(PUB)).toHaveLength(0);
+  });
+
   it('Outbox: nur bestätigte Ids werden entfernt', async () => {
     enqueue(PUB, change('t1'));
     enqueue(PUB, change('t2'));
