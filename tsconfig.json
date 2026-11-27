@@ -16,6 +16,7 @@
 
     /* Linting */
     "strict": true,
+    "types": ["node", "vite/client"],
 
     /* Incremental compilation for faster re-runs of `tsc --noEmit` */
     "incremental": true,
@@ -25,5 +26,5 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "scripts/**/*.ts"]
+  "include": ["src"]
 }

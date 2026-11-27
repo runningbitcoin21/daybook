@@ -23,6 +23,8 @@ export default defineConfig(() => ({
       '**/dist/**',
       '**/{vite,eslint}.config.*',
       '.agents/**',
+      'legacy/**',
+      'legacy-scripts/**',
     ],
     onConsoleLog(log) {
       return !log.includes("React Router Future Flag Warning");

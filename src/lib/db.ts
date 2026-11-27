@@ -1,339 +1,108 @@
-// Local persistence via IndexedDB. When IndexedDB is unavailable (jsdom test
-// environment), an in-memory fallback keeps the app functional.
-import type {
-  Calendar,
-  CalendarInvite,
-  Contact,
-  EventOverride,
-  IcsSource,
-  ManualEvent,
-  ResetJob,
-  Task,
-} from './types';
-import type { OutboxEntry } from './nostr/outbox';
+// Lokale Datenbank (v4). Zwei Stores: `rows` (Kalender, Termine, Aufgaben)
+// und `meta` (Konto, Cursor, bestätigte Stände). Schlüssel ist `[kind, id]`.
 
-const DB_NAME = 'daybook';
-// v4 adds the calendars store (multi-calendar model), v5 the eventOverrides
-// store (local edits/tombstones on imported occurrences), v6 the outbox store
-// (queued encrypted publishes), v7 the invites store (received gift wraps the
-// user has not answered yet), v8 the resetJobs store (unfinished "republish the
-// calendar" runs, resumed on the next start); the upgrade path only ever
-// creates what is missing, so existing task/source/contact/event data survives
-// untouched.
-const DB_VERSION = 8;
-const TASK_STORE = 'tasks';
-const SOURCE_STORE = 'sources';
-const CONTACT_STORE = 'contacts';
-const EVENT_STORE = 'events';
-const CALENDAR_STORE = 'calendars';
-const OVERRIDE_STORE = 'eventOverrides';
-const OUTBOX_STORE = 'outbox';
-const INVITE_STORE = 'invites';
-const RESET_JOB_STORE = 'resetJobs';
+export type Kind = 'calendars' | 'events' | 'tasks' | 'keys';
 
-const memTasks = new Map<string, Task>();
-const memSources = new Map<string, IcsSource>();
-const memContacts = new Map<string, Contact>();
-const memEvents = new Map<string, ManualEvent>();
-const memCalendars = new Map<string, Calendar>();
-const memOverrides = new Map<string, EventOverride>();
-const memOutbox = new Map<string, OutboxEntry>();
-const memInvites = new Map<string, CalendarInvite>();
-const memResetJobs = new Map<string, ResetJob>();
-
-
-function hasIdb(): boolean {
-  return typeof indexedDB !== 'undefined';
+export interface Row {
+  kind: Kind;
+  id: string;
+  /** Kalender-Zuordnung (bei Terminen/Aufgaben). */
+  ref: string;
+  /** Entschlüsselte Nutzlast. */
+  data: Record<string, unknown>;
+  updatedAt: number;
 }
 
-let dbPromise: Promise<IDBDatabase> | null = null;
+const DB_NAME = 'daybook4';
+const VERSION = 1;
+
+let handle: Promise<IDBDatabase> | null = null;
+export const MEMORY = typeof indexedDB === 'undefined';
+const memRows = new Map<string, Row>();
+const memMeta = new Map<string, unknown>();
+const memKey = (kind: string, id: string) => `${kind}\u0000${id}`;
 
 function openDb(): Promise<IDBDatabase> {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(TASK_STORE)) {
-          db.createObjectStore(TASK_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(SOURCE_STORE)) {
-          db.createObjectStore(SOURCE_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(CONTACT_STORE)) {
-          db.createObjectStore(CONTACT_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(EVENT_STORE)) {
-          db.createObjectStore(EVENT_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(CALENDAR_STORE)) {
-          db.createObjectStore(CALENDAR_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(OVERRIDE_STORE)) {
-          db.createObjectStore(OVERRIDE_STORE, { keyPath: 'key' });
-        }
-        if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
-          db.createObjectStore(OUTBOX_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(INVITE_STORE)) {
-          db.createObjectStore(INVITE_STORE, { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains(RESET_JOB_STORE)) {
-          db.createObjectStore(RESET_JOB_STORE, { keyPath: 'id' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('IndexedDB konnte nicht geöffnet werden'));
-    });
-  }
-  return dbPromise;
+  if (handle) return handle;
+  handle = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('rows')) db.createObjectStore('rows', { keyPath: ['kind', 'id'] });
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return handle;
 }
 
-function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
+async function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await openDb();
   return new Promise((resolve, reject) => {
+    const t = db.transaction(store, mode);
+    const req = run(t.objectStore(store));
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB-Fehler'));
+    req.onerror = () => reject(req.error);
   });
 }
 
-async function put(
-  store: string,
-  value:
-    | Task
-    | IcsSource
-    | Contact
-    | ManualEvent
-    | Calendar
-    | CalendarInvite
-    | EventOverride
-    | OutboxEntry
-    | ResetJob,
-): Promise<void> {
-  const db = await openDb();
-  await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).put(value));
-}
-
-async function del(store: string, id: string): Promise<void> {
-  const db = await openDb();
-  await requestAsPromise(db.transaction(store, 'readwrite').objectStore(store).delete(id));
-}
-
-async function getAll<T>(store: string): Promise<T[]> {
-  const db = await openDb();
-  return requestAsPromise<T[]>(db.transaction(store).objectStore(store).getAll());
-}
-
-// --- Tasks -----------------------------------------------------------------
-
-export async function loadTasks(): Promise<Task[]> {
-  if (!hasIdb()) return [...memTasks.values()];
-  return getAll<Task>(TASK_STORE);
-}
-
-export async function saveTask(task: Task): Promise<void> {
-  if (!hasIdb()) {
-    memTasks.set(task.id, task);
+export async function putRow(row: Row): Promise<void> {
+  if (MEMORY) {
+    memRows.set(memKey(row.kind, row.id), row);
     return;
   }
-  await put(TASK_STORE, task);
+  await tx('rows', 'readwrite', (s) => s.put(row) as IDBRequest<unknown>);
 }
 
-export async function deleteTask(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memTasks.delete(id);
+export async function deleteRow(kind: Kind, id: string): Promise<void> {
+  if (MEMORY) {
+    memRows.delete(memKey(kind, id));
     return;
   }
-  await del(TASK_STORE, id);
+  await tx('rows', 'readwrite', (s) => s.delete([kind, id]) as IDBRequest<unknown>);
 }
 
-// --- ICS sources -------------------------------------------------------------
-
-export async function loadSources(): Promise<IcsSource[]> {
-  if (!hasIdb()) return [...memSources.values()];
-  return getAll<IcsSource>(SOURCE_STORE);
+export async function getRow(kind: Kind, id: string): Promise<Row | undefined> {
+  if (MEMORY) return memRows.get(memKey(kind, id));
+  return tx('rows', 'readonly', (s) => s.get([kind, id]));
 }
 
-export async function saveSource(source: IcsSource): Promise<void> {
-  if (!hasIdb()) {
-    memSources.set(source.id, source);
+export async function allRows(kind?: Kind): Promise<Row[]> {
+  if (MEMORY) {
+    const rows = [...memRows.values()];
+    return kind ? rows.filter((r) => r.kind === kind) : rows;
+  }
+  const rows = await tx<Row[]>('rows', 'readonly', (s) => s.getAll() as IDBRequest<Row[]>);
+  return kind ? rows.filter((r) => r.kind === kind) : rows;
+}
+
+/** Nur für Tests: Speicher-Fallback wirklich leeren (Gerätewechsel). */
+export function resetMemory(): void {
+  memRows.clear();
+  memMeta.clear();
+}
+
+export async function clearAll(): Promise<void> {
+  if (MEMORY) {
+    memRows.clear();
+    memMeta.clear();
     return;
   }
-  await put(SOURCE_STORE, source);
+  await tx('rows', 'readwrite', (s) => s.clear() as IDBRequest<unknown>);
+  await tx('meta', 'readwrite', (s) => s.clear() as IDBRequest<unknown>);
 }
 
-export async function deleteSource(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memSources.delete(id);
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  if (MEMORY) return memMeta.get(key) as T | undefined;
+  const row = await tx<{ key: string; value: T } | undefined>('meta', 'readonly', (s) => s.get(key));
+  return row?.value;
+}
+
+export async function setMeta(key: string, value: unknown): Promise<void> {
+  if (MEMORY) {
+    memMeta.set(key, value);
     return;
   }
-  await del(SOURCE_STORE, id);
-}
-
-// --- Contacts ----------------------------------------------------------------
-
-async function allContacts(): Promise<Contact[]> {
-  if (!hasIdb()) return [...memContacts.values()];
-  return getAll<Contact>(CONTACT_STORE);
-}
-
-/** Contacts, sorted by name (German collation). */
-export async function loadContacts(): Promise<Contact[]> {
-  const contacts = await allContacts();
-  return contacts.sort((a, b) => a.name.localeCompare(b.name, 'de'));
-}
-
-export async function saveContact(contact: Contact): Promise<void> {
-  if (!hasIdb()) {
-    memContacts.set(contact.id, contact);
-    return;
-  }
-  await put(CONTACT_STORE, contact);
-}
-
-export async function deleteContact(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memContacts.delete(id);
-    return;
-  }
-  await del(CONTACT_STORE, id);
-}
-
-// --- Manual events -----------------------------------------------------------
-
-export async function loadManualEvents(): Promise<ManualEvent[]> {
-  if (!hasIdb()) return [...memEvents.values()];
-  return getAll<ManualEvent>(EVENT_STORE);
-}
-
-export async function saveManualEvent(event: ManualEvent): Promise<void> {
-  if (!hasIdb()) {
-    memEvents.set(event.id, event);
-    return;
-  }
-  await put(EVENT_STORE, event);
-}
-
-export async function deleteManualEvent(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memEvents.delete(id);
-    return;
-  }
-  await del(EVENT_STORE, id);
-}
-
-// --- Calendars ---------------------------------------------------------------
-
-export async function loadCalendars(): Promise<Calendar[]> {
-  if (!hasIdb()) return [...memCalendars.values()];
-  return getAll<Calendar>(CALENDAR_STORE);
-}
-
-export async function saveCalendar(calendar: Calendar): Promise<void> {
-  if (!hasIdb()) {
-    memCalendars.set(calendar.id, calendar);
-    return;
-  }
-  await put(CALENDAR_STORE, calendar);
-}
-
-export async function deleteCalendar(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memCalendars.delete(id);
-    return;
-  }
-  await del(CALENDAR_STORE, id);
-}
-
-// --- Event overrides (local edits/tombstones on imported occurrences) --------
-
-export async function loadEventOverrides(): Promise<EventOverride[]> {
-  if (!hasIdb()) return [...memOverrides.values()];
-  return getAll<EventOverride>(OVERRIDE_STORE);
-}
-
-export async function saveEventOverride(override: EventOverride): Promise<void> {
-  if (!hasIdb()) {
-    memOverrides.set(override.key, override);
-    return;
-  }
-  await put(OVERRIDE_STORE, override);
-}
-
-export async function deleteEventOverride(key: string): Promise<void> {
-  if (!hasIdb()) {
-    memOverrides.delete(key);
-    return;
-  }
-  await del(OVERRIDE_STORE, key);
-}
-
-// --- Outbox (queued encrypted publishes) -------------------------------------
-
-export async function loadOutbox(): Promise<OutboxEntry[]> {
-  if (!hasIdb()) return [...memOutbox.values()];
-  return getAll<OutboxEntry>(OUTBOX_STORE);
-}
-
-export async function saveOutboxEntry(entry: OutboxEntry): Promise<void> {
-  if (!hasIdb()) {
-    memOutbox.set(entry.id, entry);
-    return;
-  }
-  await put(OUTBOX_STORE, entry);
-}
-
-export async function deleteOutboxEntry(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memOutbox.delete(id);
-    return;
-  }
-  await del(OUTBOX_STORE, id);
-}
-
-// --- Received invites (unanswered gift wraps) ---------------------------------
-
-/** Open invites, newest first. */
-export async function loadInvites(): Promise<CalendarInvite[]> {
-  const invites = hasIdb() ? await getAll<CalendarInvite>(INVITE_STORE) : [...memInvites.values()];
-  return invites.sort((a, b) => b.createdAt - a.createdAt);
-}
-
-export async function saveInvite(invite: CalendarInvite): Promise<void> {
-  if (!hasIdb()) {
-    memInvites.set(invite.id, invite);
-    return;
-  }
-  await put(INVITE_STORE, invite);
-}
-
-export async function deleteInvite(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memInvites.delete(id);
-    return;
-  }
-  await del(INVITE_STORE, id);
-}
-
-// --- Unfinished reset runs ---------------------------------------------------
-
-/** Runs that still have to reach a relay, oldest first. */
-export async function loadResetJobs(): Promise<ResetJob[]> {
-  const jobs = hasIdb() ? await getAll<ResetJob>(RESET_JOB_STORE) : [...memResetJobs.values()];
-  return jobs.sort((a, b) => a.createdAt - b.createdAt);
-}
-
-export async function saveResetJob(job: ResetJob): Promise<void> {
-  if (!hasIdb()) {
-    memResetJobs.set(job.id, job);
-    return;
-  }
-  await put(RESET_JOB_STORE, job);
-}
-
-export async function deleteResetJob(id: string): Promise<void> {
-  if (!hasIdb()) {
-    memResetJobs.delete(id);
-    return;
-  }
-  await del(RESET_JOB_STORE, id);
+  await tx('meta', 'readwrite', (s) => s.put({ key, value }) as IDBRequest<unknown>);
 }

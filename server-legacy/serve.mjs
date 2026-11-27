@@ -14,6 +14,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { handleSyncRequest } from './sync-api.mjs';
 import { handleV2 } from './v2/api.mjs';
+import { handle as handleV4 } from '../server-v4/api.mjs';
+import { createStore as createV4Store } from '../server-v4/store.mjs';
 import { createV2Store } from './v2/store.mjs';
 import { createStore, ensureDirs, resolveStoreDir } from './sync-store.mjs';
 
@@ -129,6 +131,7 @@ export function createApp({ user, pass, secret, dist = DIST }) {
   // Aufräumen (Grabsteine nach 90 Tagen, alte jti-Einträge) — sonst wüchse
   // der Speicher unbegrenzt und der Server hielte Historie für immer.
   let v2Store = null;
+  let v4Store = null;
   let v2Timer = null;
   const getV2 = () => {
     if (v2Store) return v2Store;
@@ -255,6 +258,14 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // NIP-98-Token (der Nostr-pubkey IST der Account), NICHT per Cookie/Basic —
     // der Account braucht Geräte-übergreifende Identität, nicht Browser-Sitzung.
     // Muss VOR dem Auth-Gate laufen: der Token ersetzt hier Cookie und Basic.
+    if (requestUrl.pathname.startsWith('/api/v1/')) {
+      v4Store ??= createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
+      const handled4 = await handleV4(req, res, requestUrl.pathname, requestUrl.searchParams, v4Store);
+      if (handled4) return;
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'unknown api route' }));
+    }
+
     if (requestUrl.pathname.startsWith('/sync/v2/')) {
       const v2 = getV2();
       const handled = await handleV2(req, res, requestUrl.pathname, requestUrl.searchParams, v2);

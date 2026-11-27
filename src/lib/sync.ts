@@ -1,0 +1,308 @@
+// Netz + Runde (v4). Eine Runde: Pull seit Cursor → anwenden → Cursor →
+// alle unbestätigten Zeilen pushen → nur Bestätigtes als gesendet merken.
+// Der Server sieht nur Chiffrat; Zeitstempel sind Client-Sache (LWW).
+import { open, seal, unwrapKey, wrapKey, type Identity, type Sealed } from './crypto';
+import { allRows, deleteRow, getMeta, putRow, setMeta, type Kind, type Row } from './db';
+
+const BASE = '/api/v1';
+const SENT = 'sent';
+const TOMBS = 'tombs';
+const FOREIGN = 'foreign';
+
+async function foreignIds(): Promise<Record<string, true>> {
+  return (await getMeta<Record<string, true>>(FOREIGN)) ?? {};
+}
+
+async function markForeign(id: string): Promise<void> {
+  await setMeta(FOREIGN, { ...(await foreignIds()), [id]: true });
+}
+
+export async function queueTombstone(kind: Kind, id: string, ref: string): Promise<void> {
+  const list = (await getMeta<{ kind: Kind; id: string; ref: string; at: number }[]>(TOMBS)) ?? [];
+  const rows = await allRows();
+  const local = rows.find((r) => r.kind === kind && r.id === id);
+  // Immer echt neuer als die Zeile — sonst kann LWW den Grabstein abweisen.
+  const at = Math.max(Date.now(), (local?.updatedAt ?? 0) + 1);
+  list.push({ kind, id, ref, at });
+  await setMeta(TOMBS, list);
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+function token(): string {
+  return localStorage.getItem('daybook4:token') ?? '';
+}
+
+export function saveToken(value: string): void {
+  localStorage.setItem('daybook4:token', value);
+}
+
+export function forgetToken(): void {
+  localStorage.removeItem('daybook4:token');
+}
+
+async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+  const raw = body === undefined ? '' : JSON.stringify(body);
+  const url = new URL(`${BASE}${path}`, location.href);
+  url.username = '';
+  url.password = '';
+  const res = await fetch(url.toString(), {
+    method,
+    headers: { ...(raw ? { 'Content-Type': 'application/json' } : {}), ...(token() ? { Authorization: `Bearer ${token()}` } : {}) },
+    body: raw || undefined,
+  });
+  let payload: unknown = null;
+  try {
+    payload = await res.json();
+  } catch {
+    /* leer */
+  }
+  if (!res.ok) throw new ApiError(res.status, (payload as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
+  return payload as T;
+}
+
+export async function register(identity: Identity): Promise<void> {
+  const res = await call<{ token: string }>('POST', '/register', { accountId: identity.accountId, verifier: identity.verifier });
+  saveToken(res.token);
+}
+
+export async function login(identity: Identity): Promise<void> {
+  const res = await call<{ token: string }>('POST', '/login', { accountId: identity.accountId, verifier: identity.verifier });
+  saveToken(res.token);
+}
+
+// ---------------------------------------------------------------------------
+// Schlüssel: Kalender-Schlüssel liegen verpackt im Store `meta`.
+// ---------------------------------------------------------------------------
+
+const keySlot = (calendarId: string) => `key:${calendarId}`;
+
+export async function rememberKey(identity: Identity, calendarId: string, sealed: Sealed): Promise<void> {
+  await setMeta(keySlot(calendarId), sealed);
+}
+
+export async function getKey(identity: Identity, calendarId: string): Promise<CryptoKey | undefined> {
+  const sealed = await getMeta<Sealed>(keySlot(calendarId));
+  if (!sealed) return undefined;
+  const raw = await unwrapKey(identity.master, sealed);
+  if (!raw) return undefined;
+  const { importKey } = await import('./crypto');
+  return importKey(raw);
+}
+
+// ---------------------------------------------------------------------------
+// Runde
+// ---------------------------------------------------------------------------
+
+type Change = { stream: Kind; id: string; ref: string; updatedAt: number; deleted?: boolean; ct?: string; nonce?: string };
+
+const sentKey = (kind: Kind, id: string) => `${kind}:${id}`;
+
+async function loadSent(): Promise<Record<string, number>> {
+  return (await getMeta<Record<string, number>>(SENT)) ?? {};
+}
+
+async function markSent(entries: { id: string; kind: Kind; changedAt: number }[]): Promise<void> {
+  const map = await loadSent();
+  for (const e of entries) map[sentKey(e.kind, e.id)] = e.changedAt;
+  await setMeta(SENT, map);
+}
+
+export interface RoundResult {
+  pulled: number;
+  pushed: number;
+}
+
+/** Eine Runde. `identity` liefert den Masterschlüssel zum Ver-/Entschlüsseln. */
+export async function round(identity: Identity): Promise<RoundResult> {
+  let pulled = 0;
+  const cursor = (await getMeta<number>('cursor')) ?? 0;
+  let data: { rev: number; changes: Change[] };
+  try {
+    data = await call('GET', `/pull?cursor=${cursor}`);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) {
+      await setMeta('cursor', 0);
+      data = await call('GET', '/pull?cursor=0');
+    } else {
+      throw err;
+    }
+  }
+
+  // Anwenden: LWW je Zeile, Grabsteine löschen. Schlüssel zuerst besorgen.
+  for (const change of data.changes) {
+    if (change.deleted) {
+      const rows = await allRows(change.stream);
+      const local = rows.find((r) => r.id === change.id);
+      if (local && local.updatedAt > change.updatedAt) continue;
+      await deleteRow(change.stream, change.id);
+      pulled += 1;
+      continue;
+    }
+    if (change.stream === 'keys') {
+      const payload = await open<{ sealed: Sealed }>(identity.master, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
+      if (payload?.sealed) await setMeta(keySlot(change.ref), payload.sealed);
+      pulled += 1;
+      continue;
+    }
+    const key = change.stream === 'tasks' ? identity.master : await getKey(identity, change.ref || change.id);
+    const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
+    if (!row) continue;
+    const rows = await allRows(change.stream);
+    const local = rows.find((r) => r.id === change.id);
+    if (local && local.updatedAt > change.updatedAt) continue;
+    await putRow({
+      kind: change.stream,
+      id: change.id,
+      ref: change.stream === 'calendars' ? change.id : change.ref,
+      data: row,
+      updatedAt: change.updatedAt,
+    });
+    pulled += 1;
+  }
+  await setMeta('cursor', data.rev);
+
+  // Senden: alles, was nicht bestätigt ist — erst Grabsteine.
+  const sent = await loadSent();
+  const changes: Record<string, Change[]> = {};
+  const tombs = (await getMeta<{ kind: Kind; id: string; ref: string; at: number }[]>(TOMBS)) ?? [];
+  for (const stone of tombs) {
+    (changes[stone.kind] ??= []).push({ stream: stone.kind, id: stone.id, ref: stone.ref, updatedAt: stone.at, deleted: true, ct: '', nonce: '' });
+  }
+  const tombIds = new Set(tombs.map((t) => `${t.kind}:${t.id}`));
+
+  for (const row of await allRows()) {
+    if (tombIds.has(`${row.kind}:${row.id}`)) continue;
+    // Empfangene Kopien gehören dem fremden Konto — nicht doppelt senden.
+    if ((await foreignIds())[row.id]) continue;
+    const known = sent[sentKey(row.kind, row.id)];
+    if (known !== undefined && known >= row.updatedAt) continue;
+    const master = row.kind === 'tasks' || row.kind === 'keys';
+    const key = master ? identity.master : await getKey(identity, row.kind === 'calendars' ? row.id : row.ref);
+    if (!key) continue;
+    const sealed = await seal(key, row.data);
+    (changes[row.kind] ??= []).push({
+      stream: row.kind,
+      id: row.id,
+      ref: row.kind === 'calendars' ? row.id : row.ref,
+      updatedAt: row.updatedAt,
+      ct: sealed.ct,
+      nonce: sealed.nonce,
+    });
+  }
+
+  let pushed = 0;
+  if (Object.keys(changes).length > 0) {
+    const res = await call<{ rev: number; applied: string[]; kept: string[] }>('POST', '/push', { cursor: data.rev, changes });
+    pushed = res.applied.length;
+    const confirmed: { id: string; kind: Kind; changedAt: number }[] = [];
+    for (const id of [...res.applied, ...res.kept]) {
+      const hit = Object.entries(changes).find(([, list]) => list.some((c) => c.id === id));
+      const change = hit?.[1].find((c) => c.id === id);
+      if (hit && change) confirmed.push({ id, kind: hit[0] as Kind, changedAt: change.updatedAt });
+    }
+    await markSent(confirmed);
+    const done = new Set(confirmed.map((c) => `${c.kind}:${c.id}`));
+    const left = (await getMeta<{ kind: Kind; id: string; ref: string; at: number }[]>(TOMBS)) ?? [];
+    const rest = left.filter((t) => !done.has(`${t.kind}:${t.id}`));
+    if (rest.length !== left.length) await setMeta(TOMBS, rest);
+  }
+
+  return { pulled, pushed };
+}
+
+// ---------------------------------------------------------------------------
+// Teilen
+// ---------------------------------------------------------------------------
+
+export interface Joined {
+  owner: string;
+  stream: string;
+  role: 'read' | 'write';
+}
+
+/** Code erzeugen; der Inhaltsschlüssel wird mit dem Code verpackt. */
+export async function createInvite(identity: Identity, calendarId: string, role: 'read' | 'write'): Promise<string> {
+  const key = await getKey(identity, calendarId);
+  if (!key) throw new Error('Kalender hat keinen Schlüssel');
+  const { exportKey, deriveCodeKey } = await import('./crypto');
+  const raw = await exportKey(key);
+  const { code } = await call<{ code: string }>('POST', '/shares', { stream: calendarId, role });
+  // Der Inhaltsschlüssel wird mit dem CODE verpackt — wer den Code hat, kommt
+  // an den Schlüssel; der Server sieht beides nie im Klartext.
+  const sealed = await seal(await deriveCodeKey(code), { contentKey: raw });
+  await call('PUT', `/shares/${code}`, { wrapCt: sealed.ct, wrapNonce: sealed.nonce });
+  return code;
+}
+
+/** Code einlösen: Schlüssel bekommen und Kalender abonnieren. */
+export async function redeemInvite(identity: Identity, code: string): Promise<Joined> {
+  const res = await call<{ owner: string; stream: string; role: 'read' | 'write'; wrapCt: string; wrapNonce: string }>(
+    'POST',
+    '/shares/redeem',
+    { code },
+  );
+  const { deriveCodeKey } = await import('./crypto');
+  const raw = await unwrapKey(await deriveCodeKey(code), { ct: res.wrapCt, nonce: res.wrapNonce });
+  if (!raw) throw new Error('Schlüssel nicht lesbar');
+  // Für dieses Gerät mit dem MASTER neu verpacken (der Code ist danach egal).
+  await setMeta(keySlot(res.stream), await wrapKey(identity.master, raw));
+  return { owner: res.owner, stream: res.stream, role: res.role };
+}
+
+export async function joinedShares(): Promise<Joined[]> {
+  const res = await call<{ joined: Joined[]; guests: { account: string; stream: string; role: 'read' | 'write' }[] }>('GET', '/shares');
+  const own = res.guests.filter((g) => g.role === 'write').map((g) => ({ owner: g.account, stream: g.stream, role: 'read' as const }));
+  return [...res.joined, ...own];
+}
+
+/** Fremde Streams ziehen (Gast-Schreibungen beim Besitzer). */
+export async function pullForeign(identity: Identity, joined: Joined[]): Promise<number> {
+  let n = 0;
+  for (const link of joined) {
+    const slot = `cursor:${link.owner}:${link.stream}`;
+    const since = (await getMeta<number>(slot)) ?? 0;
+    const res = await call<{ rev: number; changes: Change[] }>(
+      'GET',
+      `/pull?cursor=${since}&ref=${link.stream}&owner=${link.owner}`,
+    );
+    for (const change of res.changes) {
+      const local = (await allRows(change.stream)).find((r) => r.id === change.id);
+      if (change.deleted) {
+        // Der Gast löscht nur seine Kopie; einen eigenen Kalender nicht.
+        if (change.stream === 'calendars' && !(await foreignIds())[change.id]) continue;
+        await deleteRow(change.stream, change.id);
+        n += 1;
+        continue;
+      }
+      const key = await getKey(identity, change.ref);
+      const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
+      if (!row) continue;
+      if (change.stream === 'calendars' && local && !(await foreignIds())[change.id]) {
+        // Eigene Fassung des Besitzers bleibt stehen (nicht überschreiben).
+        continue;
+      }
+      if (local && local.updatedAt > change.updatedAt) continue;
+      const data = change.stream === 'calendars' ? { ...row, sharedFrom: link.owner } : row;
+      if (change.stream === 'calendars') await markForeign(change.id);
+      await putRow({ kind: change.stream, id: change.id, ref: change.ref, data, updatedAt: change.updatedAt });
+      n += 1;
+    }
+    await setMeta(slot, res.rev);
+  }
+  return n;
+}
+
+export async function pullKeyForInvite(identity: Identity, calendarId: string): Promise<void> {
+  const sealed = await getMeta<Sealed>(keySlot(calendarId));
+  if (sealed) return;
+  const res = await call<{ created: unknown[] }>('GET', '/shares');
+  void res;
+  void wrapKey;
+}
+
+export type { Row };

@@ -1,0 +1,117 @@
+// v4-HTTP-Schicht. Bearer-Token, JSON, enge Grenzen.
+import { ApiError } from './store.mjs';
+
+const MAX_BODY = 16 * 1024 * 1024;
+
+const json = (res, status, payload) => {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+};
+
+export function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(new ApiError(413, 'body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+const bearer = (req) => {
+  const header = req.headers.authorization ?? '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+};
+
+export async function handle(req, res, pathname, query, store) {
+  try {
+    const body = async () => {
+      const raw = await readBody(req);
+      if (!raw) return {};
+      try {
+        return JSON.parse(raw);
+      } catch {
+        throw new ApiError(400, 'invalid json');
+      }
+    };
+
+    if (req.method === 'POST' && pathname === '/api/v1/register') {
+      const data = await body();
+      store.register(data.accountId, data.verifier);
+      json(res, 200, { ok: true, token: store.login(data.accountId, data.verifier).token });
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/login') {
+      const data = await body();
+      json(res, 200, store.login(data.accountId, data.verifier));
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/pull') {
+      const account = store.accountOf(bearer(req));
+      const cursor = Number(query.get('cursor') ?? 0);
+      const ref = query.get('ref') ?? undefined;
+      const owner = query.get('owner');
+      if (owner && owner !== account) {
+        if (!ref) throw new ApiError(400, 'ref required');
+        if (!store.access(owner, ref, account)) throw new ApiError(403, 'no access');
+      }
+      json(res, 200, store.pull(owner || account, cursor, ref ? { ref } : {}));
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/push') {
+      const account = store.accountOf(bearer(req));
+      const data = await body();
+      const rev = store.revOf(account);
+      const cursor = Number(data.cursor ?? rev);
+      if (cursor > rev) throw new ApiError(409, 'cursor beyond rev');
+      json(res, 200, store.push(account, data.changes));
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/shares') {
+      const account = store.accountOf(bearer(req));
+      const data = await body();
+      json(res, 200, store.createShare(account, data.stream, data.role, data.wrapCt ?? '', data.wrapNonce ?? ''));
+      return true;
+    }
+
+    const wrapMatch = pathname.match(/^\/api\/v1\/shares\/([A-F0-9]{6,})$/);
+    if (req.method === 'PUT' && wrapMatch) {
+      store.accountOf(bearer(req));
+      const data = await body();
+      json(res, 200, store.setWrap(wrapMatch[1], data.wrapCt, data.wrapNonce));
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/shares/redeem') {
+      const account = store.accountOf(bearer(req));
+      const data = await body();
+      json(res, 200, store.redeem(String(data.code ?? '').toUpperCase(), account));
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/shares') {
+      const account = store.accountOf(bearer(req));
+      json(res, 200, { created: store.sharesOf(account), joined: store.membersOf(account), guests: store.guestsOf(account) });
+      return true;
+    }
+
+    return false;
+  } catch (err) {
+    const status = err instanceof ApiError ? err.status : 500;
+    json(res, status, { error: err instanceof ApiError ? err.message : 'internal' });
+    return true;
+  }
+}

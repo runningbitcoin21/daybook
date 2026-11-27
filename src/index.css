@@ -1,238 +1,54 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-
-@custom-variant dark (&:is(.dark *));
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-xl: calc(var(--radius) + 4px);
-
-  --animate-accordion-down: accordion-down 0.2s ease-out;
-  --animate-accordion-up: accordion-up 0.2s ease-out;
-
-  @keyframes accordion-down {
-    from {
-      height: 0;
-    }
-    to {
-      height: var(--radix-accordion-content-height);
-    }
-  }
-
-  @keyframes accordion-up {
-    from {
-      height: var(--radix-accordion-content-height);
-    }
-    to {
-      height: 0;
-    }
-  }
-}
-
-/* Container utility replacement for v4 (previously configured in tailwind.config) */
-@utility container {
-  margin-inline: auto;
-  padding-inline: 2rem;
-  @media (width >= 1400px) {
-    max-width: 1400px;
-  }
-}
 
 :root {
-  --radius: 0.75rem;
-
-  /* Height of the mobile bottom tab bar. Single source of truth: the nav
-     renders at this height (plus the safe-area inset) and the mobile scroll
-     container reserves the same space below its content, so the bar can
-     never cut content off. Change it here only. */
-  --mobile-nav-h: 4.25rem;
-
-  --background: hsl(160 16% 97%);
-  --foreground: hsl(170 15% 12%);
-
-  --card: hsl(0 0% 100%);
-  --card-foreground: hsl(170 15% 12%);
-
-  --popover: hsl(0 0% 100%);
-  --popover-foreground: hsl(170 15% 12%);
-
-  --primary: hsl(161 94% 24%);
-  --primary-foreground: hsl(0 0% 100%);
-
-  --secondary: hsl(165 20% 93%);
-  --secondary-foreground: hsl(170 15% 15%);
-
-  --muted: hsl(165 16% 93%);
-  --muted-foreground: hsl(170 8% 38%);
-
-  --accent: hsl(165 20% 92%);
-  --accent-foreground: hsl(170 15% 15%);
-
-  --destructive: hsl(0 74% 42%);
-  --destructive-foreground: hsl(0 0% 98%);
-
-  --border: hsl(165 12% 87%);
-  --input: hsl(165 12% 87%);
-  --ring: hsl(161 80% 34%);
-
-  --chart-1: hsl(12 76% 61%);
-  --chart-2: hsl(173 58% 39%);
-  --chart-3: hsl(197 37% 24%);
-  --chart-4: hsl(43 74% 66%);
-  --chart-5: hsl(27 87% 67%);
-
-  /* Category palette (ICS CATEGORIES → deterministic dot + label colour).
-     Eight slots so the same category name always lands on the same hue. */
-  --cat-1: hsl(6 72% 46%);
-  --cat-2: hsl(28 78% 42%);
-  --cat-3: hsl(45 82% 36%);
-  --cat-4: hsl(150 60% 30%);
-  --cat-5: hsl(175 62% 30%);
-  --cat-6: hsl(205 72% 42%);
-  --cat-7: hsl(265 58% 48%);
-  --cat-8: hsl(330 68% 44%);
-
-  /* Calendar palette — deliberately its own slots so a calendar colour and a
-     category colour never share a token. */
-  --cal-1: hsl(210 12% 32%);
-  --cal-2: hsl(212 76% 44%);
-  --cal-3: hsl(186 72% 30%);
-  --cal-4: hsl(150 62% 30%);
-  --cal-5: hsl(80 52% 32%);
-  --cal-6: hsl(45 88% 40%);
-  --cal-7: hsl(24 84% 46%);
-  --cal-8: hsl(356 72% 46%);
-  --cal-9: hsl(268 60% 50%);
-
-  --sidebar: hsl(0 0% 98%);
-  --sidebar-foreground: hsl(240 5.3% 26.1%);
-  --sidebar-primary: hsl(240 5.9% 10%);
-  --sidebar-primary-foreground: hsl(0 0% 98%);
-  --sidebar-accent: hsl(240 4.8% 95.9%);
-  --sidebar-accent-foreground: hsl(240 5.9% 10%);
-  --sidebar-border: hsl(220 13% 91%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+  color-scheme: dark;
+  --bg: #0b0d10;
+  --card: #151a20;
+  --line: #242c36;
+  --text: #e7edf3;
+  --muted: #93a1b0;
+  --accent: #3ba55d;
 }
 
-.dark {
-  --background: hsl(170 12% 5%);
-  --foreground: hsl(160 18% 93%);
+* { box-sizing: border-box; }
 
-  --card: hsl(170 10% 8%);
-  --card-foreground: hsl(160 18% 93%);
-
-  --popover: hsl(170 10% 9%);
-  --popover-foreground: hsl(160 18% 93%);
-
-  --primary: hsl(158 70% 52%);
-  --primary-foreground: hsl(165 45% 8%);
-
-  --secondary: hsl(170 9% 14%);
-  --secondary-foreground: hsl(160 14% 88%);
-
-  --muted: hsl(170 9% 13%);
-  --muted-foreground: hsl(168 8% 64%);
-
-  --accent: hsl(170 10% 14%);
-  --accent-foreground: hsl(160 18% 93%);
-
-  --destructive: hsl(0 68% 42%);
-  --destructive-foreground: hsl(0 0% 98%);
-
-  --border: hsl(168 9% 17%);
-  --input: hsl(168 9% 17%);
-  --ring: hsl(158 60% 62%);
-
-  --chart-1: hsl(220 70% 50%);
-  --chart-2: hsl(160 60% 45%);
-  --chart-3: hsl(30 80% 55%);
-  --chart-4: hsl(280 65% 60%);
-  --chart-5: hsl(340 75% 55%);
-
-  --cat-1: hsl(6 80% 64%);
-  --cat-2: hsl(28 84% 62%);
-  --cat-3: hsl(45 86% 60%);
-  --cat-4: hsl(150 58% 56%);
-  --cat-5: hsl(175 58% 56%);
-  --cat-6: hsl(205 78% 66%);
-  --cat-7: hsl(265 70% 72%);
-  --cat-8: hsl(330 76% 68%);
-
-  --cal-1: hsl(210 10% 62%);
-  --cal-2: hsl(212 84% 66%);
-  --cal-3: hsl(186 62% 52%);
-  --cal-4: hsl(150 58% 54%);
-  --cal-5: hsl(80 50% 54%);
-  --cal-6: hsl(45 88% 58%);
-  --cal-7: hsl(24 88% 62%);
-  --cal-8: hsl(356 80% 66%);
-  --cal-9: hsl(268 74% 72%);
-
-  --sidebar: hsl(240 5.9% 10%);
-  --sidebar-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-primary: hsl(224.3 76.3% 48%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(240 3.7% 15.9%);
-  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-border: hsl(240 3.7% 15.9%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+html, body, #root {
+  height: 100%;
+  margin: 0;
 }
 
-@layer base {
-  *,
-  ::after,
-  ::before,
-  ::backdrop,
-  ::file-selector-button {
-    border-color: var(--color-border, currentcolor);
-  }
-
-  body {
-    @apply bg-background text-foreground antialiased;
-  }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.btn {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.btn.primary { background: var(--accent); border-color: transparent; color: #06110a; font-weight: 600; }
+.btn.ghost { background: transparent; }
+.btn:disabled { opacity: .5; }
+
+.input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #0f141a;
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-height: 44px;
+}
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

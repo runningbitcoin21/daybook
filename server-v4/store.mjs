@@ -1,0 +1,232 @@
+// v4-Server: Konten über Passphrase-Verifier, Geräte-Token, verschlüsselte
+// Datensätze, Einladungscodes. SQLite, WAL, Transaktionen.
+import { DatabaseSync } from 'node:sqlite';
+import { createHash, randomBytes } from 'node:crypto';
+
+export const STREAMS = ['calendars', 'events', 'tasks', 'keys'];
+const MAX_RECORD = 300_000;
+const QUOTA = 80 * 1024 * 1024;
+const TOKEN_TTL = 30 * 24 * 3600 * 1000;
+const CODE_TTL = 7 * 24 * 3600 * 1000;
+
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const ID_RE = /^[A-Za-z0-9:._-]{1,128}$/;
+
+export function createStore(path, { now = () => Date.now() } = {}) {
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS accounts (
+      id TEXT PRIMARY KEY,
+      verifier TEXT NOT NULL,
+      rev INTEGER NOT NULL DEFAULT 0,
+      used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS tokens (
+      hash TEXT PRIMARY KEY,
+      account TEXT NOT NULL,
+      expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS records (
+      account TEXT NOT NULL,
+      stream TEXT NOT NULL,
+      id TEXT NOT NULL,
+      ref TEXT NOT NULL DEFAULT '',
+      ct TEXT NOT NULL,
+      nonce TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleted INTEGER NOT NULL DEFAULT 0,
+      rev INTEGER NOT NULL,
+      PRIMARY KEY (account, stream, id)
+    );
+    CREATE INDEX IF NOT EXISTS records_rev ON records (account, rev);
+    CREATE TABLE IF NOT EXISTS shares (
+      code TEXT PRIMARY KEY,
+      owner TEXT NOT NULL,
+      stream TEXT NOT NULL,
+      role TEXT NOT NULL,
+      status TEXT NOT NULL,
+      wrap_ct TEXT NOT NULL,
+      wrap_nonce TEXT NOT NULL,
+      expires INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS shares_owner ON shares (owner, stream);
+    CREATE TABLE IF NOT EXISTS members (
+      account TEXT NOT NULL,
+      owner TEXT NOT NULL,
+      stream TEXT NOT NULL,
+      role TEXT NOT NULL,
+      PRIMARY KEY (account, owner, stream)
+    );
+  `);
+
+  const account = (id) => db.prepare('SELECT id, verifier, rev, used FROM accounts WHERE id = ?').get(id);
+
+  const issueToken = (accountId) => {
+    const token = randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO tokens (hash, account, expires) VALUES (?,?,?)').run(sha(token), accountId, now() + TOKEN_TTL);
+    return token;
+  };
+
+  return {
+    close: () => db.close(),
+
+    /** Konto anlegen (idempotent über die Id). */
+    register(id, verifier) {
+      if (!ID_RE.test(id) || !/^[0-9a-f]{64}$/.test(verifier)) throw new ApiError(400, 'invalid account');
+      db.prepare('INSERT OR IGNORE INTO accounts (id, verifier) VALUES (?,?)').run(id, verifier);
+      return { id };
+    },
+
+    /** Anmelden mit Verifier → Token. */
+    login(id, verifier) {
+      const row = account(id);
+      if (!row) throw new ApiError(404, 'unknown account');
+      if (row.verifier !== verifier) throw new ApiError(401, 'wrong passphrase');
+      return { token: issueToken(id) };
+    },
+
+    accountOf(token) {
+      if (typeof token !== 'string' || token.length < 32) throw new ApiError(401, 'missing token');
+      const row = db.prepare('SELECT account, expires FROM tokens WHERE hash = ?').get(sha(token));
+      if (!row) throw new ApiError(401, 'invalid token');
+      if (row.expires < now()) throw new ApiError(401, 'expired token');
+      return row.account;
+    },
+
+    revOf(id) {
+      const row = account(id);
+      if (!row) throw new ApiError(404, 'unknown account');
+      return row.rev;
+    },
+
+    push(accountId, changes) {
+      const acc = account(accountId);
+      if (!acc) throw new ApiError(404, 'unknown account');
+      const applied = [];
+      const kept = [];
+      let used = acc.used;
+      let rev = acc.rev;
+      let quota = false;
+      db.exec('BEGIN');
+      try {
+        for (const [stream, list] of Object.entries(changes ?? {})) {
+          if (!STREAMS.includes(stream) || !Array.isArray(list)) continue;
+          for (const rec of list) {
+            if (
+              !rec || !ID_RE.test(rec.id ?? '') || typeof rec.ct !== 'string' || typeof rec.nonce !== 'string' ||
+              !Number.isFinite(rec.updatedAt) || rec.ct.length > MAX_RECORD || (rec.ct === '' && rec.deleted !== true)
+            ) continue;
+            const existing = db
+              .prepare('SELECT updated_at, ct FROM records WHERE account=? AND stream=? AND id=?')
+              .get(accountId, stream, rec.id);
+            if (existing && existing.updated_at >= rec.updatedAt) {
+              kept.push(rec.id);
+              continue;
+            }
+            const delta = rec.ct.length - (existing ? existing.ct.length : 0);
+            if (used + delta > QUOTA) {
+              quota = true;
+              continue;
+            }
+            used += delta;
+            rev += 1;
+            db.prepare(
+              `INSERT INTO records (account, stream, id, ref, ct, nonce, updated_at, deleted, rev)
+               VALUES (?,?,?,?,?,?,?,?,?)
+               ON CONFLICT (account, stream, id) DO UPDATE SET
+                 ref=excluded.ref, ct=excluded.ct, nonce=excluded.nonce,
+                 updated_at=excluded.updated_at, deleted=excluded.deleted, rev=excluded.rev`,
+            ).run(accountId, stream, rec.id, String(rec.ref ?? ''), rec.ct, rec.nonce, rec.updatedAt, rec.deleted === true ? 1 : 0, rev);
+            applied.push(rec.id);
+          }
+        }
+        db.prepare('UPDATE accounts SET rev=?, used=? WHERE id=?').run(rev, used, accountId);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return { rev, applied, kept, quota };
+    },
+
+    pull(accountId, cursor, filter = {}) {
+      const acc = account(accountId);
+      if (!acc) throw new ApiError(404, 'unknown account');
+      if (cursor > acc.rev) throw new ApiError(409, 'cursor beyond rev');
+      const rows = filter.ref
+        ? db.prepare('SELECT stream,id,ref,ct,nonce,updated_at,deleted FROM records WHERE account=? AND ref=? AND rev>? ORDER BY rev').all(accountId, filter.ref, cursor)
+        : db.prepare('SELECT stream,id,ref,ct,nonce,updated_at,deleted FROM records WHERE account=? AND rev>? ORDER BY rev').all(accountId, cursor);
+      return {
+        rev: acc.rev,
+        changes: rows.map((r) => ({
+          stream: r.stream,
+          id: r.id,
+          ref: r.ref,
+          ct: r.ct,
+          nonce: r.nonce,
+          updatedAt: r.updated_at,
+          deleted: r.deleted === 1,
+        })),
+      };
+    },
+
+    /** Einladung: Code erzeugen, Besitzer hinterlegt den verpackten Schlüssel. */
+    createShare(owner, stream, role, wrapCt, wrapNonce) {
+      if (!['read', 'write'].includes(role)) throw new ApiError(400, 'invalid role');
+      const code = randomBytes(5).toString('hex').toUpperCase();
+      db.prepare('INSERT INTO shares (code, owner, stream, role, status, wrap_ct, wrap_nonce, expires) VALUES (?,?,?,?,?,?,?,?)')
+        .run(code, owner, stream, role, 'open', wrapCt, wrapNonce, now() + CODE_TTL);
+      return { code };
+    },
+
+    /** Verpackten Schlüssel zu einem Code nachtragen. */
+    setWrap(code, wrapCt, wrapNonce) {
+      const share = db.prepare('SELECT code FROM shares WHERE code=?').get(code);
+      if (!share) throw new ApiError(404, 'unknown code');
+      db.prepare('UPDATE shares SET wrap_ct=?, wrap_nonce=? WHERE code=?').run(wrapCt, wrapNonce, code);
+      return { ok: true };
+    },
+
+    /** Einlösen: Mitglied eintragen, verpackten Schlüssel liefern. */
+    redeem(code, guest) {
+      const share = db.prepare('SELECT * FROM shares WHERE code=?').get(code);
+      if (!share) throw new ApiError(404, 'unknown code');
+      if (share.expires < now()) throw new ApiError(410, 'code expired');
+      if (share.owner === guest) throw new ApiError(400, 'own code');
+      db.prepare('INSERT OR REPLACE INTO members (account, owner, stream, role) VALUES (?,?,?,?)')
+        .run(guest, share.owner, share.stream, share.role);
+      db.prepare('UPDATE shares SET status=? WHERE code=?').run('redeemed', code);
+      return { owner: share.owner, stream: share.stream, role: share.role, wrapCt: share.wrap_ct, wrapNonce: share.wrap_nonce };
+    },
+
+    /** Darf `reader` den Stream von `holder` lesen? */
+    access(holder, stream, reader) {
+      const asGuest = db.prepare('SELECT role FROM members WHERE account=? AND owner=? AND stream=?').get(reader, holder, stream);
+      if (asGuest) return { role: asGuest.role };
+      const asHost = db.prepare('SELECT role FROM members WHERE account=? AND owner=? AND stream=?').get(holder, reader, stream);
+      if (asHost && asHost.role === 'write') return { role: 'read' };
+      return null;
+    },
+
+    sharesOf(owner) {
+      return db.prepare('SELECT code, stream, role, status, expires FROM shares WHERE owner=?').all(owner);
+    },
+
+    membersOf(guest) {
+      return db.prepare('SELECT owner, stream, role FROM members WHERE account=?').all(guest);
+    },
+
+    /** Wer schreibt in MEINE Kalender (für die Gegenrichtung nötig). */
+    guestsOf(owner) {
+      return db.prepare('SELECT account, stream, role FROM members WHERE owner=?').all(owner);
+    },
+  };
+}

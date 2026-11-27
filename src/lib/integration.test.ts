@@ -1,0 +1,212 @@
+// v4-Integration: zwei Geräte desselben Kontos + ein Gast, echter Server-Code.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createStore } from '../../server-v4/store.mjs';
+import { handle } from '../../server-v4/api.mjs';
+import { deriveIdentity, newContentKey, exportKey, wrapKey, type Identity } from '@/lib/crypto';
+import * as db from '@/lib/db';
+import * as sync from '@/lib/sync';
+
+let dir: string;
+let store: ReturnType<typeof createStore>;
+let server: import('node:http').Server;
+let base: string;
+const realFetch = globalThis.fetch;
+
+/** Gerät = eigener localStorage + eigene Datenbank. */
+function device() {
+  const map = new Map<string, string>();
+  db.resetMemory();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get: () => ({
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, String(v)),
+      removeItem: (k: string) => void map.delete(k),
+      clear: () => map.clear(),
+      key: (i: number) => [...map.keys()][i] ?? null,
+      get length() {
+        return map.size;
+      },
+    }),
+  });
+}
+
+async function newAccount(pass = 'ein sehr langes Passwort'): Promise<Identity> {
+  const id = await deriveIdentity(pass);
+  await sync.register(id);
+  return id;
+}
+
+async function addCalendar(id: Identity, name = 'Familie') {
+  const calId = crypto.randomUUID();
+  const sealed = await wrapKey(id.master, await exportKey(await newContentKey()));
+  await db.setMeta(`key:${calId}`, sealed);
+  await db.putRow({ kind: 'keys', id: `cal:${calId}`, ref: calId, updatedAt: Date.now(), data: { sealed } });
+  await db.putRow({ kind: 'calendars', id: calId, ref: calId, updatedAt: Date.now(), data: { name } });
+  return calId;
+}
+
+async function addEvent(calId: string, title: string) {
+  const evId = crypto.randomUUID();
+  await db.putRow({
+    kind: 'events', id: evId, ref: calId, updatedAt: Date.now(),
+    data: { title, date: '2026-12-24', start: '10:00', end: '11:00', notes: '' },
+  });
+  return evId;
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'daybook4it-'));
+  store = createStore(join(dir, 'it.sqlite'));
+  server = createServer((rq, rs) => {
+    const url = new URL(rq.url ?? '/', 'http://x');
+    handle(rq, rs, url.pathname, url.searchParams, store).then((h) => {
+      if (!h) rs.writeHead(404).end();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  globalThis.fetch = ((input: string, init?: RequestInit) => {
+    const url = new URL(String(input), base);
+    return realFetch(new URL(url.pathname + url.search, base), init);
+  }) as typeof fetch;
+  await db.clearAll();
+});
+
+afterEach(async () => {
+  globalThis.fetch = realFetch;
+  server.close();
+  store.close();
+  await rm(dir, { recursive: true, force: true });
+  vi.unstubAllGlobals();
+});
+
+describe('Zwei Geräte, ein Konto', () => {
+  it('Gerät 2 meldet sich mit derselben Passphrase an und sieht alles', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount('dasselbe lange Passwort');
+    const calId = await addCalendar(a);
+    await addEvent(calId, 'Treffen');
+    await sync.round(a);
+
+    device(); // frisches Gerät, gleiche Passphrase
+    const b = await deriveIdentity('dasselbe lange Passwort', (
+      // Salz vom Konto übernehmen = gleiche Identität
+      a.salt
+    ));
+    await sync.login(b);
+    await sync.round(b);
+
+    const cals = await db.allRows('calendars');
+    const evs = await db.allRows('events');
+    expect(cals.map((c) => c.data.name)).toEqual(['Familie']);
+    expect(evs.map((e) => e.data.title)).toEqual(['Treffen']);
+  });
+
+  it('Löschung wandert und bleibt gelöscht (auch für ein drittes Gerät)', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount();
+    const calId = await addCalendar(a);
+    const evId = await addEvent(calId, 'Weg damit');
+    await sync.round(a);
+
+    await sync.queueTombstone('events', evId, calId);
+    await db.deleteRow('events', evId);
+    await sync.round(a);
+
+    device();
+    const c = await deriveIdentity('ein sehr langes Passwort', a.salt);
+    await sync.login(c);
+    await sync.round(c);
+    expect(await db.allRows('events')).toHaveLength(0);
+    expect(await db.allRows('calendars')).toHaveLength(1);
+  });
+
+  it('Wipe: Gerät holt alles über die Passphrase zurück', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount();
+    const calId = await addCalendar(a);
+    await addEvent(calId, 'Bleibt');
+    await sync.round(a);
+
+    await db.clearAll();
+    sync.forgetToken();
+    expect(await db.allRows()).toHaveLength(0);
+
+    const again = await deriveIdentity('ein sehr langes Passwort', a.salt);
+    await sync.login(again);
+    await sync.round(again);
+    expect(await db.allRows('events')).toHaveLength(1);
+  });
+
+  it('Altbestand (Monate alt) wird gepusht und läuft leer', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount();
+    const calId = await addCalendar(a);
+    const old = Date.now() - 40 * 24 * 3600 * 1000;
+    await db.putRow({ kind: 'events', id: 'alt1', ref: calId, updatedAt: old, data: { title: 'Alt', date: '2026-12-24' } });
+    const r1 = await sync.round(a);
+    const r2 = await sync.round(a);
+    const r3 = await sync.round(a);
+    expect(r1.pushed).toBeGreaterThanOrEqual(2);
+    expect(r2.pushed).toBe(0);
+    expect(r3.pushed).toBe(0);
+  });
+});
+
+describe('Teilen', () => {
+  it('Gast löst Code ein, sieht den Kalender, schreibt, Besitzer bekommt es', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await addEvent(calId, 'Familientermin');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('ein anderes langes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    expect((await db.allRows('events')).map((e) => e.data.title)).toEqual(['Familientermin']);
+
+    await addEvent(calId, 'Vom Gast');
+    await sync.round(guest);
+
+    // Besitzer zieht die Gast-Schreibungen nach.
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    const joined = await sync.joinedShares();
+    await sync.pullForeign(owner2, joined);
+    expect((await db.allRows('events')).map((e) => e.data.title).sort()).toEqual(['Familientermin', 'Vom Gast']);
+  });
+
+  it('Gast-Löschung nimmt den Kalender beim Besitzer nicht mit', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('noch ein langes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    await sync.queueTombstone('calendars', calId, calId);
+    await db.deleteRow('calendars', calId);
+    await sync.round(guest);
+
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    expect((await db.allRows('calendars')).some((c) => c.id === calId)).toBe(true);
+  });
+});

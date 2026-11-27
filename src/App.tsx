@@ -1,72 +1,403 @@
-// NOTE: This file should normally not be modified unless you are adding a new provider.
-// To add new routes, edit the AppRouter.tsx file.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { deriveIdentity, randomHex, newContentKey, exportKey, wrapKey, type Identity } from './lib/crypto';
+import * as db from './lib/db';
+import type { Row } from './lib/db';
+import * as sync from './lib/sync';
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createHead, UnheadProvider } from '@unhead/react/client';
-import { InferSeoMetaPlugin } from 'unhead/plugins';
-import { Suspense } from 'react';
-import NostrProvider from '@/components/NostrProvider';
-import { NostrSync } from '@/components/NostrSync';
-import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { NostrLoginProvider } from '@nostrify/react/login';
-import { AppProvider } from '@/components/AppProvider';
-import { AppConfig } from '@/contexts/AppContext';
-import { APP_RELAYS } from '@/lib/appRelays';
-import AppRouter from './AppRouter';
+const META_SALT = 'account:salt';
+const META_ID = 'account:id';
+const META_VERIFIER = 'account:verifier';
 
-const head = createHead({
-  plugins: [
-    InferSeoMetaPlugin(),
-  ],
-});
+type Phase = 'loading' | 'setup' | 'unlock' | 'ready';
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      staleTime: 60000, // 1 minute
-      gcTime: Infinity,
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const monthName = (d: Date) => d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+const dayName = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+
+export default function App() {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [rows, setRows] = useState<Row[]>([]);
+  const [month, setMonth] = useState(() => new Date());
+  const [selected, setSelected] = useState(() => iso(new Date()));
+  const [active, setActive] = useState<string>('');
+  const [dialog, setDialog] = useState<null | 'event' | 'calendar' | 'share'>(null);
+  const [draft, setDraft] = useState({ title: '', start: '09:00', end: '10:00', notes: '' });
+  const [calName, setCalName] = useState('');
+  const [invite, setInvite] = useState('');
+  const [inviteOut, setInviteOut] = useState('');
+  const [status, setStatus] = useState('');
+  const running = useRef(false);
+
+  const refresh = useCallback(async () => {
+    const all = await db.allRows();
+    setRows(all);
+    const cals = all.filter((r) => r.kind === 'calendars');
+    setActive((cur) => (cur && cals.some((c) => c.id === cur) ? cur : (cals[0]?.id ?? '')));
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void db.getMeta<string>(META_SALT).then((salt) => {
+      if (alive) setPhase(salt ? 'unlock' : 'setup');
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const startSync = useCallback(
+    (id: Identity) => {
+      let alive = true;
+      const tick = async () => {
+        if (running.current || !alive || !navigator.onLine) return;
+        running.current = true;
+        try {
+          await sync.round(id);
+          const joined = await sync.joinedShares().catch(() => []);
+          if (joined.length) await sync.pullForeign(id, joined);
+          await refresh();
+          setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
+        } catch (err) {
+          setStatus(err instanceof Error ? err.message : 'Fehler');
+        } finally {
+          running.current = false;
+        }
+      };
+      void tick();
+      const timer = setInterval(() => void tick(), 30_000);
+      const onVis = () => document.visibilityState === 'visible' && void tick();
+      const onOnline = () => void tick();
+      document.addEventListener('visibilitychange', onVis);
+      window.addEventListener('online', onOnline);
+      return () => {
+        alive = false;
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange', onVis);
+        window.removeEventListener('online', onOnline);
+      };
     },
-  },
-});
+    [refresh],
+  );
 
-const defaultConfig: AppConfig = {
-  theme: "dark",
-  relayMetadata: APP_RELAYS,
-  blossomServerMetadata: {
-    servers: [
-      'https://blossom.ditto.pub/',
-      'https://blossom.dreamith.to/',
-      'https://blossom.primal.net/',
-    ],
-    updatedAt: 0,
-  },
-  useAppBlossomServers: true,
-  showCompleted: true,
-  vpsSync: true,
-};
+  useEffect(() => {
+    if (!identity) return;
+    let stop: (() => void) | undefined;
+    const kick = async () => {
+      await refresh();
+      stop = startSync(identity);
+    };
+    void kick();
+    return () => stop?.();
+  }, [identity, refresh, startSync]);
 
-export function App() {
+  async function doSetup() {
+    setBusy(true);
+    setError('');
+    try {
+      if (pass.length < 8) throw new Error('Mindestens 8 Zeichen.');
+      const id = await deriveIdentity(pass);
+      await db.setMeta(META_SALT, id.salt);
+      await db.setMeta(META_ID, id.accountId);
+      await db.setMeta(META_VERIFIER, id.verifier);
+      await sync.register(id);
+      setPass('');
+      setIdentity(id);
+      setPhase('ready');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fehler');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doUnlock() {
+    setBusy(true);
+    setError('');
+    try {
+      const salt = await db.getMeta<string>(META_SALT);
+      const verifier = await db.getMeta<string>(META_VERIFIER);
+      const id = await deriveIdentity(pass, salt);
+      if (id.verifier !== verifier) throw new Error('Passphrase passt nicht.');
+      await sync.login(id);
+      setPass('');
+      setIdentity(id);
+      setPhase('ready');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fehler');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const calendars = useMemo(() => rows.filter((r) => r.kind === 'calendars'), [rows]);
+  const events = useMemo(() => rows.filter((r) => r.kind === 'events' && r.data.date === selected), [rows, selected]);
+  const current = calendars.find((c) => c.id === active);
+  const readOnly = Boolean(current?.data.sharedFrom);
+
+  async function createCalendar() {
+    if (!calName.trim()) return;
+    const key = await newContentKey();
+    const sealed = await wrapKey(identity!.master, await exportKey(key));
+    const id = crypto.randomUUID();
+    await db.setMeta(`key:${id}`, sealed);
+    await db.putRow({ kind: 'keys', id: `cal:${id}`, ref: id, updatedAt: Date.now(), data: { sealed } });
+    await db.putRow({
+      kind: 'calendars',
+      id,
+      ref: id,
+      updatedAt: Date.now(),
+      data: { name: calName.trim(), color: '#3ba55d' },
+    });
+    setCalName('');
+    setDialog(null);
+    await refresh();
+  }
+
+  async function createEvent() {
+    if (!active) return;
+    await db.putRow({
+      kind: 'events',
+      id: crypto.randomUUID(),
+      ref: active,
+      updatedAt: Date.now(),
+      data: {
+        title: draft.title.trim() || 'Termin',
+        date: selected,
+        start: draft.start,
+        end: draft.end,
+        notes: draft.notes,
+      },
+    });
+    setDraft({ title: '', start: '09:00', end: '10:00', notes: '' });
+    setDialog(null);
+    await refresh();
+  }
+
+  async function removeEvent(id: string) {
+    const row = rows.find((r) => r.kind === 'events' && r.id === id);
+    await sync.queueTombstone('events', id, row?.ref ?? '');
+    await db.deleteRow('events', id);
+    await refresh();
+  }
+
+  async function makeInvite() {
+    if (!active || !identity) return;
+    setInviteOut('');
+    try {
+      const code = await sync.createInvite(identity, active, 'write');
+      setInviteOut(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fehler');
+    }
+  }
+
+  async function useInvite() {
+    if (!identity) return;
+    setBusy(true);
+    try {
+      const link = await sync.redeemInvite(identity, invite.trim().toUpperCase());
+      await sync.round(identity);
+      await refresh();
+      setActive(link.stream);
+      setInvite('');
+      setDialog(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Code ungültig');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function logout() {
+    sync.forgetToken();
+    setIdentity(null);
+    setPhase('unlock');
+    void db.clearAll().then(() => setRows([]));
+  }
+
+  if (phase !== 'ready' && phase !== 'unlock' && phase !== 'setup') return <div className="p-6 muted">Lädt…</div>;
+
+  if (phase === 'setup' || phase === 'unlock') {
+    const setup = phase === 'setup';
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-6">
+        <h1 className="text-2xl font-semibold">Daybook</h1>
+        <p className="muted text-sm">
+          {setup
+            ? 'Einmal einrichten: eine Passphrase schützt alle Daten. Es gibt kein Konto bei einem Dienst — nur diese App und dein Gerät.'
+            : 'Passphrase eingeben, um die Daten auf diesem Gerät zu entsperren.'}
+        </p>
+        <input
+          className="input"
+          type="password"
+          placeholder="Passphrase"
+          value={pass}
+          onChange={(e) => setPass(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (setup ? doSetup() : doUnlock())}
+        />
+        {error ? <p className="text-sm" style={{ color: '#f87171' }}>{error}</p> : null}
+        <button className="btn primary" disabled={busy} onClick={setup ? doSetup : doUnlock}>
+          {setup ? 'Einrichten' : 'Entsperren'}
+        </button>
+        {!setup ? <p className="muted text-xs">Neues Gerät? Gleiche Passphrase eingeben — die Daten kommen vom Server.</p> : null}
+      </main>
+    );
+  }
+
+  const grid = buildMonth(month);
+
   return (
-    <UnheadProvider head={head}>
-      <AppProvider storageKey="nostr:app-config" defaultConfig={defaultConfig}>
-        <QueryClientProvider client={queryClient}>
-          <NostrLoginProvider storageKey='nostr:login'>
-            <NostrProvider>
-              <NostrSync />
-              <TooltipProvider>
-                <Toaster />
-                <Suspense>
-                  <AppRouter />
-                </Suspense>
-              </TooltipProvider>
-            </NostrProvider>
-          </NostrLoginProvider>
-        </QueryClientProvider>
-      </AppProvider>
-    </UnheadProvider>
+    <div className="flex h-full flex-col md:flex-row">
+      <aside className="border-b p-3 md:w-64 md:border-b-0 md:border-r" style={{ borderColor: 'var(--line)' }}>
+        <div className="mb-3 flex items-center justify-between">
+          <strong>{monthName(month)}</strong>
+          <div className="flex gap-1">
+            <button className="btn ghost" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>‹</button>
+            <button className="btn ghost" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>›</button>
+          </div>
+        </div>
+        <div className="mb-4 grid grid-cols-7 gap-1 text-center text-xs">
+          {['MO', 'DI', 'MI', 'DO', 'FR', 'SA', 'SO'].map((d) => (
+            <span key={d} className="muted">{d}</span>
+          ))}
+          {grid.map((day) => {
+            const dayIso = iso(day);
+            const count = rows.filter((r) => r.kind === 'events' && r.data.date === dayIso).length;
+            return (
+              <button
+                key={dayIso}
+                onClick={() => setSelected(dayIso)}
+                className="rounded py-1"
+                style={{
+                  background: dayIso === selected ? 'var(--accent)' : 'transparent',
+                  color: dayIso === selected ? '#06110a' : 'var(--text)',
+                  opacity: day.getMonth() === month.getMonth() ? 1 : 0.45,
+                }}
+              >
+                {day.getDate()}
+                {count > 0 ? <span className="block text-[10px]">{count}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mb-2 flex items-center justify-between">
+          <strong className="text-sm">Kalender</strong>
+          <button className="btn ghost" onClick={() => setDialog('calendar')}>+</button>
+        </div>
+        <ul className="flex flex-wrap gap-1 md:block md:space-y-1">
+          {calendars.map((c) => (
+            <li key={c.id}>
+              <button
+                className="w-full rounded px-2 py-1 text-left text-sm"
+                style={{ background: c.id === active ? 'var(--card)' : 'transparent' }}
+                onClick={() => setActive(c.id)}
+              >
+                <span className="mono" style={{ color: String(c.data.color) }}>●</span> {String(c.data.name)}
+                {c.data.sharedFrom ? <span className="muted text-xs"> · geteilt</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-3 flex gap-1">
+          <button className="btn ghost text-xs" onClick={() => setDialog('share')}>Code</button>
+          <button className="btn ghost text-xs" onClick={logout}>Abmelden</button>
+        </div>
+      </aside>
+
+      <main className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <div className="muted text-xs">{dayName(new Date(selected))}</div>
+            <div className="text-sm">{current ? String(current.data.name) : 'Kein Kalender'}</div>
+          </div>
+          <button className="btn primary" disabled={!active || readOnly} onClick={() => setDialog('event')}>+ Termin</button>
+        </div>
+
+        {events.length === 0 ? <p className="muted text-sm">Nichts an diesem Tag.</p> : null}
+        <ul className="space-y-2">
+          {events.map((e) => (
+            <li key={e.id} className="card flex items-start justify-between gap-2 p-3">
+              <div>
+                <div className="text-sm font-medium">{String(e.data.title)}</div>
+                <div className="muted text-xs">{String(e.data.start)}–{String(e.data.end)}</div>
+                {e.data.notes ? <div className="muted mt-1 text-xs">{String(e.data.notes)}</div> : null}
+              </div>
+              <button className="btn ghost" onClick={() => removeEvent(e.id)}>×</button>
+            </li>
+          ))}
+        </ul>
+        <p className="muted mt-6 text-xs">{status}</p>
+      </main>
+
+      {dialog ? (
+        <div className="fixed inset-0 flex items-end justify-center bg-black/60 p-3 md:items-center" onClick={() => setDialog(null)}>
+          <div className="card w-full max-w-md p-4" onClick={(ev) => ev.stopPropagation()}>
+            {dialog === 'event' ? (
+              <>
+                <h2 className="mb-3 font-semibold">Neuer Termin · {dayName(new Date(selected))}</h2>
+                <input className="input mb-2" placeholder="Titel" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+                <div className="mb-2 grid grid-cols-2 gap-2">
+                  <input className="input" type="time" value={draft.start} onChange={(e) => setDraft({ ...draft, start: e.target.value })} />
+                  <input className="input" type="time" value={draft.end} onChange={(e) => setDraft({ ...draft, end: e.target.value })} />
+                </div>
+                <textarea className="input mb-3" rows={3} placeholder="Notiz" value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
+                <div className="flex gap-2">
+                  <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Abbrechen</button>
+                  <button className="btn primary flex-1" onClick={createEvent}>Speichern</button>
+                </div>
+              </>
+            ) : null}
+
+            {dialog === 'calendar' ? (
+              <>
+                <h2 className="mb-3 font-semibold">Neuer Kalender</h2>
+                <input className="input mb-3" placeholder="Name" value={calName} onChange={(e) => setCalName(e.target.value)} />
+                <div className="flex gap-2">
+                  <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Abbrechen</button>
+                  <button className="btn primary flex-1" onClick={createCalendar}>Anlegen</button>
+                </div>
+              </>
+            ) : null}
+
+            {dialog === 'share' ? (
+              <>
+                <h2 className="mb-2 font-semibold">Teilen</h2>
+                <p className="muted mb-3 text-xs">
+                  Code erzeugen und weitergeben. Wer den Code einlöst, sieht diesen Kalender und schreibt mit. Codes gelten 7 Tage.
+                </p>
+                <button className="btn mb-2 w-full" onClick={makeInvite}>Code für „{current ? String(current.data.name) : '—'}" erzeugen</button>
+                {inviteOut ? (
+                  <p className="mono mb-3 rounded p-2 text-center text-lg" style={{ background: '#0f141a' }}>{inviteOut}</p>
+                ) : null}
+                <input className="input mb-2" placeholder="Code einlösen" value={invite} onChange={(e) => setInvite(e.target.value)} />
+                <div className="flex gap-2">
+                  <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Schließen</button>
+                  <button className="btn primary flex-1" disabled={busy} onClick={useInvite}>Einlösen</button>
+                </div>
+                {error ? <p className="mt-2 text-xs" style={{ color: '#f87171' }}>{error}</p> : null}
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      <span className="hidden" data-build={randomHex(3)} />
+    </div>
   );
 }
 
-export default App;
+function buildMonth(base: Date): Date[] {
+  const first = new Date(base.getFullYear(), base.getMonth(), 1);
+  const offset = (first.getDay() + 6) % 7;
+  const start = new Date(first);
+  start.setDate(first.getDate() - offset);
+  return Array.from({ length: 42 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    return d;
+  });
+}
