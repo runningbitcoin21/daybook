@@ -191,6 +191,7 @@ describe('Teilen', () => {
     device();
     const owner = await newAccount();
     const calId = await addCalendar(owner);
+    await addEvent(calId, 'Bleibt beim Besitzer');
     await sync.round(owner);
     const code = await sync.createInvite(owner, calId, 'write');
 
@@ -208,5 +209,6 @@ describe('Teilen', () => {
     await sync.round(owner2);
     await sync.pullForeign(owner2, await sync.joinedShares());
     expect((await db.allRows('calendars')).some((c) => c.id === calId)).toBe(true);
+    expect((await db.allRows('events')).map((e) => e.data.title)).toEqual(['Bleibt beim Besitzer']);
   });
 });

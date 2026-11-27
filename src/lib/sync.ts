@@ -276,8 +276,8 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
     for (const change of res.changes) {
       const local = (await allRows(change.stream)).find((r) => r.id === change.id);
       if (change.deleted) {
-        // Der Gast löscht nur seine Kopie; einen eigenen Kalender nicht.
-        if (change.stream === 'calendars' && !(await foreignIds())[change.id]) continue;
+        // Fremde Löschung betrifft nur die Kopie — eigene Zeilen bleiben.
+        if (!(await foreignIds())[change.id]) continue;
         await deleteRow(change.stream, change.id);
         n += 1;
         continue;
@@ -285,13 +285,13 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       const key = await getKey(identity, change.ref);
       const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
       if (!row) continue;
-      if (change.stream === 'calendars' && local && !(await foreignIds())[change.id]) {
-        // Eigene Fassung des Besitzers bleibt stehen (nicht überschreiben).
+      if (local && !(await foreignIds())[change.id]) {
+        // Eigene Fassung bleibt stehen (der Besitzer behält seine Zeile).
         continue;
       }
       if (local && local.updatedAt > change.updatedAt) continue;
       const data = change.stream === 'calendars' ? { ...row, sharedFrom: link.owner } : row;
-      if (change.stream === 'calendars') await markForeign(change.id);
+      await markForeign(change.id);
       await putRow({ kind: change.stream, id: change.id, ref: change.ref, data, updatedAt: change.updatedAt });
       n += 1;
     }

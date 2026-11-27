@@ -203,6 +203,12 @@ export default function App() {
     await refresh();
   }
 
+  async function removeCalendar(row: Row) {
+    await sync.queueTombstone('calendars', row.id, row.id);
+    await db.deleteRow('calendars', row.id);
+    await refresh();
+  }
+
   async function removeEvent(id: string) {
     const row = rows.find((r) => r.kind === 'events' && r.id === id);
     await sync.queueTombstone('events', id, row?.ref ?? '');
@@ -318,7 +324,7 @@ export default function App() {
         </div>
         <ul className="flex flex-wrap gap-1 md:block md:space-y-1">
           {calendars.map((c) => (
-            <li key={c.id}>
+            <li key={c.id} className="flex items-center gap-1">
               <button
                 className="w-full rounded px-2 py-1 text-left text-sm"
                 style={{ background: c.id === active ? 'var(--card)' : 'transparent' }}
@@ -326,6 +332,13 @@ export default function App() {
               >
                 <span className="mono" style={{ color: String(c.data.color) }}>●</span> {String(c.data.name)}
                 {c.data.sharedFrom ? <span className="muted text-xs"> · geteilt</span> : null}
+              </button>
+              <button
+                className="btn ghost text-xs"
+                title="Kalender löschen"
+                onClick={() => void removeCalendar(c)}
+              >
+                ×
               </button>
             </li>
           ))}
