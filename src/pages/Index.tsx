@@ -16,6 +16,7 @@ import { IcsControls } from '@/components/daybook/IcsControls';
 import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
+import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
@@ -122,7 +123,10 @@ const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => v
     setShareCalendarId(calendar.id);
   };
 
+  const [redeemOpen, setRedeemOpen] = useState(false);
+
   const calendarList = (
+    <div className="space-y-2">
     <CalendarList
       calendars={daybook.calendars}
       counts={eventCounts}
@@ -135,6 +139,10 @@ const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => v
       onDeclineInvite={daybook.declineInvite}
       onNew={openNewCalendar}
     />
+      <Button variant="outline" size="sm" className="w-full" onClick={() => setRedeemOpen(true)}>
+        Code einlösen
+      </Button>
+    </div>
   );
 
   // Manual calendar entries (own local events, separate from the ICS import).
@@ -611,6 +619,10 @@ const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => v
           onReset={(calendar) => void daybook.resetCalendar(calendar.id)}
           resetReport={calendarDialogEntry ? daybook.resetReports[calendarDialogEntry.id] : undefined}
         />
+      ) : null}
+
+      {redeemOpen ? (
+        <RedeemCodeDialog open onOpenChange={setRedeemOpen} onDone={() => daybook.refresh()} />
       ) : null}
 
       {sharedCalendar ? (
