@@ -16,6 +16,7 @@ import { IcsControls } from '@/components/daybook/IcsControls';
 import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
+import { ContactsPanel } from '@/components/daybook/ContactsPane';
 import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
@@ -55,7 +56,7 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
 const VIEW_LABELS: Record<CalendarView, string> = { week: 'Woche', month: 'Monat' };
 const VIEW_ORDER: CalendarView[] = ['week', 'month'];
 
-const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => void }) => {
+const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; onLogout: () => void; onClearDevice: () => void }) => {
   const { toast } = useToast();
   const config = { showCompleted: true };
   const today = todayISO();
@@ -513,13 +514,11 @@ const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => v
                 id="pane-contacts"
                 className={cn('min-w-0 space-y-4', activePane === 'contacts' ? 'block' : 'hidden')}
               >
-                <section className="rounded-xl border border-border/60 bg-card/40 p-4">
-                  <h2 className="mb-1 text-sm font-semibold">Kontakte</h2>
-                  <p className="text-xs text-muted-foreground">
-                    Teilen läuft über Einladungscodes — Kontakte sind eine Merkliste und noch nicht wieder angebunden.
-                  </p>
-                  <p className="mt-2 text-xs">{contactsApi.contacts.length} Kontakt(e)</p>
-                </section>
+                <ContactsPanel
+                  contacts={daybook.contacts}
+                  onAdd={(name, account) => void daybook.addContact(name, account)}
+                  onRemove={(id) => void daybook.removeContact(id)}
+                />
               </div>
 
               <div
@@ -529,16 +528,23 @@ const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => v
                 <section className="space-y-3 rounded-xl border border-border/60 bg-card/40 p-4">
                   <h2 className="text-sm font-semibold">Einstellungen</h2>
                   <dl className="space-y-1 text-xs text-muted-foreground">
-                    <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild ?? '—'}</dd></div>
-                    <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || '—'}</dd></div>
+                    <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild || '—'}</dd></div>
+                    <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || 'unbekannt'}</dd></div>
                   </dl>
                   <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
                     <p className="font-medium">Gerät oder Person?</p>
                     <p className="text-muted-foreground">
-                      Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase und ein Code je Kalender.
+                      Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase, dann Kalender per Code dazuholen.
                     </p>
                   </div>
-                  <Button variant="outline" size="sm" onClick={onLogout}>Abmelden</Button>
+                  <div className="flex flex-wrap gap-1">
+                    <Button variant="outline" size="sm" onClick={() => void daybook.syncNow()}>Jetzt abgleichen</Button>
+                    <Button variant="outline" size="sm" onClick={onLogout}>Abmelden</Button>
+                    <Button variant="ghost" size="sm" onClick={onClearDevice}>Gerät leeren</Button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
+                  </p>
                 </section>
               </div>
             </div>

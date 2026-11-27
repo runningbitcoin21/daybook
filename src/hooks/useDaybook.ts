@@ -6,7 +6,7 @@ import type { Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { buildCalendar } from '@/lib/calendar';
 import { draftFromManualEvent } from '@/lib/event-draft';
-import type { Calendar, CalEvent, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
+import type { Calendar, CalEvent, Contact, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
 import type { Identity } from '@/lib/crypto';
 import { importIcs as importRows } from '@/lib/icsImport';
 import { todayISO } from '@/lib/date';
@@ -167,6 +167,55 @@ export function useDaybookState(identity: Identity | null) {
         .sort((a, b) => a.position - b.position),
     [rows],
   );
+
+  const contacts: Contact[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'contacts')
+        .map((r) => ({
+          id: r.id,
+          name: String(r.data.name ?? ''),
+          note: String(r.data.note ?? ''),
+          account: r.data.account ? String(r.data.account) : undefined,
+          createdAt: r.updatedAt,
+          updatedAt: r.updatedAt,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [rows],
+  );
+
+  /** Sofort synchronisieren (Knopf in den Einstellungen). */
+  async function syncNow() {
+    if (!identity) return;
+    try {
+      await sync.round(identity);
+      const joined = await sync.joinedShares().catch(() => []);
+      if (joined.length) await sync.pullForeign(identity, joined);
+      await refresh();
+      setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Fehler');
+    }
+  }
+
+  async function addContact(name: string, account: string) {
+    await db.putRow({
+      kind: 'contacts',
+      id: crypto.randomUUID(),
+      ref: '',
+      updatedAt: Date.now(),
+      data: { name, note: '', account: account || undefined },
+    });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  async function removeContact(id: string) {
+    await sync.queueTombstone('contacts', id, '');
+    await db.deleteRow('contacts', id);
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
 
   const calendar = useMemo(() => buildCalendar([], manualEvents), [manualEvents]);
   const sources: IcsSource[] = [];
@@ -370,6 +419,10 @@ export function useDaybookState(identity: Identity | null) {
     eventOverrides: [] as EventOverride[],
     calendar,
     tasks,
+    contacts,
+    syncNow,
+    addContact,
+    removeContact,
     invites: [],
     backfillReports: {} as Record<string, never>,
     resetReports: {} as Record<string, never>,

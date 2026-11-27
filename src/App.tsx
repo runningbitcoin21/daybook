@@ -71,6 +71,15 @@ export default function App() {
     }
   }
 
+  async function clearDevice() {
+    await db.clearAll();
+    await db.deleteMeta(META_KEY);
+    sync.forgetToken();
+    setIdentity(null);
+    window.__daybookIdentity = undefined;
+    window.location.reload();
+  }
+
   function logout() {
     sync.forgetToken();
     void db.deleteMeta(META_KEY);
@@ -109,5 +118,5 @@ export default function App() {
     );
   }
 
-  return <Index daybook={daybook} onLogout={logout} />;
+  return <Index daybook={daybook} onLogout={logout} onClearDevice={() => void clearDevice()} />;
 }

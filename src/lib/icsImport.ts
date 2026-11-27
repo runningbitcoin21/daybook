@@ -69,7 +69,11 @@ function parseParts(iso: string): { y: number; m: number; d: number } {
 }
 
 /** Schreibt die Datei; bereits vorhandene Termine (gleiche UID + Tag) bleiben. */
-export async function importIcs(calendarId: string, text: string): Promise<ImportOutcome> {
+export async function importIcs(
+  calendarId: string,
+  text: string,
+  onProgress?: (done: number, total: number) => void,
+): Promise<ImportOutcome> {
   const { rows, warnings } = icsToRows(text, calendarId);
   // Nur innerhalb DIESES Kalenders entdoppeln — ein anderer Kalender ist eine
   // eigene Sammlung, auch wenn dieselbe Datei dort schon liegt.
@@ -78,13 +82,32 @@ export async function importIcs(calendarId: string, text: string): Promise<Impor
       .filter((r) => r.ref === calendarId)
       .map((r) => `${String(r.data.uid ?? '')}|${String(r.data.date ?? '')}`),
   );
-  let added = 0;
-  for (const row of rows) {
+  const fresh = rows.filter((row) => {
     const key = `${String(row.data.uid ?? '')}|${String(row.data.date ?? '')}`;
-    if (row.data.uid && existing.has(key)) continue;
-    await db.putRow(row);
+    if (row.data.uid && existing.has(key)) return false;
     existing.add(key);
-    added += 1;
+    return true;
+  });
+  let added = 0;
+  // Stapelweise schreiben: tausende Zeilen einzeln dauern sonst Minuten.
+  const BATCH = 200;
+  for (let i = 0; i < fresh.length; i += BATCH) {
+    const batch = fresh.slice(i, i + BATCH);
+    try {
+      await db.putRows(batch);
+      added += batch.length;
+    } catch {
+      // Ein kaputter Datensatz darf den Rest nicht stoppen.
+      for (const row of batch) {
+        try {
+          await db.putRow(row);
+          added += 1;
+        } catch {
+          warnings.push(`Zeile übersprungen: ${String(row.data.title ?? '')}`);
+        }
+      }
+    }
+    onProgress?.(Math.min(i + BATCH, fresh.length), fresh.length);
   }
-  return { added, skipped: rows.length - added, warnings };
+  return { added, skipped: rows.length - fresh.length, warnings };
 }

@@ -176,6 +176,8 @@ export interface Contact {
   id: string;
   name: string;
   note: string;
+  /** Konto-Kennung (32 Hex) — für die Zuordnung im Teilen-Dialog. */
+  account?: string;
   /** Öffentliche Adresse der Person (npub1…), wenn bekannt — der Teilen-Dialog
    *  bietet Kontakte mit npub als Ein-Klick-Auswahl (Runde 39a). */
   npub?: string;

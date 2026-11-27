@@ -2,7 +2,7 @@
 // alle unbestätigten Zeilen pushen → nur Bestätigtes als gesendet merken.
 // Der Server sieht nur Chiffrat; Zeitstempel sind Client-Sache (LWW).
 import { open, seal, unwrapKey, wrapKey, type Identity, type Sealed } from './crypto';
-import { allRows, deleteRow, getMeta, putRow, setMeta, type Kind, type Row } from './db';
+import { allRows, deleteRow, deleteRows, getMeta, putRows, setMeta, type Kind, type Row } from './db';
 
 const BASE = '/sync/v4';
 const SENT = 'sent';
@@ -13,8 +13,24 @@ async function foreignIds(): Promise<Record<string, true>> {
   return (await getMeta<Record<string, true>>(FOREIGN)) ?? {};
 }
 
+/** (bleibt für Einzelfälle, siehe enqueueForeign) */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 async function markForeign(id: string): Promise<void> {
   await setMeta(FOREIGN, { ...(await foreignIds()), [id]: true });
+}
+
+let foreignDirty: Record<string, true> | null = null;
+
+function enqueueForeign(id: string): void {
+  foreignDirty ??= {};
+  foreignDirty[id] = true;
+}
+
+async function flushForeign(): Promise<void> {
+  if (!foreignDirty) return;
+  const add = foreignDirty;
+  foreignDirty = null;
+  await setMeta(FOREIGN, { ...(await foreignIds()), ...add });
 }
 
 async function unmarkForeign(...ids: string[]): Promise<void> {
@@ -152,6 +168,22 @@ export async function round(identity: Identity): Promise<RoundResult> {
   const pending = new Set(
     ((await getMeta<{ kind: Kind; id: string }[]>(TOMBS)) ?? []).map((t) => `${t.kind}:${t.id}`),
   );
+  // Alle lokalen Zeilen einmal in den Speicher: sonst wird pro Änderung die
+  // ganze Datenbank gelesen (bei tausenden Terminen der Flaschenhals).
+  const cache = new Map<string, Row>();
+  for (const row of await allRows()) cache.set(`${row.kind}:${row.id}`, row);
+  const puts: Row[] = [];
+  const dels: { kind: Kind; id: string }[] = [];
+  const flush = async (force = false) => {
+    if (!force && puts.length + dels.length < 200) return;
+    if (dels.length) {
+      await deleteRows(dels.splice(0));
+    }
+    if (puts.length) {
+      await putRows(puts.splice(0));
+    }
+  };
+
   for (const change of ordered) {
     log(`→ ${change.stream} ${change.id.slice(0, 6)}`);
     if (pending.has(`${change.stream}:${change.id}`)) {
@@ -159,11 +191,13 @@ export async function round(identity: Identity): Promise<RoundResult> {
       continue;
     }
     if (change.deleted) {
-      const rows = await allRows(change.stream);
-      const local = rows.find((r) => r.id === change.id);
+      const local = cache.get(`${change.stream}:${change.id}`);
       if (local && local.updatedAt > change.updatedAt) continue;
-      await deleteRow(change.stream, change.id);
+      dels.push({ kind: change.stream, id: change.id });
+      cache.delete(`${change.stream}:${change.id}`);
       pulled += 1;
+      lastRev = change.rev ?? lastRev;
+      await flush();
       continue;
     }
     if (change.stream === 'keys') {
@@ -174,22 +208,25 @@ export async function round(identity: Identity): Promise<RoundResult> {
       lastRev = change.rev ?? lastRev;
       continue;
     }
-    const key = change.stream === 'tasks' ? identity.master : await getKey(identity, change.ref || change.id);
+    const key = change.stream === 'tasks' || change.stream === 'contacts' ? identity.master : await getKey(identity, change.ref || change.id);
     const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
     if (!row) break;
-    const rows = await allRows(change.stream);
-    const local = rows.find((r) => r.id === change.id);
+    const local = cache.get(`${change.stream}:${change.id}`);
     if (local && local.updatedAt > change.updatedAt) continue;
-    await putRow({
+    const next: Row = {
       kind: change.stream,
       id: change.id,
       ref: change.stream === 'calendars' ? change.id : change.ref,
       data: row,
       updatedAt: change.updatedAt,
-    });
+    };
+    cache.set(`${change.stream}:${change.id}`, next);
+    puts.push(next);
     pulled += 1;
     lastRev = change.rev ?? lastRev;
+    await flush();
   }
+  await flush(true);
   // Nur so weit vorspulen, wie wirklich angewendet wurde.
   await setMeta('cursor', lastRev);
 
@@ -208,7 +245,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
     if ((await foreignIds())[row.id]) continue;
     const known = sent[sentKey(row.kind, row.id)];
     if (known !== undefined && known >= row.updatedAt) continue;
-    const master = row.kind === 'tasks' || row.kind === 'keys';
+    const master = row.kind === 'tasks' || row.kind === 'keys' || row.kind === 'contacts';
     const key = master ? identity.master : await getKey(identity, row.kind === 'calendars' ? row.id : row.ref);
     if (!key) continue;
     const sealed = await seal(key, row.data);
@@ -314,9 +351,18 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       'GET',
       `/pull?cursor=${since}&ref=${link.stream}&owner=${link.owner}`,
     );
+    // Lokale Zeilen dieses Laufs einmal laden statt pro Änderung.
+    const cache = new Map<string, Row>();
+    for (const row of await allRows()) cache.set(`${row.kind}:${row.id}`, row);
+    const puts: Row[] = [];
+    const flush = async (force = false) => {
+      if (!force && puts.length < 200) return;
+      if (puts.length) await putRows(puts.splice(0));
+    };
+
     for (const change of res.changes) {
       if (pending.has(`${change.stream}:${change.id}`)) continue;
-      const local = (await allRows(change.stream)).find((r) => r.id === change.id);
+      const local = cache.get(`${change.stream}:${change.id}`);
       if (change.deleted) {
         // Termine gelten gemeinsam: eine Löschung wirkt überall. Ein fremder
         // Kalender dagegen verschwindet nur als Kopie (der Besitzer behält ihn).
@@ -324,11 +370,15 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
         if (!foreign && change.stream === 'calendars') continue;
         if (change.stream === 'calendars') {
           // Termine dieses Kalenders verschwinden mit und gelten nicht mehr als fremd.
-          const own = (await allRows('events')).filter((r) => r.ref === change.id);
-          for (const ev of own) await deleteRow('events', ev.id);
+          const own = [...cache.values()].filter((r) => r.kind === 'events' && r.ref === change.id);
+          for (const ev of own) {
+            await deleteRow('events', ev.id);
+            cache.delete(`events:${ev.id}`);
+          }
           await unmarkForeign(...own.map((ev) => ev.id));
         }
         await deleteRow(change.stream, change.id);
+        cache.delete(`${change.stream}:${change.id}`);
         await unmarkForeign(change.id);
         // Auch im EIGENEN Konto als Grabstein festhalten — sonst liefert der
         // Besitzer-Stream die Zeile nach der Bestätigung wieder aus und sie
@@ -347,10 +397,15 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       }
       if (local && local.updatedAt > change.updatedAt) continue;
       const data = change.stream === 'calendars' ? { ...row, sharedFrom: link.owner } : row;
-      await markForeign(change.id);
-      await putRow({ kind: change.stream, id: change.id, ref: change.ref, data, updatedAt: change.updatedAt });
+      const next: Row = { kind: change.stream, id: change.id, ref: change.ref, data, updatedAt: change.updatedAt };
+      cache.set(`${change.stream}:${change.id}`, next);
+      puts.push(next);
+      enqueueForeign(change.id);
       n += 1;
+      await flush();
     }
+    await flush(true);
+    await flushForeign();
     await setMeta(slot, res.rev);
   }
   return n;

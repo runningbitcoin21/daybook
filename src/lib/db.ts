@@ -1,7 +1,7 @@
 // Lokale Datenbank (v4). Zwei Stores: `rows` (Kalender, Termine, Aufgaben)
 // und `meta` (Konto, Cursor, bestätigte Stände). Schlüssel ist `[kind, id]`.
 
-export type Kind = 'calendars' | 'events' | 'tasks' | 'keys';
+export type Kind = 'calendars' | 'events' | 'tasks' | 'keys' | 'contacts';
 
 export interface Row {
   kind: Kind;
@@ -67,6 +67,42 @@ async function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObject
     const req = run(t.objectStore(store));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+  });
+}
+
+/** Viele Zeilen in EINER Transaktion — deutlich schneller als einzeln. */
+export async function putRows(rows: Row[]): Promise<void> {
+  if (rows.length === 0) return;
+  if (MEMORY) {
+    for (const row of rows) memRows.set(memKey(row.kind, row.id), row);
+    return;
+  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction('rows', 'readwrite');
+    const store = t.objectStore('rows');
+    for (const row of rows) store.put(row);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+}
+
+/** Viele Zeilen in EINER Transaktion löschen. */
+export async function deleteRows(keys: { kind: Kind; id: string }[]): Promise<void> {
+  if (keys.length === 0) return;
+  if (MEMORY) {
+    for (const k of keys) memRows.delete(memKey(k.kind, k.id));
+    return;
+  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction('rows', 'readwrite');
+    const store = t.objectStore('rows');
+    for (const k of keys) store.delete([k.kind, k.id]);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
   });
 }
 
