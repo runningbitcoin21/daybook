@@ -229,6 +229,32 @@ describe('Teilen', () => {
     expect((await db.allRows('events')).map((e) => e.data.title).sort()).toEqual(['Familientermin', 'Vom Gast']);
   });
 
+  it('Gast löscht einen Termin — er ist auch beim Besitzer weg', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await addEvent(calId, 'Gemeinsam');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('noch ein langes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    const evId = (await db.allRows('events'))[0].id;
+    await sync.queueTombstone('events', evId, calId);
+    await db.deleteRow('events', evId);
+    await sync.round(guest);
+
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    expect(await db.allRows('events')).toHaveLength(0);
+  });
+
   it('Gast-Löschung räumt die Termine mit und sie bleiben weg', { timeout: 40_000 }, async () => {
     device();
     const owner = await newAccount();

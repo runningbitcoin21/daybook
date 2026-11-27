@@ -279,6 +279,10 @@ export async function redeemInvite(identity: Identity, code: string): Promise<Jo
   // Für dieses Gerät mit dem MASTER neu verpacken (der Code ist danach egal).
   await setMeta(keySlot(res.stream), await wrapKey(identity.master, raw));
   await setMeta(`role:${res.stream}`, res.role);
+  // Code merken: fehlt der Schlüssel später, lässt er sich neu holen.
+  await setMeta(`code:${res.stream}`, code);
+  // Ohne Schlüssel wurde früher nichts angewendet — von vorne ziehen.
+  await setMeta(`cursor:${res.owner}:${res.stream}`, 0);
   return { owner: res.owner, stream: res.stream, role: res.role };
 }
 
@@ -299,6 +303,11 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
   for (const link of joined) {
     // Rolle merken (für „darf schreiben" in der Oberfläche).
     if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) await setMeta(`role:${link.stream}`, link.role);
+    // Fehlt der Kalender-Schlüssel (z. B. nach Aufräumen), über den Code neu holen.
+    if (!(await getKey(identity, link.stream))) {
+      const code = await getMeta<string>(`code:${link.stream}`);
+      if (code) await redeemInvite(identity, code).catch(() => undefined);
+    }
     const slot = `cursor:${link.owner}:${link.stream}`;
     const since = (await getMeta<number>(slot)) ?? 0;
     const res = await call<{ rev: number; changes: Change[] }>(
@@ -309,8 +318,10 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       if (pending.has(`${change.stream}:${change.id}`)) continue;
       const local = (await allRows(change.stream)).find((r) => r.id === change.id);
       if (change.deleted) {
-        // Fremde Löschung betrifft nur die Kopie — eigene Zeilen bleiben.
-        if (!(await foreignIds())[change.id]) continue;
+        // Termine gelten gemeinsam: eine Löschung wirkt überall. Ein fremder
+        // Kalender dagegen verschwindet nur als Kopie (der Besitzer behält ihn).
+        const foreign = Boolean((await foreignIds())[change.id]);
+        if (!foreign && change.stream === 'calendars') continue;
         if (change.stream === 'calendars') {
           // Termine dieses Kalenders verschwinden mit und gelten nicht mehr als fremd.
           const own = (await allRows('events')).filter((r) => r.ref === change.id);
