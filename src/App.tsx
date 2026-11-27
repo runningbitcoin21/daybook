@@ -1,7 +1,7 @@
 // Anmeldung und Hülle: die eigentliche Oberfläche liegt in pages/Index.
 import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
-import { deriveIdentity, randomHex, type Identity } from '@/lib/crypto';
+import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } from '@/lib/crypto';
 import * as db from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { useDaybookState } from '@/hooks/useDaybook';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 
 const META_ID = 'account:id';
 const META_VERIFIER = 'account:verifier';
+const META_KEY = 'account:key';
 
 type Phase = 'loading' | 'unlock' | 'ready';
 
@@ -24,10 +25,23 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
-    const timeout = new Promise<null>((r) => setTimeout(() => r(null), 4000));
-    void Promise.race([db.getMeta<string>(META_ID), timeout])
-      .then(() => setPhase('unlock'))
-      .catch(() => setPhase('unlock'));
+    window.__daybookBuild = document.querySelector('[data-build]')?.getAttribute('data-build') ?? '';
+    // Einmal angemeldet bleibt angemeldet: der Schlüssel liegt im Gerät.
+    void (async () => {
+      try {
+        const saved = await db.getMeta<{ raw: string; accountId: string; verifier: string; salt: string }>(META_KEY);
+        if (!saved) {
+          setPhase('unlock');
+          return;
+        }
+        const id = await importMaster(saved.raw, saved.accountId, saved.verifier, saved.salt);
+        await sync.login(id);
+        setIdentity(id);
+        setPhase('ready');
+      } catch {
+        setPhase('unlock');
+      }
+    })();
   }, []);
 
   useEffect(() => {
@@ -45,6 +59,7 @@ export default function App() {
       await db.setMeta(META_ID, id.accountId);
       await db.setMeta(META_VERIFIER, id.verifier);
       await sync.register(id);
+      await db.setMeta(META_KEY, { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt });
       setPass('');
       setIdentity(id);
       setPhase('ready');
@@ -57,6 +72,7 @@ export default function App() {
 
   function logout() {
     sync.forgetToken();
+    void db.deleteMeta(META_KEY);
     setIdentity(null);
     window.__daybookIdentity = undefined;
     setPhase('unlock');

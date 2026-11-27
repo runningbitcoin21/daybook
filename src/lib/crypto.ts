@@ -71,6 +71,17 @@ export async function deriveIdentity(passphrase: string, _saltB64?: string): Pro
   };
 }
 
+/** Masterschlüssel als base64 (für „einmal anmelden"). */
+export async function exportMaster(identity: Identity): Promise<string> {
+  const raw = await crypto.subtle.exportKey('raw', identity.master);
+  return toB64(new Uint8Array(raw));
+}
+
+export async function importMaster(b64: string, accountId: string, verifier: string, salt = ''): Promise<Identity> {
+  const master = await crypto.subtle.importKey('raw', fromB64(b64) as unknown as BufferSource, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+  return { accountId, verifier, salt, master };
+}
+
 export interface Sealed {
   ct: string;
   nonce: string;

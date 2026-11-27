@@ -36,6 +36,33 @@ export function useDaybookState(identity: Identity | null) {
     setRoles(next);
   }, []);
 
+  // Termine ohne Kalender (z. B. nach dem Löschen ihres Kalenders) einsammeln.
+  const repairOrphans = useCallback(async () => {
+    const all = await db.allRows();
+    const cals = all.filter((r) => r.kind === 'calendars');
+    const orphans = all.filter((r) => r.kind === 'events' && !cals.some((c) => c.id === r.ref));
+    if (orphans.length === 0) return;
+    let target = cals[0]?.id;
+    if (!target) {
+      target = crypto.randomUUID();
+      if (identity) {
+        const { newContentKey, exportKey, wrapKey } = await import('@/lib/crypto');
+        const sealed = await wrapKey(identity.master, await exportKey(await newContentKey()));
+        await db.setMeta(`key:${target}`, sealed);
+        await db.putRow({ kind: 'keys', id: `cal:${target}`, ref: target, updatedAt: Date.now(), data: { sealed } });
+      }
+      await db.putRow({
+        kind: 'calendars',
+        id: target,
+        ref: target,
+        updatedAt: Date.now(),
+        data: { name: 'Kalender', color: nextCalendarColor([]) },
+      });
+    }
+    for (const row of orphans) await db.putRow({ ...row, ref: target, updatedAt: Date.now() });
+    await refresh();
+  }, [identity, refresh]);
+
   useEffect(() => {
     if (!identity) return;
     let alive = true;
@@ -54,7 +81,7 @@ export function useDaybookState(identity: Identity | null) {
         running.current = false;
       }
     };
-    const kick = window.setTimeout(() => void tick(), 0);
+    const kick = window.setTimeout(() => void repairOrphans().then(() => tick()), 0);
     const timer = window.setInterval(() => void tick(), 30_000);
     const onVis = () => document.visibilityState === 'visible' && void tick();
     document.addEventListener('visibilitychange', onVis);

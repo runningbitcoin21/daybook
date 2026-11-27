@@ -122,6 +122,14 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
   return row?.value;
 }
 
+export async function deleteMeta(key: string): Promise<void> {
+  if (MEMORY) {
+    memMeta.delete(key);
+    return;
+  }
+  await tx('meta', 'readwrite', (s) => s.delete(key) as IDBRequest<unknown>);
+}
+
 export async function setMeta(key: string, value: unknown): Promise<void> {
   if (MEMORY) {
     memMeta.set(key, value);
