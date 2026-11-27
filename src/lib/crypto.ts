@@ -52,9 +52,14 @@ export interface Identity {
   master: CryptoKey;
 }
 
-/** Aus Passphrase + Salz die Identität ableiten (Salz neu = neue Identität). */
-export async function deriveIdentity(passphrase: string, saltB64?: string): Promise<Identity> {
-  const salt = saltB64 ? fromB64(saltB64) : randomBytes(16);
+/** Festes Salz: dieselbe Passphrase ergibt auf JEDEM Gerät dieselbe
+ *  Identität — ohne gespeicherte Datei. (Zufälliges Salz ginge auch, bräuchte
+ *  aber einen Server-Lookup, den ein frisches Gerät nicht kennt.) */
+const FIXED_SALT = 'daybook4.v4.identity';
+
+/** Aus der Passphrase die Identität ableiten. */
+export async function deriveIdentity(passphrase: string, _saltB64?: string): Promise<Identity> {
+  const salt = enc.encode(FIXED_SALT);
   const master = await derive(passphrase, salt);
   const raw = await crypto.subtle.exportKey('raw', master);
   const hex = [...new Uint8Array(raw)].map((b) => b.toString(16).padStart(2, '0')).join('');

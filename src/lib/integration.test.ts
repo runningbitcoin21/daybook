@@ -64,7 +64,7 @@ beforeEach(async () => {
   store = createStore(join(dir, 'it.sqlite'));
   server = createServer((rq, rs) => {
     const url = new URL(rq.url ?? '/', 'http://x');
-    handle(rq, rs, url.pathname, url.searchParams, store).then((h) => {
+    handle(rq, rs, url.pathname.replace('/sync/v4', '/api/v1'), url.searchParams, store).then((h) => {
       if (!h) rs.writeHead(404).end();
     });
   });

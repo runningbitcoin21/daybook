@@ -4,7 +4,7 @@
 import { open, seal, unwrapKey, wrapKey, type Identity, type Sealed } from './crypto';
 import { allRows, deleteRow, getMeta, putRow, setMeta, type Kind, type Row } from './db';
 
-const BASE = '/api/v1';
+const BASE = '/sync/v4';
 const SENT = 'sent';
 const TOMBS = 'tombs';
 const FOREIGN = 'foreign';
@@ -251,6 +251,7 @@ export async function redeemInvite(identity: Identity, code: string): Promise<Jo
   if (!raw) throw new Error('Schlüssel nicht lesbar');
   // Für dieses Gerät mit dem MASTER neu verpacken (der Code ist danach egal).
   await setMeta(keySlot(res.stream), await wrapKey(identity.master, raw));
+  await setMeta(`role:${res.stream}`, res.role);
   return { owner: res.owner, stream: res.stream, role: res.role };
 }
 
@@ -264,6 +265,8 @@ export async function joinedShares(): Promise<Joined[]> {
 export async function pullForeign(identity: Identity, joined: Joined[]): Promise<number> {
   let n = 0;
   for (const link of joined) {
+    // Rolle merken (für „darf schreiben" in der Oberfläche).
+    if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) await setMeta(`role:${link.stream}`, link.role);
     const slot = `cursor:${link.owner}:${link.stream}`;
     const since = (await getMeta<number>(slot)) ?? 0;
     const res = await call<{ rev: number; changes: Change[] }>(

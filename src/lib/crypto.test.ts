@@ -10,10 +10,13 @@ describe('Identität', () => {
     expect(b.verifier).toBe(a.verifier);
   });
 
-  it('anderes Salz = andere Identität', async () => {
+  it('gleiche Passphrase ergibt überall dieselbe Identität (auch ohne Salz)', async () => {
     const a = await deriveIdentity('ein langes Passwort');
     const b = await deriveIdentity('ein langes Passwort');
-    expect(b.accountId).not.toBe(a.accountId);
+    expect(b.accountId).toBe(a.accountId);
+    expect(b.verifier).toBe(a.verifier);
+    const c = await deriveIdentity('ein anderes langes Passwort');
+    expect(c.accountId).not.toBe(a.accountId);
   });
 
   it('andere Passphrase = anderer Verifier', async () => {

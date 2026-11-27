@@ -258,6 +258,16 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // NIP-98-Token (der Nostr-pubkey IST der Account), NICHT per Cookie/Basic —
     // der Account braucht Geräte-übergreifende Identität, nicht Browser-Sitzung.
     // Muss VOR dem Auth-Gate laufen: der Token ersetzt hier Cookie und Basic.
+    // v4 zusätzlich unter /sync/v4 (dieser Pfad ist am Proxy bereits offen).
+    if (requestUrl.pathname.startsWith('/sync/v4/')) {
+      v4Store ??= createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
+      const inner = requestUrl.pathname.replace('/sync/v4', '/api/v1');
+      const handled4s = await handleV4(req, res, inner, requestUrl.searchParams, v4Store);
+      if (handled4s) return;
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'unknown api route' }));
+    }
+
     if (requestUrl.pathname.startsWith('/api/v1/')) {
       v4Store ??= createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
       const handled4 = await handleV4(req, res, requestUrl.pathname, requestUrl.searchParams, v4Store);

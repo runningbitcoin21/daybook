@@ -28,6 +28,7 @@ export default function App() {
   const [draft, setDraft] = useState({ title: '', start: '09:00', end: '10:00', notes: '' });
   const [calName, setCalName] = useState('');
   const [invite, setInvite] = useState('');
+  const [roles, setRoles] = useState<Record<string, string>>({});
   const [inviteOut, setInviteOut] = useState('');
   const [status, setStatus] = useState('');
   const running = useRef(false);
@@ -35,6 +36,12 @@ export default function App() {
   const refresh = useCallback(async () => {
     const all = await db.allRows();
     setRows(all);
+    const nextRoles: Record<string, string> = {};
+    for (const c of all.filter((r) => r.kind === 'calendars')) {
+      const role = await db.getMeta<string>(`role:${c.id}`);
+      if (role) nextRoles[c.id] = role;
+    }
+    setRoles(nextRoles);
     const cals = all.filter((r) => r.kind === 'calendars');
     setActive((cur) => (cur && cals.some((c) => c.id === cur) ? cur : (cals[0]?.id ?? '')));
   }, []);
@@ -94,6 +101,25 @@ export default function App() {
     return () => stop?.();
   }, [identity, refresh, startSync]);
 
+  async function doLogin() {
+    setBusy(true);
+    setError('');
+    try {
+      if (pass.length < 8) throw new Error('Mindestens 8 Zeichen.');
+      const id = await deriveIdentity(pass);
+      await db.setMeta(META_ID, id.accountId);
+      await db.setMeta(META_VERIFIER, id.verifier);
+      await sync.register(id);
+      setPass('');
+      setIdentity(id);
+      setPhase('ready');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fehler');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function doSetup() {
     setBusy(true);
     setError('');
@@ -136,7 +162,7 @@ export default function App() {
   const calendars = useMemo(() => rows.filter((r) => r.kind === 'calendars'), [rows]);
   const events = useMemo(() => rows.filter((r) => r.kind === 'events' && r.data.date === selected), [rows, selected]);
   const current = calendars.find((c) => c.id === active);
-  const readOnly = Boolean(current?.data.sharedFrom);
+  const readOnly = Boolean(current?.data.sharedFrom) && roles[current?.id ?? ''] !== 'write';
 
   async function createCalendar() {
     if (!calName.trim()) return;
@@ -201,6 +227,7 @@ export default function App() {
     try {
       const link = await sync.redeemInvite(identity, invite.trim().toUpperCase());
       await sync.round(identity);
+      await sync.pullForeign(identity, await sync.joinedShares());
       await refresh();
       setActive(link.stream);
       setInvite('');
@@ -240,8 +267,8 @@ export default function App() {
           onKeyDown={(e) => e.key === 'Enter' && (setup ? doSetup() : doUnlock())}
         />
         {error ? <p className="text-sm" style={{ color: '#f87171' }}>{error}</p> : null}
-        <button className="btn primary" disabled={busy} onClick={setup ? doSetup : doUnlock}>
-          {setup ? 'Einrichten' : 'Entsperren'}
+        <button className="btn primary" disabled={busy} onClick={setup ? doSetup : doLogin}>
+          {busy ? 'Bitte warten…' : setup ? 'Einrichten' : 'Entsperren'}
         </button>
         {!setup ? <p className="muted text-xs">Neues Gerät? Gleiche Passphrase eingeben — die Daten kommen vom Server.</p> : null}
       </main>
