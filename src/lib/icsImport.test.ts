@@ -52,3 +52,18 @@ describe('ICS in Zeilen', () => {
     expect(warnings.join(' ')).toMatch(/Keine Termine/);
   });
 });
+
+describe('Entdopplung je Kalender', () => {
+  it('legt dieselbe Datei in einem anderen Kalender erneut an', async () => {
+    const db = await import('./db');
+    const { importIcs } = await import('./icsImport');
+    await db.clearAll();
+    const text = ics([ev('dup@x', '20261224', 'Doppelt')]);
+    const first = await importIcs('calA', text);
+    const again = await importIcs('calA', text);
+    const other = await importIcs('calB', text);
+    expect(first.added).toBe(1);
+    expect(again.added).toBe(0);
+    expect(other.added).toBe(1);
+  });
+});

@@ -313,9 +313,26 @@ export function useDaybookState(identity: Identity | null) {
   /* -------------------------------------------------------------- Import */
 
   async function importIcs(name: string, raw: string, targetCalendarId?: string): Promise<string[]> {
-    const out = await importRows(targetCalendarId || calendars[0]?.id || '', raw);
+    let target = targetCalendarId;
+    if (!target) {
+      // „Neuer Kalender" heißt: einen anlegen, NICHT in einen bestehenden mischen.
+      if (!identity) return ['Nicht angemeldet'];
+      target = crypto.randomUUID();
+      const { newContentKey, exportKey, wrapKey } = await import('@/lib/crypto');
+      const sealed = await wrapKey(identity.master, await exportKey(await newContentKey()));
+      await db.setMeta(`key:${target}`, sealed);
+      await db.putRow({ kind: 'keys', id: `cal:${target}`, ref: target, updatedAt: Date.now(), data: { sealed } });
+      await db.putRow({
+        kind: 'calendars',
+        id: target,
+        ref: target,
+        updatedAt: Date.now(),
+        data: { name: name.replace(/\.ics$/i, '') || 'Import', color: nextCalendarColor(calendars) },
+      });
+      await refresh();
+    }
+    const out = await importRows(target, raw);
     await refresh();
-    void name;
     return out.warnings;
   }
 

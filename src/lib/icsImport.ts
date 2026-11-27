@@ -71,8 +71,12 @@ function parseParts(iso: string): { y: number; m: number; d: number } {
 /** Schreibt die Datei; bereits vorhandene Termine (gleiche UID + Tag) bleiben. */
 export async function importIcs(calendarId: string, text: string): Promise<ImportOutcome> {
   const { rows, warnings } = icsToRows(text, calendarId);
+  // Nur innerhalb DIESES Kalenders entdoppeln — ein anderer Kalender ist eine
+  // eigene Sammlung, auch wenn dieselbe Datei dort schon liegt.
   const existing = new Set(
-    (await db.allRows('events')).map((r) => `${String(r.data.uid ?? '')}|${String(r.data.date ?? '')}`),
+    (await db.allRows('events'))
+      .filter((r) => r.ref === calendarId)
+      .map((r) => `${String(r.data.uid ?? '')}|${String(r.data.date ?? '')}`),
   );
   let added = 0;
   for (const row of rows) {
