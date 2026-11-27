@@ -30,10 +30,11 @@ import {
 } from '@/lib/calendars';
 import { addDays, todayISO } from '@/lib/date';
 import { runRound, singleFlight } from '@/sync/session';
-import { createTransport, type Change as SyncChange, type StreamName } from '@/sync/transport';
-import { applyChanges, rowToChange, tombstoneChange, ROW_KINDS, SPECS, type RowKind as SyncKind } from '@/sync/rows';
-import { ensureAccountKey, cachedCalendarKey, acceptCalendarKey } from '@/sync/keys';
+import { createTransport } from '@/sync/transport';
+import { applyChanges, tombstoneChange, ROW_KINDS, SPECS, type RowKind as SyncKind } from '@/sync/rows';
+import { ensureAccountKey, acceptCalendarKey, ensureCalendarKey as ensureSyncKey } from '@/sync/keys';
 import { enqueue } from '@/sync/store';
+import { collectDirty, markSent } from '@/sync/queue';
 import { wrapKeyFor } from '@/sync/crypto';
 import { withSignerTimeout } from '@/lib/signerGuard';
 import { expandEvents, parseIcs, todoToTask } from '@/lib/ics';
@@ -250,6 +251,9 @@ function normalizeRecurrence(r: Recurrence): Recurrence {
   return r;
 }
 
+/** Nostr als Einladungsweg? v3: aus — alles läuft über den Server. */
+const USE_NOSTR_INVITES = false;
+
 /**
  * Hook tests render useDaybook without the Nostr/Query providers around it, so
  * both context hooks may throw. Reading them through a try keeps the local
@@ -333,18 +337,14 @@ export function useDaybook(): Daybook {
       tasks: async () => setTasks(loadTasksSafely(await db.loadTasks())),
       contacts: async () => undefined,
     };
-    const markSlot = `daybook-v2:mark:${user.pubkey}`;
     let accountKey = '';
+    const pullKeys = async () => {
+      const pull = await transport.pull(0);
+      return pull.changes.filter((c) => c.stream === 'keys' && c.env && !c.deleted).map((c) => ({ id: c.id, env: c.env! }));
+    };
     const round = singleFlight(async () => {
       try {
-        accountKey = await ensureAccountKey(user.pubkey, user.signer as never, transport, async () => {
-          const pull = await transport.pull(0);
-          return pull.changes
-            .filter((c) => c.stream === 'keys' && c.env && !c.deleted)
-            .map((c) => ({ id: c.id, env: c.env! }));
-        });
-        const mark = Number(localStorage.getItem(markSlot) ?? 0);
-        const startedAt = Date.now();
+        accountKey = await ensureAccountKey(user.pubkey, user.signer as never, transport, pullKeys);
         const result = await runRound({
           pubkey: user.pubkey,
           signer: user.signer as never,
@@ -356,21 +356,25 @@ export function useDaybook(): Daybook {
               notify: (kind) => void kindRefresh[kind](),
               fromShared: origin === 'shared',
             }),
-          collect: async () => {
-            const out: Partial<Record<StreamName, SyncChange[]>> = {};
-            for (const kind of ROW_KINDS) {
-              const rows = await SPECS[kind].load();
-              for (const row of rows) {
-                if (SPECS[kind].timeOf(row) <= mark) continue;
-                if (kind !== 'calendars' && kind !== 'tasks' && kind !== 'contacts') {
-                  const ref = SPECS[kind].refOf(row);
-                  if (ref && !cachedCalendarKey(user.pubkey, ref)) continue;
-                }
-                const change = await rowToChange(kind, row, accountKey, user.pubkey);
-                if (change) (out[SPECS[kind].stream] ??= []).push(change);
-              }
-            }
-            return out;
+          collect: () =>
+            collectDirty({
+              pubkey: user.pubkey,
+              signer: user.signer as never,
+              accountKey,
+              transport,
+              pullKeys,
+              keyResolver: (calendarId) =>
+                ensureSyncKey(user.pubkey, calendarId, accountKey, transport, pullKeys).catch(() => null),
+            }),
+          onApplied: (ids) => {
+            const kindOf = new Map(ROW_KINDS.map((k) => [SPECS[k].stream, k]));
+            markSent(
+              user.pubkey,
+              ids.flatMap(({ id, stream, updatedAt }) => {
+                const kind = kindOf.get(stream as never);
+                return kind ? [{ id, kind, changedAt: updatedAt }] : [];
+              }),
+            );
           },
           onSharedError: (message) => postDebug({ step: 'sync-shared-error', message }),
           shares: async () => {
@@ -408,7 +412,6 @@ export function useDaybook(): Daybook {
             return [...mine, ...guests];
           },
         });
-        localStorage.setItem(markSlot, String(startedAt));
         postDebug({ step: 'sync-round', pulled: result.pulled, pushed: result.pushed, rev: result.rev, quota: result.quota });
       } catch (err) {
         postDebug({ step: 'sync-round-error', message: err instanceof Error ? err.message : String(err) });
@@ -1922,11 +1925,16 @@ export function useDaybook(): Daybook {
         // beobachtete Fall: die UI zeigte „eingeladen", es war nie gesendet).
         // Jeder Schritt wird geloggt — die Kette darf nie wieder stumm sterben.
         postDebug({ step: 'share', phase: 'start', calendar: id.slice(0, 8), to: pubkey.slice(0, 8) });
-        try {
-          await sendInvite(next, pubkey, role);
-          postDebug({ step: 'share', phase: 'invite-done', calendar: id.slice(0, 8) });
-        } catch (err) {
-          postDebug({ step: 'share', phase: 'invite-error', error: String(err).slice(0, 140) });
+        // Einladungen laufen NUR noch über den Server (v3, Nostr ist raus).
+        // Der Wrap am Server trägt den Schlüssel, die Einladungsliste des
+        // Empfängers kommt aus derselben Quelle — keine Relay-Abhängigkeit.
+        if (USE_NOSTR_INVITES) {
+          try {
+            await sendInvite(next, pubkey, role);
+            postDebug({ step: 'share', phase: 'invite-done', calendar: id.slice(0, 8) });
+          } catch (err) {
+            postDebug({ step: 'share', phase: 'invite-error', error: String(err).slice(0, 140) });
+          }
         }
         // Runde 40: die Freigabe auch am VPS registrieren — dort läuft der
         // ACL-geprüfte Datenzugriff des Empfängers (der Schlüssel geht

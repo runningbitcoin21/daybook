@@ -25,6 +25,7 @@ import { SyncStatus } from '@/components/daybook/SyncStatus';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { SettingsPanel } from '@/components/SettingsPanel';
+import { LoginRestore } from '@/components/LoginRestore';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAppContext } from '@/hooks/useAppContext';
 import { dueForBucket, useDaybook } from '@/hooks/useDaybook';
@@ -326,6 +327,7 @@ const Index = () => {
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
       <UpdateBanner />
+      <LoginRestore />
       <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
         {/* Sidebar (desktop): brand, mini calendar with real navigation, areas */}
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-border/60 bg-card/40 px-4 py-5 md:flex">

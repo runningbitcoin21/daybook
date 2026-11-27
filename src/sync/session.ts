@@ -29,6 +29,8 @@ export interface RoundDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Fehler bei geteilten Zügen (Diagnose). */
   onSharedError?: (message: string) => void;
+  /** Bestätigte Änderungen (Stream + Id) — der Aufrufer merkt sie als gesendet. */
+  onApplied?: (applied: { id: string; stream: StreamName; updatedAt: number }[]) => void;
 }
 
 export interface RoundResult {
@@ -104,10 +106,16 @@ export async function runRound(deps: RoundDeps): Promise<RoundResult> {
       const result = await transport.push(pulled.rev, collected);
       pushed = result.applied.length;
       quota = result.quota === true;
+      const confirmed: { id: string; stream: StreamName; updatedAt: number }[] = [];
       for (const id of result.applied) {
         const hit = Object.entries(collected).find(([, list]) => list?.some((c) => c.id === id));
-        if (hit) dequeue(deps.pubkey, hit[0] as StreamName, id);
+        const change = hit?.[1]?.find((c) => c.id === id);
+        if (hit && change) {
+          dequeue(deps.pubkey, hit[0] as StreamName, id);
+          confirmed.push({ id, stream: hit[0] as StreamName, updatedAt: change.updatedAt });
+        }
       }
+      deps.onApplied?.(confirmed);
     }
 
     setBackoff(deps.pubkey, 0);

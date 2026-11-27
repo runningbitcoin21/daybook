@@ -144,15 +144,41 @@ describe(`Sync v2 live (${BASE})`, () => {
     account.key = '';
     await boot(t1);
     const r3 = await runRound(deps(t1));
-    console.log(`Gerät 3: angewendet=${r3.pulled}, Termin=${(await db.loadManualEvents()).length}, Kalender=${(await db.loadCalendars()).length}, Schlüssel=${cachedCalendarKey(pubkey, CAL) ? 'ja' : 'nein'}`);
-    expect((await db.loadManualEvents()).length).toBe(0);
+    console.log(`Gerät 3: angewendet=${r3.pulled}, Termin da=${(await db.loadManualEvents()).some((e) => e.id === EV)}, Kalender=${(await db.loadCalendars()).length}`);
+    expect((await db.loadManualEvents()).some((e) => e.id === EV)).toBe(false);
+
+    // Altbestand: Zeilen von vor 30 Tagen, kein Sent-Merkzettel — genau der
+    // Feldzustand (134 alte Termine, nichts ging raus).
+    switchTo('dev4');
+    await clearDb();
+    localStorage.clear();
+    account.key = '';
+    await boot(t1);
+    const oldT = Date.now() - 30 * 24 * 3600 * 1000;
+    const OCAL = `${CAL}-alt`;
+    await db.saveCalendar({ id: OCAL, name: 'Altbestand', color: 'blue', shared: false, sharedWith: [], visible: true, createdAt: oldT, updatedAt: oldT, key: KEY });
+    rememberCalendarKey(pubkey, OCAL, KEY);
+    await t1.push(0, { keys: [{ id: `cal:${OCAL}`, stream: 'keys', ref: OCAL, updatedAt: oldT, env: await seal(account.key, { key: KEY, calendarId: OCAL }) }] });
+    await db.saveManualEvent({ id: `${OCAL}-e1`, calendarId: OCAL, title: 'Alter Termin', date: '2026-12-24', startTime: '10:00', endTime: '11:00', allDay: false, category: '', notes: '', createdAt: oldT, updatedAt: oldT });
+    const oldPush = await runRound(deps(t1));
+    console.log(`Altbestand: gepusht ${oldPush.pushed}`);
+    expect(oldPush.pushed).toBeGreaterThan(0);
+
+    // Ein frisches Gerät muss den alten Termin bekommen.
+    switchTo('dev5');
+    await clearDb();
+    localStorage.clear();
+    account.key = '';
+    await boot(t1);
+    await runRound(deps(t1));
+    expect((await db.loadManualEvents()).some((e) => e.id === `${OCAL}-e1`)).toBe(true);
 
     // Wipe-Wiederherstellung auf Gerät 3 (ohne localStorage-Neustart).
     localStorage.removeItem(`daybook-v2:mark:${pubkey}`);
     localStorage.removeItem(`daybook-v2:cursor:${pubkey}`);
     await clearDb();
     await runRound(deps(t1));
-    console.log(`Wiederherstellung: Kalender=${(await db.loadCalendars()).length}, Termine=${(await db.loadManualEvents()).length}`);
+    console.log(`Wiederherstellung: Kalender=${(await db.loadCalendars()).length}`);
     expect((await db.loadCalendars()).some((c) => c.id === CAL)).toBe(true);
   });
 });
