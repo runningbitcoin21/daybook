@@ -175,6 +175,31 @@ describe('Zwei Geräte, ein Konto', () => {
   });
 });
 
+describe('Aufgaben (ohne Kalender)', () => {
+  it('Aufgaben wandern zwischen Geräten und Löschung bleibt', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount();
+    await db.putRow({ kind: 'tasks', id: 't1', ref: '', updatedAt: Date.now(), data: { title: 'Müll raus', due: '2026-12-01', done: false } });
+    await sync.round(a);
+
+    device();
+    const b = await deriveIdentity('ein sehr langes Passwort', a.salt);
+    await sync.login(b);
+    await sync.round(b);
+    expect((await db.allRows('tasks')).map((t) => t.data.title)).toEqual(['Müll raus']);
+
+    await sync.queueTombstone('tasks', 't1', '');
+    await db.deleteRow('tasks', 't1');
+    await sync.round(b);
+
+    device();
+    const c = await deriveIdentity('ein sehr langes Passwort', a.salt);
+    await sync.login(c);
+    await sync.round(c);
+    expect(await db.allRows('tasks')).toHaveLength(0);
+  });
+});
+
 describe('Teilen', () => {
   it('Gast löst Code ein, sieht den Kalender, schreibt, Besitzer bekommt es', { timeout: 40_000 }, async () => {
     device();

@@ -31,7 +31,12 @@ export default function App() {
   const [invite, setInvite] = useState('');
   const [icsText, setIcsText] = useState('');
   const [importTarget, setImportTarget] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const [importNote, setImportNote] = useState('');
+  const [importOk, setImportOk] = useState(false);
+  const [view, setView] = useState<'tag' | 'woche' | 'monat'>('tag');
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskDue, setTaskDue] = useState(() => iso(new Date()));
   const [roles, setRoles] = useState<Record<string, string>>({});
   const [inviteOut, setInviteOut] = useState('');
   const [status, setStatus] = useState('');
@@ -173,11 +178,21 @@ export default function App() {
 
   const calendars = useMemo(() => rows.filter((r) => r.kind === 'calendars'), [rows]);
   const events = useMemo(() => rows.filter((r) => r.kind === 'events' && r.data.date === selected), [rows, selected]);
+  const tasks = useMemo(
+    () => rows.filter((r) => r.kind === 'tasks').sort((a, b) => String(a.data.due ?? '9999').localeCompare(String(b.data.due ?? '9999'))),
+    [rows],
+  );
+  const eventsOf = useCallback(
+    (day: string) => rows.filter((r) => r.kind === 'events' && r.data.date === day),
+    [rows],
+  );
+  const today = iso(new Date());
   const current = calendars.find((c) => c.id === active);
   const readOnly = Boolean(current?.data.sharedFrom) && roles[current?.id ?? ''] !== 'write';
 
-  async function createCalendar() {
-    if (!calName.trim()) return;
+  async function createCalendar(fixedName?: string) {
+    const name = (fixedName ?? calName).trim();
+    if (!name) return '';
     const key = await newContentKey();
     const sealed = await wrapKey(identity!.master, await exportKey(key));
     const id = crypto.randomUUID();
@@ -188,11 +203,14 @@ export default function App() {
       id,
       ref: id,
       updatedAt: Date.now(),
-      data: { name: calName.trim(), color: '#3ba55d' },
+      data: { name, color: '#3ba55d' },
     });
-    setCalName('');
-    setDialog(null);
+    if (!fixedName) {
+      setCalName('');
+      setDialog(null);
+    }
     await refresh();
+    return id;
   }
 
   async function createEvent() {
@@ -216,14 +234,23 @@ export default function App() {
   }
 
   async function runImport() {
-    const target = importTarget || active;
     setBusy(true);
     setImportNote('');
+    setImportOk(false);
     try {
-      if (!target) throw new Error('Erst einen Kalender anlegen oder auswählen.');
-      if (!icsText.trim()) throw new Error('Keine Datei-Inhalte.');
-      const out = await importIcs(target, icsText);
+      // Datei hat Vorrang; der Text ist nur Ersatz.
+      let text = icsText;
+      const file = fileRef.current?.files?.[0];
+      if (file) text = await file.text();
+      if (!text.trim()) throw new Error('Erst eine Datei wählen oder Text einfügen.');
+      let target = importTarget || active;
+      if (target === '__new' || !target) {
+        target = await createCalendar('Import');
+      }
+      const out = await importIcs(target, text);
       await refresh();
+      setActive(target);
+      setImportOk(true);
       setImportNote(
         `${out.added} Termine übernommen, ${out.skipped} bereits vorhanden.` +
           (out.warnings.length ? ` Hinweise: ${out.warnings.slice(0, 3).join('; ')}` : ''),
@@ -238,6 +265,31 @@ export default function App() {
   async function removeCalendar(row: Row) {
     await sync.queueTombstone('calendars', row.id, row.id);
     await db.deleteRow('calendars', row.id);
+    await refresh();
+  }
+
+  async function addTask() {
+    const title = taskTitle.trim();
+    if (!title) return;
+    await db.putRow({
+      kind: 'tasks',
+      id: crypto.randomUUID(),
+      ref: '',
+      updatedAt: Date.now(),
+      data: { title, due: taskDue, done: false },
+    });
+    setTaskTitle('');
+    await refresh();
+  }
+
+  const toggleTask = useCallback(async (row: Row) => {
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done: !row.data.done } });
+    await refresh();
+  }, [refresh]);
+
+  async function removeTask(id: string) {
+    await sync.queueTombstone('tasks', id, '');
+    await db.deleteRow('tasks', id);
     await refresh();
   }
 
@@ -383,27 +435,121 @@ export default function App() {
       </aside>
 
       <main className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <div className="muted text-xs">{dayName(new Date(selected))}</div>
             <div className="text-sm">{current ? String(current.data.name) : 'Kein Kalender'}</div>
           </div>
-          <button className="btn primary" disabled={!active || readOnly} onClick={() => setDialog('event')}>+ Termin</button>
+          <div className="flex items-center gap-1">
+            {(['tag', 'woche', 'monat'] as const).map((v) => (
+              <button
+                key={v}
+                className="btn ghost text-xs"
+                style={{ background: view === v ? 'var(--card)' : 'transparent' }}
+                onClick={() => setView(v)}
+              >
+                {v === 'tag' ? 'Tag' : v === 'woche' ? 'Woche' : 'Monat'}
+              </button>
+            ))}
+            <button className="btn primary text-xs" disabled={!active || readOnly} onClick={() => setDialog('event')}>+ Termin</button>
+          </div>
         </div>
 
-        {events.length === 0 ? <p className="muted text-sm">Nichts an diesem Tag.</p> : null}
-        <ul className="space-y-2">
-          {events.map((e) => (
-            <li key={e.id} className="card flex items-start justify-between gap-2 p-3">
-              <div>
-                <div className="text-sm font-medium">{String(e.data.title)}</div>
-                <div className="muted text-xs">{String(e.data.start)}–{String(e.data.end)}</div>
-                {e.data.notes ? <div className="muted mt-1 text-xs">{String(e.data.notes)}</div> : null}
-              </div>
-              <button className="btn ghost" onClick={() => removeEvent(e.id)}>×</button>
-            </li>
-          ))}
-        </ul>
+        {view === 'tag' ? (
+          <>
+            {events.length === 0 ? <p className="muted text-sm">Nichts an diesem Tag.</p> : null}
+            <ul className="space-y-2">
+              {events.map((e) => (
+                <li key={e.id} className="card flex items-start justify-between gap-2 p-3">
+                  <div>
+                    <div className="text-sm font-medium">{String(e.data.title)}</div>
+                    {e.data.start ? <div className="muted text-xs">{String(e.data.start)}–{String(e.data.end)}</div> : <div className="muted text-xs">ganztägig</div>}
+                    {e.data.notes ? <div className="muted mt-1 text-xs">{String(e.data.notes)}</div> : null}
+                  </div>
+                  <button className="btn ghost" onClick={() => removeEvent(e.id)}>×</button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+
+        {view === 'woche' ? (
+          <div className="grid grid-cols-7 gap-1 text-xs">
+            {weekDays(selected).map((day) => {
+              const list = eventsOf(day);
+              return (
+                <div key={day} className="min-h-24 rounded p-1" style={{ background: day === today ? 'var(--card)' : 'transparent', border: '1px solid var(--line)' }}>
+                  <button className="muted mb-1 block w-full text-left" onClick={() => { setSelected(day); setView('tag'); }}>
+                    {new Date(`${day}T12:00`).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric' })}
+                  </button>
+                  {list.slice(0, 6).map((e) => (
+                    <div key={e.id} className="truncate rounded px-1" style={{ background: 'var(--card)' }} title={String(e.data.title)}>
+                      {String(e.data.title)}
+                    </div>
+                  ))}
+                  {list.length > 6 ? <div className="muted">+{list.length - 6}</div> : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {view === 'monat' ? (
+          <div className="grid grid-cols-7 gap-1 text-xs">
+            {buildMonth(month).map((day) => {
+              const dayIso = iso(day);
+              const list = eventsOf(dayIso);
+              return (
+                <button
+                  key={dayIso}
+                  className="min-h-20 rounded p-1 text-left align-top"
+                  style={{
+                    border: '1px solid var(--line)',
+                    background: dayIso === selected ? 'var(--card)' : 'transparent',
+                    opacity: day.getMonth() === month.getMonth() ? 1 : 0.45,
+                  }}
+                  onClick={() => { setSelected(dayIso); setView('tag'); }}
+                >
+                  <span className="mono">{day.getDate()}</span>
+                  {list.slice(0, 3).map((e) => (
+                    <span key={e.id} className="mt-0.5 block truncate">{String(e.data.title)}</span>
+                  ))}
+                  {list.length > 3 ? <span className="muted block">+{list.length - 3}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <div className="mt-6">
+          <strong className="text-sm">Aufgaben</strong>
+          <div className="mt-2 flex gap-1">
+            <input
+              className="input flex-1"
+              placeholder="Neue Aufgabe"
+              value={taskTitle}
+              onChange={(e) => setTaskTitle(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void addTask()}
+            />
+            <input className="input w-32" type="date" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+            <button className="btn primary text-xs" onClick={() => void addTask()}>+</button>
+          </div>
+          <ul className="mt-2 space-y-1">
+            {tasks.map((t) => {
+              const overdue = !t.data.done && String(t.data.due ?? '') !== '' && String(t.data.due) < today;
+              return (
+                <li key={t.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={Boolean(t.data.done)} onChange={() => toggleTask(t)} />
+                  <span style={{ textDecoration: t.data.done ? 'line-through' : 'none', color: overdue ? '#f87171' : 'var(--text)' }}>
+                    {String(t.data.title)}
+                  </span>
+                  <span className="muted text-xs">{String(t.data.due ?? '')}</span>
+                  <button className="btn ghost text-xs" onClick={() => removeTask(t.id)}>×</button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
         <p className="muted mt-6 text-xs">{status}</p>
       </main>
 
@@ -421,7 +567,7 @@ export default function App() {
                 <textarea className="input mb-3" rows={3} placeholder="Notiz" value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
                 <div className="flex gap-2">
                   <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Abbrechen</button>
-                  <button className="btn primary flex-1" onClick={createEvent}>Speichern</button>
+                  <button className="btn primary flex-1" onClick={() => void createEvent()}>Speichern</button>
                 </div>
               </>
             ) : null}
@@ -432,7 +578,7 @@ export default function App() {
                 <input className="input mb-3" placeholder="Name" value={calName} onChange={(e) => setCalName(e.target.value)} />
                 <div className="flex gap-2">
                   <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Abbrechen</button>
-                  <button className="btn primary flex-1" onClick={createCalendar}>Anlegen</button>
+                  <button className="btn primary flex-1" onClick={() => void createCalendar()}>Anlegen</button>
                 </div>
               </>
             ) : null}
@@ -444,13 +590,10 @@ export default function App() {
                   Kalenderdatei (.ics) wählen oder einfügen. Vorhandene Termine bleiben unangetastet, gleiche Termine werden nicht doppelt angelegt.
                 </p>
                 <input
+                  ref={fileRef}
                   className="mb-2 block w-full text-xs"
                   type="file"
-                  accept=".ics,text/calendar"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (file) setIcsText(await file.text());
-                  }}
+                  accept=".ics,text/calendar,text/plain"
                 />
                 <textarea
                   className="input mb-2 h-24"
@@ -462,12 +605,15 @@ export default function App() {
                   {calendars.map((c) => (
                     <option key={c.id} value={c.id}>in: {String(c.data.name)}</option>
                   ))}
+                  <option value="__new">+ neuer Kalender „Import"</option>
                 </select>
                 <div className="flex gap-2">
                   <button className="btn ghost flex-1" onClick={() => setDialog(null)}>Schließen</button>
-                  <button className="btn primary flex-1" disabled={busy} onClick={runImport}>Importieren</button>
+                  <button className="btn primary flex-1" disabled={busy} onClick={() => void runImport()}>Importieren</button>
                 </div>
-                {importNote ? <p className="mt-2 text-xs">{importNote}</p> : null}
+                {importNote ? (
+                  <p className="mt-2 text-xs" style={{ color: importOk ? 'var(--text)' : '#f87171' }}>{importNote}</p>
+                ) : null}
               </>
             ) : null}
             {dialog === 'share' ? (
@@ -494,6 +640,17 @@ export default function App() {
       <span className="hidden" data-build={randomHex(3)} />
     </div>
   );
+}
+
+function weekDays(isoDate: string): string[] {
+  const d = new Date(`${isoDate}T12:00`);
+  const offset = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - offset);
+  return Array.from({ length: 7 }, (_, i) => {
+    const x = new Date(d);
+    x.setDate(d.getDate() + i);
+    return iso(x);
+  });
 }
 
 function buildMonth(base: Date): Date[] {
