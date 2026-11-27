@@ -48,9 +48,16 @@ export default function App() {
 
   useEffect(() => {
     let alive = true;
-    void db.getMeta<string>(META_SALT).then((salt) => {
-      if (alive) setPhase(salt ? 'unlock' : 'setup');
-    });
+    const timeout = new Promise<null>((r) => setTimeout(() => r(null), 4000));
+    void Promise.race([db.getMeta<string>(META_SALT), timeout])
+      .then((salt) => {
+        if (!alive) return;
+        // Ohne Konto-Eintrag: trotzdem Anmeldung anbieten (Passphrase reicht).
+        setPhase(salt ? 'unlock' : 'unlock');
+      })
+      .catch(() => {
+        if (alive) setPhase('unlock');
+      });
     return () => {
       alive = false;
     };
@@ -144,6 +151,7 @@ export default function App() {
     setBusy(true);
     setError('');
     try {
+      await Promise.race([db.allRows(), new Promise((r) => setTimeout(r, 3000))]);
       const salt = await db.getMeta<string>(META_SALT);
       const verifier = await db.getMeta<string>(META_VERIFIER);
       const id = await deriveIdentity(pass, salt);

@@ -174,6 +174,7 @@ export function createStore(path, { now = () => Date.now() } = {}) {
           nonce: r.nonce,
           updatedAt: r.updated_at,
           deleted: r.deleted === 1,
+          rev: r.rev,
         })),
       };
     },

@@ -143,6 +143,23 @@ describe('Zwei Geräte, ein Konto', () => {
     expect(await db.allRows('events')).toHaveLength(1);
   });
 
+  it('Wipe holt Kalender UND Termine zurück (Schlüssel zuerst)', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount();
+    const calId = await addCalendar(a);
+    await addEvent(calId, 'Eins');
+    await addEvent(calId, 'Zwei');
+    await sync.round(a);
+    await db.clearAll();
+    sync.forgetToken();
+
+    const again = await deriveIdentity('ein sehr langes Passwort', a.salt);
+    await sync.login(again);
+    await sync.round(again);
+    expect((await db.allRows('calendars')).map((c) => c.data.name)).toEqual(['Familie']);
+    expect((await db.allRows('events')).map((e) => e.data.title).sort()).toEqual(['Eins', 'Zwei']);
+  });
+
   it('Altbestand (Monate alt) wird gepusht und läuft leer', { timeout: 30_000 }, async () => {
     device();
     const a = await newAccount();

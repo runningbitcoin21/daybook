@@ -13,7 +13,10 @@ export interface Row {
   updatedAt: number;
 }
 
-const DB_NAME = 'daybook4';
+/** Speicher dieses Geräts. Bei Bedarf wird ein frischer Name benutzt
+ *  (siehe openDb), wenn der alte Speicher im Browser hängt. */
+const DB_KEY = 'daybook4:db';
+const dbName = (): string => localStorage.getItem(DB_KEY) ?? 'daybook4.v1';
 const VERSION = 1;
 
 let handle: Promise<IDBDatabase> | null = null;
@@ -22,16 +25,36 @@ const memRows = new Map<string, Row>();
 const memMeta = new Map<string, unknown>();
 const memKey = (kind: string, id: string) => `${kind}\u0000${id}`;
 
-function openDb(): Promise<IDBDatabase> {
+function openDb(attempt = 0): Promise<IDBDatabase> {
   if (handle) return handle;
   handle = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, VERSION);
+    const req = indexedDB.open(dbName(), VERSION);
+    // Wird die Datenbank anderswo gelöscht/aktualisiert, blockiert sonst alles.
+    req.onblocked = () => {
+      handle = null;
+      setTimeout(() => openDb(attempt + 1).then(resolve, reject), 250);
+    };
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('rows')) db.createObjectStore('rows', { keyPath: ['kind', 'id'] });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
+    // Hängt das Öffnen (passiert nach einem Löschen im Browser), einmal
+    // aufräumen und neu versuchen.
+    const guard = setTimeout(() => {
+      if (attempt >= 2) return;
+      handle = null;
+      // Hängt der Speicher, unter neuem Namen weiterarbeiten (Server hat alles).
+      indexedDB.deleteDatabase(dbName());
+      localStorage.setItem(DB_KEY, `daybook4.v1.${attempt + 1}`);
+      openDb(attempt + 1).then(resolve, reject);
+    }, 2000);
+    req.onsuccess = () => {
+      clearTimeout(guard);
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return handle;

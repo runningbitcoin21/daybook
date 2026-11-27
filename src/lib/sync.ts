@@ -98,7 +98,7 @@ export async function getKey(identity: Identity, calendarId: string): Promise<Cr
 // Runde
 // ---------------------------------------------------------------------------
 
-type Change = { stream: Kind; id: string; ref: string; updatedAt: number; deleted?: boolean; ct?: string; nonce?: string };
+type Change = { stream: Kind; id: string; ref: string; updatedAt: number; deleted?: boolean; ct?: string; nonce?: string; rev?: number };
 
 const sentKey = (kind: Kind, id: string) => `${kind}:${id}`;
 
@@ -117,10 +117,13 @@ export interface RoundResult {
   pushed: number;
 }
 
+const log = (m: string) => ((globalThis as unknown as { __syncLog?: string[] }).__syncLog ??= []).push(m);
+
 /** Eine Runde. `identity` liefert den Masterschlüssel zum Ver-/Entschlüsseln. */
 export async function round(identity: Identity): Promise<RoundResult> {
   let pulled = 0;
   const cursor = (await getMeta<number>('cursor')) ?? 0;
+  let lastRev = cursor;
   let data: { rev: number; changes: Change[] };
   try {
     data = await call('GET', `/pull?cursor=${cursor}`);
@@ -133,8 +136,22 @@ export async function round(identity: Identity): Promise<RoundResult> {
     }
   }
 
-  // Anwenden: LWW je Zeile, Grabsteine löschen. Schlüssel zuerst besorgen.
-  for (const change of data.changes) {
+  // Anwenden: Schlüssel zuerst (sonst ist das Chiffrat nicht lesbar).
+  const ordered = [...data.changes].sort((a, b) => {
+    const ka = a.stream === 'keys' ? 0 : 1;
+    const kb = b.stream === 'keys' ? 0 : 1;
+    return ka - kb || a.updatedAt - b.updatedAt;
+  });
+  // Noch nicht bestätigte Grabsteine: die Zeile nicht wiederbeleben.
+  const pending = new Set(
+    ((await getMeta<{ kind: Kind; id: string }[]>(TOMBS)) ?? []).map((t) => `${t.kind}:${t.id}`),
+  );
+  for (const change of ordered) {
+    log(`→ ${change.stream} ${change.id.slice(0, 6)}`);
+    if (pending.has(`${change.stream}:${change.id}`)) {
+      lastRev = change.rev ?? lastRev;
+      continue;
+    }
     if (change.deleted) {
       const rows = await allRows(change.stream);
       const local = rows.find((r) => r.id === change.id);
@@ -145,13 +162,15 @@ export async function round(identity: Identity): Promise<RoundResult> {
     }
     if (change.stream === 'keys') {
       const payload = await open<{ sealed: Sealed }>(identity.master, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
-      if (payload?.sealed) await setMeta(keySlot(change.ref), payload.sealed);
+      if (!payload?.sealed) break;
+      await setMeta(keySlot(change.ref), payload.sealed);
       pulled += 1;
+      lastRev = change.rev ?? lastRev;
       continue;
     }
     const key = change.stream === 'tasks' ? identity.master : await getKey(identity, change.ref || change.id);
     const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
-    if (!row) continue;
+    if (!row) break;
     const rows = await allRows(change.stream);
     const local = rows.find((r) => r.id === change.id);
     if (local && local.updatedAt > change.updatedAt) continue;
@@ -163,8 +182,10 @@ export async function round(identity: Identity): Promise<RoundResult> {
       updatedAt: change.updatedAt,
     });
     pulled += 1;
+    lastRev = change.rev ?? lastRev;
   }
-  await setMeta('cursor', data.rev);
+  // Nur so weit vorspulen, wie wirklich angewendet wurde.
+  await setMeta('cursor', lastRev);
 
   // Senden: alles, was nicht bestätigt ist — erst Grabsteine.
   const sent = await loadSent();
@@ -284,6 +305,7 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       }
       const key = await getKey(identity, change.ref);
       const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
+      log(`  key=${Boolean(key)} opened=${Boolean(row)}`);
       if (!row) continue;
       if (local && !(await foreignIds())[change.id]) {
         // Eigene Fassung bleibt stehen (der Besitzer behält seine Zeile).
