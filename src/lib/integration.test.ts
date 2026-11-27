@@ -253,6 +253,12 @@ describe('Teilen', () => {
     await sync.round(owner2);
     await sync.pullForeign(owner2, await sync.joinedShares());
     expect(await db.allRows('events')).toHaveLength(0);
+    // Mehrere Runden später darf nichts zurückkommen (beide Seiten).
+    for (let i = 0; i < 3; i += 1) {
+      await sync.round(owner2);
+      await sync.pullForeign(owner2, await sync.joinedShares());
+    }
+    expect(await db.allRows('events')).toHaveLength(0);
   });
 
   it('Gast-Löschung räumt die Termine mit und sie bleiben weg', { timeout: 40_000 }, async () => {

@@ -19,6 +19,11 @@ export interface CalendarDraftShape {
 
 const VISIBLE = 'ui:visible';
 
+/** Dateiname als Kalendername: Hash-Präfix und Endung weg. */
+function niceName(file: string): string {
+  return file.replace(/^[0-9a-f]{32}-/i, '').replace(/\.ics$/i, '') || 'Import';
+}
+
 /** Kalendertag lokal verschieben (kein UTC-Versatz). */
 function addDaysIso(iso: string, days: number): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -339,7 +344,7 @@ export function useDaybookState(identity: Identity | null) {
         id: target,
         ref: target,
         updatedAt: Date.now(),
-        data: { name: name.replace(/\.ics$/i, '') || 'Import', color: nextCalendarColor(calendars) },
+        data: { name: niceName(name), color: nextCalendarColor(calendars) },
       });
       await refresh();
     }

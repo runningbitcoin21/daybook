@@ -330,6 +330,10 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
         }
         await deleteRow(change.stream, change.id);
         await unmarkForeign(change.id);
+        // Auch im EIGENEN Konto als Grabstein festhalten — sonst liefert der
+        // Besitzer-Stream die Zeile nach der Bestätigung wieder aus und sie
+        // lebt erneut auf.
+        await queueTombstone(change.stream, change.id, change.ref);
         n += 1;
         continue;
       }
