@@ -229,6 +229,34 @@ describe('Teilen', () => {
     expect((await db.allRows('events')).map((e) => e.data.title).sort()).toEqual(['Familientermin', 'Vom Gast']);
   });
 
+  it('Gast-Löschung räumt die Termine mit und sie bleiben weg', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await addEvent(calId, 'Eins');
+    await addEvent(calId, 'Zwei');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('noch ein langes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    expect(await db.allRows('events')).toHaveLength(2);
+
+    await sync.queueTombstone('calendars', calId, calId);
+    await db.deleteRow('calendars', calId);
+    for (const ev of (await db.allRows('events'))) await db.deleteRow('events', ev.id);
+    await sync.round(guest);
+
+    // Zwei weitere Züge dürfen nichts wiederbeleben.
+    await sync.pullForeign(guest, await sync.joinedShares());
+    await sync.pullForeign(guest, await sync.joinedShares());
+    expect(await db.allRows('calendars')).toHaveLength(0);
+    expect(await db.allRows('events')).toHaveLength(0);
+  });
+
   it('Gast-Löschung nimmt den Kalender beim Besitzer nicht mit', { timeout: 40_000 }, async () => {
     device();
     const owner = await newAccount();

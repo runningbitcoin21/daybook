@@ -17,6 +17,12 @@ async function markForeign(id: string): Promise<void> {
   await setMeta(FOREIGN, { ...(await foreignIds()), [id]: true });
 }
 
+async function unmarkForeign(...ids: string[]): Promise<void> {
+  const map = await foreignIds();
+  for (const id of ids) delete map[id];
+  await setMeta(FOREIGN, map);
+}
+
 export async function queueTombstone(kind: Kind, id: string, ref: string): Promise<void> {
   const list = (await getMeta<{ kind: Kind; id: string; ref: string; at: number }[]>(TOMBS)) ?? [];
   const rows = await allRows();
@@ -285,6 +291,11 @@ export async function joinedShares(): Promise<Joined[]> {
 /** Fremde Streams ziehen (Gast-Schreibungen beim Besitzer). */
 export async function pullForeign(identity: Identity, joined: Joined[]): Promise<number> {
   let n = 0;
+  // Solange ein Grabstein nicht bestätigt ist, darf ihn das Ziehen nicht
+  // wieder aufheben — sonst kommen gelöschte Kalender zurück.
+  const pending = new Set(
+    ((await getMeta<{ kind: Kind; id: string }[]>(TOMBS)) ?? []).map((t) => `${t.kind}:${t.id}`),
+  );
   for (const link of joined) {
     // Rolle merken (für „darf schreiben" in der Oberfläche).
     if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) await setMeta(`role:${link.stream}`, link.role);
@@ -295,11 +306,19 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       `/pull?cursor=${since}&ref=${link.stream}&owner=${link.owner}`,
     );
     for (const change of res.changes) {
+      if (pending.has(`${change.stream}:${change.id}`)) continue;
       const local = (await allRows(change.stream)).find((r) => r.id === change.id);
       if (change.deleted) {
         // Fremde Löschung betrifft nur die Kopie — eigene Zeilen bleiben.
         if (!(await foreignIds())[change.id]) continue;
+        if (change.stream === 'calendars') {
+          // Termine dieses Kalenders verschwinden mit und gelten nicht mehr als fremd.
+          const own = (await allRows('events')).filter((r) => r.ref === change.id);
+          for (const ev of own) await deleteRow('events', ev.id);
+          await unmarkForeign(...own.map((ev) => ev.id));
+        }
         await deleteRow(change.stream, change.id);
+        await unmarkForeign(change.id);
         n += 1;
         continue;
       }
