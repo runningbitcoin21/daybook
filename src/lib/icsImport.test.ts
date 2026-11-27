@@ -43,7 +43,7 @@ describe('ICS in Zeilen', () => {
       'END:VEVENT',
     ].join('\r\n');
     const { rows } = icsToRows(ics([block]), 'cal1', 1);
-    expect(rows[0].data).toMatchObject({ start: '09:00', end: '10:30', notes: 'Bitte nüchtern' });
+    expect(rows[0].data).toMatchObject({ startTime: '09:00', endTime: '10:30', notes: 'Bitte nüchtern' });
   });
 
   it('meldet eine leere Datei', () => {

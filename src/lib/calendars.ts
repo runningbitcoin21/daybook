@@ -9,7 +9,7 @@ import { nip19 } from 'nostr-tools';
 import type { Calendar, CalendarShare, IcsSource, ManualEvent, ShareRole } from './types';
 import { newId } from './types';
 import { CALENDAR_COLORS, DEFAULT_CALENDAR_COLOR } from './calendar-color';
-import { isValidCalendarKey } from './nostr/nip44';
+import { isValidCalendarKey } from './nostr-nip44';
 
 /** Fixed id of the default calendar, so migration is idempotent. */
 export const DEFAULT_CALENDAR_ID = 'cal-privat';

@@ -1,0 +1,649 @@
+import { useState } from 'react';
+import { CalendarDays, Layers, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
+import { CalendarDialog, type CalendarDraft } from '@/components/daybook/CalendarDialog';
+import { CalendarList } from '@/components/daybook/CalendarList';
+import { DayCalendar } from '@/components/daybook/DayCalendar';
+import { EventDialog } from '@/components/daybook/EventDialog';
+import { IcsControls } from '@/components/daybook/IcsControls';
+import { UpdateBanner } from '@/components/daybook/UpdateBanner';
+import { MiniCalendar } from '@/components/daybook/MiniCalendar';
+import { MonthView } from '@/components/daybook/MonthView';
+import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
+import { TaskDialog } from '@/components/daybook/TaskDialog';
+import { TaskPanel } from '@/components/daybook/TaskPanel';
+import { Skeleton } from '@/components/ui/skeleton';
+import { dueForBucket, type DaybookState } from '@/hooks/useDaybook';
+import { useToast } from '@/hooks/useToast';
+import { baseEventCounts } from '@/lib/base-events';
+import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
+import { draftFromManualEvent, draftFromOccurrence, type EventDraft } from '@/lib/event-draft';
+import { monthOf, shiftMonth, todayISO } from '@/lib/date';
+import { tasksToIcs } from '@/lib/ics';
+import { filterCompleted } from '@/lib/tasks';
+import type { Calendar, CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
+import { cn } from '@/lib/utils';
+
+interface DialogDraft {
+  title: string;
+  notes: string;
+  due: string | null;
+  recurrence: Recurrence;
+}
+
+/** The real areas of the app — sidebar nav and mobile tabs switch between them. */
+type Pane = 'calendar' | 'tasks' | 'contacts' | 'settings';
+type CalendarView = 'week' | 'month';
+
+const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
+  { key: 'calendar', label: 'Kalender', icon: CalendarDays },
+  { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
+  { key: 'contacts', label: 'Kontakte', icon: Users },
+  { key: 'settings', label: 'Einstellungen', icon: Settings },
+];
+
+// "Woche" is the day-anchored view (7-day strip, Heute/Morgen sections, KW);
+// the separate 7-day grid is gone.
+const VIEW_LABELS: Record<CalendarView, string> = { week: 'Woche', month: 'Monat' };
+const VIEW_ORDER: CalendarView[] = ['week', 'month'];
+
+const Index = ({ daybook, onLogout }: { daybook: DaybookState; onLogout: () => void }) => {
+  const { toast } = useToast();
+  const config = { showCompleted: true };
+  const today = todayISO();
+
+  // "Erledigte anzeigen" — done tasks vanish from every list when switched off.
+  const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted);
+
+  const [selectedDay, setSelectedDay] = useState(today);
+  const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
+  const [view, setView] = useState<CalendarView>('week');
+  const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
+  const [activePane, setActivePane] = useState<Pane>('calendar');
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogTask, setDialogTask] = useState<Task | null>(null);
+  const [dialogDue, setDialogDue] = useState<string | null>(null);
+
+  const openEdit = (task: Task) => {
+    setDialogTask(task);
+    setDialogDue(null);
+    setDialogOpen(true);
+  };
+
+  const openNew = (due: string | null) => {
+    setDialogTask(null);
+    setDialogDue(due);
+    setDialogOpen(true);
+  };
+
+  // Calendar management: the list lives in the sidebar (desktop) and in a
+  // header sheet on phones, the dialog creates and edits entries.
+  const [calendarSheetOpen, setCalendarSheetOpen] = useState(false);
+  const [calendarDialogOpen, setCalendarDialogOpen] = useState(false);
+  const [calendarDialogEntry, setCalendarDialogEntry] = useState<Calendar | null>(null);
+
+  /**
+   * Counter next to each list row: the stored BASE events of the calendar (a
+   * series counts once, its occurrences do not). Same function on every device,
+   * independent of the visible window — see lib/base-events and NIP.md.
+   */
+  const eventCounts = baseEventCounts(daybook.sources, daybook.manualEvents, daybook.eventOverrides);
+
+  const openNewCalendar = () => {
+    setCalendarDialogEntry(null);
+    setCalendarDialogOpen(true);
+  };
+
+  const openEditCalendar = (calendar: Calendar) => {
+    setCalendarDialogEntry(calendar);
+    setCalendarDialogOpen(true);
+  };
+
+  const handleSaveCalendar = (draft: CalendarDraft) => {
+    if (calendarDialogEntry) {
+      daybook.updateCalendar(calendarDialogEntry.id, draft);
+    } else {
+      daybook.addCalendar(draft);
+    }
+  };
+
+  // Sharing: entry point in the list row and in the edit dialog, one dialog.
+  const [shareCalendarId, setShareCalendarId] = useState<string | null>(null);
+  const sharedCalendar = daybook.calendars.find((c) => c.id === shareCalendarId) ?? null;
+
+  const openShareCalendar = (calendar: Calendar) => {
+    setShareCalendarId(calendar.id);
+  };
+
+  const calendarList = (
+    <CalendarList
+      calendars={daybook.calendars}
+      counts={eventCounts}
+      invites={daybook.invites}
+      backfillReports={daybook.backfillReports}
+      onToggleVisible={daybook.toggleCalendarVisible}
+      onEdit={openEditCalendar}
+      onShare={openShareCalendar}
+      onAcceptInvite={daybook.acceptInvite}
+      onDeclineInvite={daybook.declineInvite}
+      onNew={openNewCalendar}
+    />
+  );
+
+  // Manual calendar entries (own local events, separate from the ICS import).
+  const [eventDialogOpen, setEventDialogOpen] = useState(false);
+  const [eventDialogId, setEventDialogId] = useState<string | null>(null);
+  const [eventDialogOccurrence, setEventDialogOccurrence] = useState<CalEvent | null>(null);
+  const [eventDefaultDate, setEventDefaultDate] = useState(today);
+
+  const openNewEvent = (day: string) => {
+    setEventDialogId(null);
+    setEventDialogOccurrence(null);
+    setEventDefaultDate(day);
+    setEventDialogOpen(true);
+  };
+
+  // A manual entry is edited in place; an imported occurrence gets the same
+  // dialog but its save writes a local override for exactly that occurrence.
+  // Read-only shared calendars cannot be changed (no publish would reach them).
+  const openEditEvent = (event: CalEvent) => {
+    if (!daybook.canWrite(event.calendarId)) {
+      toast({
+        title: 'Kalender ist nur lesbar',
+        description: 'Der Besitzer hat dir „nur lesen“ gegeben. Du siehst die Termine, änderst sie aber nicht.',
+      });
+      return;
+    }
+    setEventDefaultDate(event.start.slice(0, 10));
+    if (event.manual) {
+      setEventDialogId(event.uid);
+      setEventDialogOccurrence(null);
+    } else {
+      setEventDialogId(null);
+      setEventDialogOccurrence(event);
+    }
+    setEventDialogOpen(true);
+  };
+
+  const handleSaveEvent = (draft: EventDraft) => {
+    const payload = {
+      calendarId: draft.calendarId,
+      title: draft.title,
+      date: draft.date,
+      // Mehrtägig: „Bis" nur übernehmen, wenn es wirklich hinter dem Start liegt.
+      endDate: draft.endDate > draft.date ? draft.endDate : undefined,
+      allDay: draft.allDay,
+      startTime: draft.allDay ? null : draft.startTime || null,
+      endTime: draft.allDay ? null : draft.endTime || null,
+      category: draft.category,
+      location: draft.location,
+      notes: draft.notes,
+    };
+    if (eventDialogOccurrence) {
+      daybook.overrideEvent(eventDialogOccurrence, {
+        title: payload.title,
+        start: payload.allDay ? draft.date : `${draft.date}T${payload.startTime ?? '09:00'}`,
+        end: payload.allDay
+          ? null
+          : payload.endTime
+            ? `${draft.date}T${payload.endTime}`
+            : null,
+        allDay: payload.allDay,
+        location: payload.location,
+        description: payload.notes,
+        // A calendar change on the dialog is a second field of the entry itself
+        // (the occurrence's place in the list does not move with it).
+        calendarId: payload.calendarId || eventDialogOccurrence.calendarId,
+        categories: payload.category.trim() ? [payload.category.trim()] : [],
+      });
+      // The occurrence keeps its identity but follows its new day for display.
+      setEventDialogOccurrence(null);
+    } else if (eventDialogId) {
+      daybook.updateEvent(eventDialogId, payload);
+    } else {
+      daybook.addEvent(payload);
+    }
+    // Follow the entry to its day so the saved result is visible immediately.
+    selectDay(draft.date);
+  };
+
+  // Manual entries are deleted outright; an imported occurrence gets a
+  // tombstone so no re-import brings it back.
+  const handleRemoveEvent = (event: CalEvent) => {
+    if (event.manual) {
+      daybook.removeEvent(event.uid);
+    } else {
+      daybook.removeImportedEvent(event);
+    }
+  };
+
+  const editedEvent: ManualEvent | null =
+    daybook.manualEvents.find((entry) => entry.id === eventDialogId) ?? null;
+
+  const eventDialogInitial: EventDraft | null = editedEvent
+    ? draftFromManualEvent(editedEvent, defaultCalendarForEntry(daybook.calendars))
+    : eventDialogOccurrence
+      ? draftFromOccurrence(eventDialogOccurrence)
+      : null;
+
+  const selectPane = (pane: Pane) => {
+    setActivePane(pane);
+    document.getElementById(`pane-${pane}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  /** Every selection change keeps the mini calendar's month in lockstep. */
+  const selectDay = (iso: string) => {
+    setSelectedDay(iso);
+    setMiniMonth(monthOf(iso));
+    setCalendarMonth(monthOf(iso));
+  };
+
+  /** Mini-calendar clicks are explicit calendar navigation. */
+  const selectDayAndFocus = (iso: string) => {
+    selectDay(iso);
+    selectPane('calendar');
+  };
+
+  const handleSave = (draft: DialogDraft) => {
+    if (dialogTask) {
+      daybook.updateTask(dialogTask.id, draft);
+    } else {
+      daybook.addTask(draft);
+    }
+  };
+
+  const handleUpdateSubtasks = (task: Task, subtasks: Subtask[]) => {
+    daybook.setSubtasks(task.id, subtasks);
+  };
+
+  const handleImport = (name: string, raw: string, targetCalendarId?: string) => {
+    void daybook.importIcs(name, raw, targetCalendarId).then((warnings) => {
+      const targetName = targetCalendarId
+        ? daybook.calendars.find((c) => c.id === targetCalendarId)?.name
+        : undefined;
+      toast({
+        title: targetName ? `In „${targetName}“ importiert: ${name}` : `Kalender importiert: ${name}`,
+        description:
+          warnings.length > 0
+            ? warnings.slice(0, 3).join(' · ')
+            : 'Termine erscheinen in der Tagesansicht.',
+      });
+    });
+  };
+
+  const contactsApi = { contacts: [] as { pubkey: string }[] };
+  const handleExport = () => {
+    const ics = tasksToIcs(daybook.tasks);
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `daybook-aufgaben-${today.replace(/-/g, '')}.ics`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    toast({ title: 'ICS exportiert', description: `${daybook.tasks.length} Aufgabe(n) als VTODO.` });
+  };
+
+  if (!daybook.ready) {
+    return (
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
+        <Skeleton className="h-10 w-48" />
+        <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+          <Skeleton className="h-96 w-full" />
+          <Skeleton className="h-96 w-full" />
+        </div>
+      </div>
+    );
+  }
+
+  const brand = (
+    <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+      <CalendarDays className="size-4" />
+    </span>
+  );
+
+  return (
+    <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
+      <UpdateBanner />
+      <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
+        {/* Sidebar (desktop): brand, mini calendar with real navigation, areas */}
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-border/60 bg-card/40 px-4 py-5 md:flex">
+          <span className="flex items-center gap-2.5 px-1">
+            {brand}
+            <span className="min-w-0">
+              <span className="block text-base font-semibold leading-tight tracking-tight">Daybook</span>
+              <span className="block text-xs text-muted-foreground">Kalender &amp; Aufgaben</span>
+            </span>
+          </span>
+          <MiniCalendar
+            month={miniMonth}
+            onMonthShift={(delta) => setMiniMonth((prev) => shiftMonth(prev, delta))}
+            selectedDay={selectedDay}
+            today={today}
+            events={daybook.calendar.events}
+            tasks={visibleTasks}
+            onSelectDay={selectDayAndFocus}
+          />
+
+          {calendarList}
+
+          <nav aria-label="Bereiche" className="space-y-1">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => selectPane(item.key)}
+                aria-current={activePane === item.key ? 'page' : undefined}
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
+                  activePane === item.key
+                    ? 'bg-primary/10 font-medium text-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <item.icon className="size-4" aria-hidden="true" />
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="mt-auto border-t border-border/60 pt-4">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
+              <Lock className="size-3" aria-hidden="true" />
+              Lokal, verschlüsselt auf Nostr
+            </span>
+          </div>
+        </aside>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 md:px-4 md:py-3">
+              {/* Brand on mobile — the sidebar carries it from md upwards. */}
+              <div className="flex items-center gap-2 md:hidden">
+                {brand}
+                <h1 className="text-base font-semibold leading-tight tracking-tight">Daybook</h1>
+              </div>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Sheet open={calendarSheetOpen} onOpenChange={setCalendarSheetOpen}>
+                  <SheetTrigger asChild>
+                    <Button variant="outline" size="sm" className="md:hidden" aria-label="Kalender verwalten">
+                      <Layers className="h-4 w-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">Kalender</span>
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent side="left" className="w-[85vw] max-w-xs px-4">
+                    <SheetHeader className="px-0">
+                      <SheetTitle>Kalender</SheetTitle>
+                    </SheetHeader>
+                    <div className="pb-6">{calendarList}</div>
+                  </SheetContent>
+                </Sheet>
+                <span className="hidden text-xs text-muted-foreground sm:inline">{daybook.status}</span>
+                <IcsControls
+                  sources={daybook.sources}
+                  taskCount={daybook.tasks.length}
+                  ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
+                  onImport={handleImport}
+                  onRemoveSource={daybook.removeSource}
+                  onExport={handleExport}
+                />
+                <Button variant="ghost" size="sm" onClick={onLogout} aria-label="Abmelden">Abmelden</Button>
+              </div>
+            </div>
+          </header>
+
+          {/* `main` is the mobile scroll container: its bottom padding reserves
+              the bottom tab bar (variable height + safe-area + air), so the
+              fixed-height shell never hides content behind the nav. From md
+              upwards the document scrolls again, exactly as before. */}
+          <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+4.5rem)] pt-3 md:overflow-visible md:px-4 md:pb-8 md:pt-6">
+            <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-6">
+              <div
+                id="pane-calendar"
+                className={cn('min-w-0 space-y-3', activePane === 'calendar' ? 'block' : 'hidden')}
+              >
+                <div
+                  role="group"
+                  aria-label="Kalenderansicht"
+                  className="inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1"
+                >
+                  {VIEW_ORDER.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={view === key}
+                      onClick={() => setView(key)}
+                      className={cn(
+                        'h-7 rounded-full px-4 text-sm font-medium transition-colors',
+                        view === key
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {VIEW_LABELS[key]}
+                    </button>
+                  ))}
+                </div>
+
+                {view === 'week' ? (
+                  <DayCalendar
+                    selectedDay={selectedDay}
+                    today={today}
+                    events={daybook.calendar.events}
+                    calendars={daybook.calendars}
+                    tasks={visibleTasks}
+                    onSelectDay={selectDay}
+                    onToggleTask={daybook.toggleTaskDone}
+                    onEditTask={openEdit}
+                    onRemoveTask={daybook.removeTask}
+                    onUpdateSubtasks={handleUpdateSubtasks}
+                    onMoveTask={daybook.moveTask}
+                    onAddTaskForDay={(due) => openNew(due)}
+                    onReorderTasks={daybook.reorderTasks}
+                    onAddEventForDay={openNewEvent}
+                    onEditEvent={openEditEvent}
+                    onRemoveEvent={handleRemoveEvent}
+                  />
+                ) : (
+                  <MonthView
+                    month={calendarMonth}
+                    onMonthShift={(delta) => setCalendarMonth((prev) => shiftMonth(prev, delta))}
+                    selectedDay={selectedDay}
+                    today={today}
+                    events={daybook.calendar.events}
+                    calendars={daybook.calendars}
+                    tasks={visibleTasks}
+                    onSelectDay={selectDay}
+                    onToggleTask={daybook.toggleTaskDone}
+                    onEditTask={openEdit}
+                    onRemoveTask={daybook.removeTask}
+                    onUpdateSubtasks={handleUpdateSubtasks}
+                    onMoveTask={daybook.moveTask}
+                    onAddTaskForDay={(due) => openNew(due)}
+                    onReorderTasks={daybook.reorderTasks}
+                    onAddEventForDay={openNewEvent}
+                    onEditEvent={openEditEvent}
+                    onRemoveEvent={handleRemoveEvent}
+                  />
+                )}
+              </div>
+
+              <div
+                id="pane-tasks"
+                className={cn('min-w-0 space-y-4', activePane === 'tasks' ? 'block' : 'hidden')}
+              >
+                <TaskPanel
+                  tasks={visibleTasks}
+                  today={today}
+                  onQuickAdd={(title, bucket) =>
+                    daybook.addTask({ title, due: dueForBucket(bucket, today) })
+                  }
+                  onToggle={daybook.toggleTaskDone}
+                  onEdit={openEdit}
+                  onRemove={daybook.removeTask}
+                  onUpdateSubtasks={handleUpdateSubtasks}
+                  onMove={daybook.moveTask}
+                  onReorder={daybook.reorderTasks}
+                />
+                <button
+                  type="button"
+                  onClick={() => openNew(null)}
+                  className="w-full rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
+                >
+                  Neue Aufgabe ohne Datum anlegen
+                </button>
+              </div>
+
+              <div
+                id="pane-contacts"
+                className={cn('min-w-0 space-y-4', activePane === 'contacts' ? 'block' : 'hidden')}
+              >
+                <section className="rounded-xl border border-border/60 bg-card/40 p-4">
+                  <h2 className="mb-1 text-sm font-semibold">Kontakte</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Teilen läuft über Einladungscodes — Kontakte sind eine Merkliste und noch nicht wieder angebunden.
+                  </p>
+                  <p className="mt-2 text-xs">{contactsApi.contacts.length} Kontakt(e)</p>
+                </section>
+              </div>
+
+              <div
+                id="pane-settings"
+                className={cn('min-w-0 space-y-4', activePane === 'settings' ? 'block' : 'hidden')}
+              >
+                <section className="space-y-3 rounded-xl border border-border/60 bg-card/40 p-4">
+                  <h2 className="text-sm font-semibold">Einstellungen</h2>
+                  <dl className="space-y-1 text-xs text-muted-foreground">
+                    <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild ?? '—'}</dd></div>
+                    <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || '—'}</dd></div>
+                  </dl>
+                  <Button variant="outline" size="sm" onClick={onLogout}>Abmelden</Button>
+                </section>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+
+      {/* Mobile: bottom tab bar as a layout sibling of the scroll area — a
+          static flex child of the 100dvh shell, so it is always fully on
+          screen (also while a mobile browser's toolbar is visible) and can
+          never sit on top of content. */}
+      <nav
+        aria-label="Hauptnavigation"
+        className="h-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom))] shrink-0 border-t border-border/60 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/85 md:hidden"
+      >
+        <div className="mx-auto flex h-[var(--mobile-nav-h)] max-w-md items-stretch">
+          {NAV_ITEMS.map((item) => {
+            const active = activePane === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => selectPane(item.key)}
+                aria-current={active ? 'page' : undefined}
+                className="flex flex-1 flex-col items-center gap-1 py-2"
+              >
+                <span
+                  className={cn(
+                    'flex size-8 items-center justify-center rounded-lg transition-colors',
+                    active && 'bg-primary/10',
+                  )}
+                >
+                  <item.icon
+                    className={cn('size-5', active ? 'text-primary' : 'text-muted-foreground')}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span className={cn('text-xs', active ? 'font-medium text-primary' : 'text-muted-foreground')}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {activePane === 'calendar' ? (
+        <button
+          type="button"
+          onClick={() => openNew(selectedDay)}
+          aria-label="Aufgabe neu anlegen"
+          className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95 md:hidden"
+        >
+          <Plus className="size-5" aria-hidden="true" />
+        </button>
+      ) : null}
+
+      {dialogOpen ? (
+        <TaskDialog
+          open
+          task={dialogTask}
+          defaultDue={dialogDue}
+          onOpenChange={setDialogOpen}
+          onSave={handleSave}
+          onRemove={daybook.removeTask}
+        />
+      ) : null}
+
+      {calendarDialogOpen ? (
+        <CalendarDialog
+          open
+          calendar={calendarDialogEntry}
+          defaultColor={nextCalendarColor(daybook.calendars)}
+          onOpenChange={setCalendarDialogOpen}
+          onSave={handleSaveCalendar}
+          onRemove={daybook.removeCalendar}
+          onShare={openShareCalendar}
+          onReset={(calendar) => void daybook.resetCalendar(calendar.id)}
+          resetReport={calendarDialogEntry ? daybook.resetReports[calendarDialogEntry.id] : undefined}
+        />
+      ) : null}
+
+      {sharedCalendar ? (
+        <ShareCalendarDialog
+          open
+          calendar={sharedCalendar}
+          onOpenChange={(open) => {
+            if (!open) setShareCalendarId(null);
+          }}
+          onAdd={daybook.addCalendarShare}
+          onRole={daybook.setCalendarShareRole}
+          onRemove={daybook.removeCalendarShare}
+          onResendKeys={daybook.resendCalendarKeys}
+          contacts={contactsApi.contacts}
+        />
+      ) : null}
+
+      {eventDialogOpen ? (
+        <EventDialog
+          open
+          initial={eventDialogInitial}
+          imported={eventDialogOccurrence !== null}
+          defaultDate={eventDefaultDate}
+          calendars={daybook.calendars}
+          lockedCalendarIds={daybook.calendars.filter((c) => !daybook.canWrite(c.id)).map((c) => c.id)}
+          defaultCalendarId={defaultCalendarForEntry(daybook.calendars)}
+          onOpenChange={setEventDialogOpen}
+          onSave={handleSaveEvent}
+          onRemove={() => {
+            if (eventDialogOccurrence) {
+              daybook.removeImportedEvent(eventDialogOccurrence);
+            } else if (eventDialogId) {
+              daybook.removeEvent(eventDialogId);
+            }
+          }}
+        />
+      ) : null}
+    </div>
+  );
+};
+
+export default Index;

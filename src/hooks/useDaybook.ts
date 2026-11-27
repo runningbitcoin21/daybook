@@ -1,0 +1,355 @@
+// Datenschicht für die Oberfläche: liest/schreibt den verschlüsselten
+// v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as db from '@/lib/db';
+import type { Row } from '@/lib/db';
+import * as sync from '@/lib/sync';
+import { buildCalendar } from '@/lib/calendar';
+import { draftFromManualEvent } from '@/lib/event-draft';
+import type { Calendar, CalEvent, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
+import type { Identity } from '@/lib/crypto';
+import { importIcs as importRows } from '@/lib/icsImport';
+import { todayISO } from '@/lib/date';
+import { nextCalendarColor } from '@/lib/calendars';
+
+export interface CalendarDraftShape {
+  name: string;
+  color: string;
+}
+
+const VISIBLE = 'ui:visible';
+
+export function useDaybookState(identity: Identity | null) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [status, setStatus] = useState('');
+  const [roles, setRoles] = useState<Record<string, string>>({});
+  const running = useRef(false);
+
+  const refresh = useCallback(async () => {
+    const all = await db.allRows();
+    setRows(all);
+    const next: Record<string, string> = {};
+    for (const c of all.filter((r) => r.kind === 'calendars')) {
+      const role = await db.getMeta<string>(`role:${c.id}`);
+      if (role) next[c.id] = role;
+    }
+    setRoles(next);
+  }, []);
+
+  useEffect(() => {
+    if (!identity) return;
+    let alive = true;
+    const tick = async () => {
+      if (running.current || !alive || !navigator.onLine) return;
+      running.current = true;
+      try {
+        await sync.round(identity);
+        const joined = await sync.joinedShares().catch(() => []);
+        if (joined.length) await sync.pullForeign(identity, joined);
+        await refresh();
+        setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
+      } catch (err) {
+        setStatus(err instanceof Error ? err.message : 'Fehler');
+      } finally {
+        running.current = false;
+      }
+    };
+    const kick = window.setTimeout(() => void tick(), 0);
+    const timer = window.setInterval(() => void tick(), 30_000);
+    const onVis = () => document.visibilityState === 'visible' && void tick();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      alive = false;
+      window.clearTimeout(kick);
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [identity, refresh]);
+
+  const visible = useMemo(() => JSON.parse(localStorage.getItem(VISIBLE) ?? '{}') as Record<string, boolean>, [rows]);
+
+  const calendars: Calendar[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'calendars')
+        .map((r) => ({
+          id: r.id,
+          name: String(r.data.name ?? 'Kalender'),
+          color: String(r.data.color ?? 'gruen'),
+          shared: Boolean(r.data.sharedFrom),
+          sharedWith: [],
+          visible: visible[r.id] !== false,
+          createdAt: r.updatedAt,
+          updatedAt: r.updatedAt,
+          sharedFrom: r.data.sharedFrom ? String(r.data.sharedFrom) : undefined,
+        })),
+    [rows, visible],
+  );
+
+  const manualEvents: ManualEvent[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'events')
+        .map((r) => ({
+          id: r.id,
+          calendarId: r.ref,
+          title: String(r.data.title ?? 'Termin'),
+          date: String(r.data.date ?? todayISO()),
+          endDate: r.data.endDate ? String(r.data.endDate) : undefined,
+          startTime: (r.data.startTime ?? r.data.start) ? String(r.data.startTime ?? r.data.start) : null,
+          endTime: (r.data.endTime ?? r.data.end) ? String(r.data.endTime ?? r.data.end) : null,
+          allDay: Boolean(r.data.allDay ?? !(r.data.startTime ?? r.data.start)),
+          category: '',
+          location: '',
+          notes: String(r.data.notes ?? ''),
+          createdAt: r.updatedAt,
+          updatedAt: r.updatedAt,
+        })),
+    [rows],
+  );
+
+  const tasks: Task[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'tasks')
+        .map((r) => ({
+          id: r.id,
+          title: String(r.data.title ?? ''),
+          notes: String(r.data.notes ?? ''),
+          due: (r.data.due as string | null) ?? null,
+          recurrence: ({ freq: 'none' } as Recurrence),
+          subtasks: [] as Subtask[],
+          done: Boolean(r.data.done),
+          completedAt: null,
+          createdAt: r.updatedAt,
+          updatedAt: r.updatedAt,
+          position: Number(r.data.position ?? 0),
+        }))
+        .sort((a, b) => a.position - b.position),
+    [rows],
+  );
+
+  const calendar = useMemo(() => buildCalendar([], manualEvents), [manualEvents]);
+  const sources: IcsSource[] = [];
+
+  /* ------------------------------------------------------------- Kalender */
+
+  const readKey = async (id: string) => db.getMeta<unknown>(`key:${id}`);
+
+  async function writeCalendarRow(id: string, name: string, color: string, update = false) {
+    if (update) {
+      const row = rows.find((r) => r.id === id);
+      if (row) await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, name, color } });
+    } else {
+      await db.putRow({ kind: 'calendars', id, ref: id, updatedAt: Date.now(), data: { name, color } });
+    }
+    await refresh();
+  }
+
+  async function addCalendar(draft: CalendarDraftShape) {
+    if (!identity) return;
+    const id = crypto.randomUUID();
+    const { newContentKey, exportKey, wrapKey } = await import('@/lib/crypto');
+    const sealed = await wrapKey(identity.master, await exportKey(await newContentKey()));
+    await db.setMeta(`key:${id}`, sealed);
+    await db.putRow({ kind: 'keys', id: `cal:${id}`, ref: id, updatedAt: Date.now(), data: { sealed } });
+    await writeCalendarRow(id, draft.name, draft.color || nextCalendarColor(calendars));
+  }
+
+  async function updateCalendar(id: string, draft: CalendarDraftShape) {
+    await writeCalendarRow(id, draft.name, draft.color, true);
+  }
+
+  async function removeCalendar(id: string, keepEvents = false) {
+    for (const ev of rows.filter((r) => r.kind === 'events' && r.ref === id)) {
+      const into = calendars.find((c) => c.id !== id);
+      if (keepEvents && into) {
+        await db.putRow({ ...ev, ref: into.id, updatedAt: Date.now() });
+      } else {
+        await sync.queueTombstone('events', ev.id, ev.ref);
+        await db.deleteRow('events', ev.id);
+      }
+    }
+    await sync.queueTombstone('calendars', id, id);
+    await db.deleteRow('calendars', id);
+    await refresh();
+  }
+
+  function toggleCalendarVisible(id: string) {
+    const map = JSON.parse(localStorage.getItem(VISIBLE) ?? '{}') as Record<string, boolean>;
+    map[id] = map[id] === false;
+    localStorage.setItem(VISIBLE, JSON.stringify(map));
+    setRows((cur) => [...cur]);
+  }
+
+  /* --------------------------------------------------------------- Termine */
+
+  async function addEvent(payload: Record<string, unknown>) {
+    const calendarId = String(payload.calendarId ?? calendars[0]?.id ?? '');
+    if (!calendarId) return;
+    await db.putRow({ kind: 'events', id: crypto.randomUUID(), ref: calendarId, updatedAt: Date.now(), data: payload });
+    await refresh();
+  }
+
+  async function updateEvent(id: string, payload: Record<string, unknown>) {
+    const row = rows.find((r) => r.kind === 'events' && r.id === id);
+    if (!row) return;
+    await db.putRow({ ...row, ref: String(payload.calendarId ?? row.ref), updatedAt: Date.now(), data: payload });
+    await refresh();
+  }
+
+  async function removeEvent(id: string) {
+    const row = rows.find((r) => r.kind === 'events' && r.id === id);
+    await sync.queueTombstone('events', id, row?.ref ?? '');
+    await db.deleteRow('events', id);
+    await refresh();
+  }
+
+  async function overrideEvent(occurrence: CalEvent, patch: Partial<CalEvent>) {
+    const row = rows.find((r) => r.kind === 'events' && r.id === occurrence.uid);
+    if (!row) return;
+    const data: Record<string, unknown> = {
+      ...row.data,
+      title: patch.title ?? row.data.title,
+      notes: patch.description ?? row.data.notes ?? '',
+      date: patch.start ? patch.start.slice(0, 10) : row.data.date,
+      start: patch.allDay ? '' : patch.start ? patch.start.slice(11, 16) : row.data.start,
+      end: patch.allDay ? '' : patch.end ? patch.end.slice(11, 16) : row.data.end,
+    };
+    await db.putRow({ ...row, ref: patch.calendarId ?? row.ref, updatedAt: Date.now(), data });
+    await refresh();
+  }
+
+  async function removeImportedEvent(event: CalEvent) {
+    await removeEvent(event.uid);
+  }
+
+  /* ------------------------------------------------------------ Aufgaben */
+
+  async function addTask(draft: { title: string; notes?: string; due: string | null; recurrence?: Recurrence }) {
+    await db.putRow({
+      kind: 'tasks',
+      id: crypto.randomUUID(),
+      ref: '',
+      updatedAt: Date.now(),
+      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, position: tasks.length },
+    });
+    await refresh();
+  }
+
+  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null }) {
+    const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
+    if (!row) return;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due } });
+    await refresh();
+  }
+
+  async function removeTask(id: string | Task) {
+    id = typeof id === 'string' ? id : id.id;
+    await sync.queueTombstone('tasks', id, '');
+    await db.deleteRow('tasks', id);
+    await refresh();
+  }
+
+  async function toggleTaskDone(task: Task | string) {
+    const id = typeof task === 'string' ? task : task.id;
+    const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
+    if (!row) return;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done: !row.data.done } });
+    await refresh();
+  }
+
+  async function moveTask(id: string, bucket: 'today' | 'tomorrow' | 'someday') {
+    const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
+    if (!row) return;
+    const due = bucket === 'today' ? todayISO() : bucket === 'tomorrow' ? new Date(Date.now() + 86_400_000).toISOString().slice(0, 10) : null;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, due } });
+    await refresh();
+  }
+
+  async function setSubtasks(id: string, subtasks: Subtask[]) {
+    const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
+    if (!row) return;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, subtasks } });
+    await refresh();
+  }
+
+  async function reorderTasks(orderedIds: string[]) {
+    for (const [index, id] of orderedIds.entries()) {
+      const row = rows.find((r) => r.id === id);
+      if (row) await db.putRow({ ...row, data: { ...row.data, position: index } });
+    }
+    await refresh();
+  }
+
+  /* -------------------------------------------------------------- Import */
+
+  async function importIcs(name: string, raw: string, targetCalendarId?: string): Promise<string[]> {
+    const out = await importRows(targetCalendarId || calendars[0]?.id || '', raw);
+    await refresh();
+    void name;
+    return out.warnings;
+  }
+
+  async function resetCalendar(id: string) {
+    await refresh();
+    void id;
+  }
+
+  void readKey;
+  void draftFromManualEvent;
+  void overridesType;
+
+  return {
+    ready: true,
+    calendars,
+    sources,
+    manualEvents,
+    eventOverrides: [] as EventOverride[],
+    calendar,
+    tasks,
+    invites: [],
+    backfillReports: {} as Record<string, never>,
+    resetReports: {} as Record<string, never>,
+    canWrite: (id: string) => !calendars.find((c) => c.id === id)?.shared || roles[id] === 'write',
+    addCalendar,
+    updateCalendar,
+    removeCalendar,
+    resetCalendar,
+    addCalendarShare: async () => undefined,
+    removeCalendarShare: async () => undefined,
+    setCalendarShareRole: async () => undefined,
+    resendCalendarKeys: async () => undefined,
+    acceptInvite: async () => undefined,
+    declineInvite: async () => undefined,
+    toggleCalendarVisible,
+    addEvent,
+    updateEvent,
+    removeEvent,
+    removeImportedEvent,
+    overrideEvent,
+    importIcs,
+    removeSource: async () => undefined,
+    addTask,
+    updateTask,
+    removeTask,
+    toggleTaskDone,
+    moveTask,
+    setSubtasks,
+    reorderTasks,
+    status,
+    refresh,
+  };
+}
+
+const overridesType: EventOverride[] = [];
+void overridesType;
+
+export type DaybookState = ReturnType<typeof useDaybookState>;
+
+/** Fälligkeit für einen Schnell-Bucket. */
+export function dueForBucket(bucket: 'today' | 'tomorrow' | 'someday', today: string): string | null {
+  if (bucket === 'today') return today;
+  if (bucket === 'tomorrow') return new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  return null;
+}
