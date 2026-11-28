@@ -28,7 +28,7 @@ export interface ShareCalendarDialogProps {
   contacts?: ShareContact[];
 }
 
-export function ShareCalendarDialog({ open, calendar, onOpenChange }: ShareCalendarDialogProps) {
+export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [] }: ShareCalendarDialogProps) {
   const { toast } = useToast();
   const [code, setCode] = useState('');
   const [invite, setInvite] = useState('');
@@ -39,6 +39,28 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange }: ShareCalen
     void sync.membersOf(calendar.id).then(setMembers).catch(() => setMembers([]));
 
   useEffect(loadMembers, [calendar.id]);
+
+  const text = () =>
+    `Daybook: Kalender „${calendar.name}“ mit dir geteilt. Code: ${code} — in Daybook unter „Code einlösen“ eingeben (7 Tage gültig).`;
+
+  async function handOver(to?: string) {
+    if (!code) return;
+    const body = to ? `${text()}\n\nFür: ${to}` : text();
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Daybook-Kalender', text: body });
+        return;
+      }
+    } catch {
+      /* abgebrochen — dann kopieren */
+    }
+    try {
+      await navigator.clipboard.writeText(body);
+      toast({ title: 'Text kopiert', description: 'Jetzt in WhatsApp o. Ä. einfügen.' });
+    } catch {
+      toast({ title: 'Kopieren ging nicht', description: 'Code von Hand abschreiben.' });
+    }
+  }
 
   async function make() {
     setBusy(true);
@@ -78,6 +100,28 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange }: ShareCalen
         <div className="flex flex-col gap-2">
           <Button onClick={() => void make()} disabled={busy}>Code erzeugen</Button>
           {code ? <p className="rounded bg-muted p-2 text-center font-mono text-lg">{code}</p> : null}
+          {code ? (
+            <div className="space-y-1 rounded border border-border/60 p-2">
+              <p className="text-xs font-medium">Weitergeben</p>
+              <div className="flex flex-wrap gap-1">
+                <Button size="sm" variant="outline" onClick={() => void handOver()}>
+                  Code teilen
+                </Button>
+                {contacts.slice(0, 6).map((c) => (
+                  <Button key={c.pubkey} size="sm" variant="ghost" onClick={() => void handOver(c.name || c.pubkey)}>
+                    {c.name || c.pubkey.slice(0, 8)}
+                  </Button>
+                ))}
+              </div>
+              <textarea
+                readOnly
+                rows={3}
+                className="w-full rounded border border-border/60 bg-background p-1 text-[11px]"
+                value={text()}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </div>
+          ) : null}
           {members.length > 0 ? (
             <div className="space-y-1 rounded border border-border/60 p-2">
               <p className="text-xs font-medium">Zugriff ({members.length})</p>

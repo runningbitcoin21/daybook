@@ -288,7 +288,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     });
   };
 
-  const contactsApi = { contacts: [] as { pubkey: string }[] };
   const handleExport = () => {
     const ics = tasksToIcs(daybook.tasks);
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
@@ -663,7 +662,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           onRole={daybook.setCalendarShareRole}
           onRemove={daybook.removeCalendarShare}
           onResendKeys={daybook.resendCalendarKeys}
-          contacts={contactsApi.contacts}
+          contacts={daybook.contacts.filter((c) => c.account).map((c) => ({ pubkey: String(c.account), name: c.name }))}
         />
       ) : null}
 
