@@ -530,6 +530,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <dl className="space-y-1 text-xs text-muted-foreground">
                     <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild || '—'}</dd></div>
                     <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || 'unbekannt'}</dd></div>
+                    <div className="flex justify-between"><dt>Konto</dt><dd className="font-mono">{daybook.accountId.slice(0, 12) || '—'}</dd></div>
+                    <div className="flex justify-between"><dt>Kalender lokal</dt><dd>{daybook.calendars.length}</dd></div>
                   </dl>
                   <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
                     <p className="font-medium">Gerät oder Person?</p>

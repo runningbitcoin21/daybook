@@ -446,6 +446,7 @@ export function useDaybookState(identity: Identity | null) {
 
   return {
     ready: true,
+    accountId: identity?.accountId ?? '',
     calendars,
     sources,
     manualEvents,
