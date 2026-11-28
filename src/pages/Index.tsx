@@ -72,12 +72,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [searchOpen, setSearchOpen] = useState(false);
   // Erst nach kurzer Tipp-Pause suchen — sonst springt die Ansicht ab dem
   // zweiten Buchstaben weg, während man noch tippt.
-  const [settledQuery, setSettledQuery] = useState('');
-  useEffect(() => {
-    const t = window.setTimeout(() => setSettledQuery(query), 400);
-    return () => window.clearTimeout(t);
-  }, [query]);
-  const searchActive = searchOpen && settledQuery.trim().length >= 2;
+  // Suche startet erst auf Bestätigung (Enter oder Lupe), nicht nach Zeit.
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const searchActive = searchOpen && submittedQuery.trim().length >= 2;
+  const runSearch = () => {
+    if (query.trim().length >= 2) setSubmittedQuery(query.trim());
+  };
   const [quotaText, setQuotaText] = useState('—');
   useEffect(() => {
     if (!daybook.accountId) return;
@@ -500,13 +500,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               >
                 {searchActive ? (
                   <SearchResults
-                    query={settledQuery}
+                    query={submittedQuery}
                     events={daybook.manualEvents}
                     tasks={daybook.tasks}
                     calendars={daybook.calendars}
                     onOpen={(date) => {
                       setSelectedDay(date);
                       setQuery('');
+                      setSubmittedQuery('');
                       setView('week');
                     }}
                   />
@@ -540,12 +541,28 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     <input
                       autoFocus
                       type="search"
+                      enterKeyHint="search"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          runSearch();
+                        }
+                      }}
                       placeholder="Suchen …"
                       aria-label="Termine und Aufgaben suchen"
                       className="h-10 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-sm"
                     />
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-10 w-10 shrink-0"
+                      aria-label="Suche starten"
+                      onClick={runSearch}
+                    >
+                      <Search className="size-4" aria-hidden="true" />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -554,6 +571,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                       onClick={() => {
                         setSearchOpen(false);
                         setQuery('');
+                        setSubmittedQuery('');
                       }}
                     >
                       <X className="size-4" aria-hidden="true" />
