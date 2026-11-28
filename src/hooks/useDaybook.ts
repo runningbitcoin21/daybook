@@ -52,8 +52,18 @@ export function useDaybookState(identity: Identity | null) {
   const repairOrphans = useCallback(async () => {
     const all = await db.allRows();
     const cals = all.filter((r) => r.kind === 'calendars');
-    const orphans = all.filter((r) => r.kind === 'events' && !cals.some((c) => c.id === r.ref));
-    if (orphans.length === 0) return;
+    // Gelöschte Kalender (Grabsteine 90 Tage): ihre Termine gehören weg,
+    // nicht in einen anderen Kalender.
+    const graves = new Set(((await db.getMeta<string[]>('deletedCalendars')) ?? []));
+    const orphans = all.filter(
+      (r) => r.kind === 'events' && !cals.some((c) => c.id === r.ref) && !graves.has(r.ref),
+    );
+    const stale = all.filter((r) => r.kind === 'events' && !cals.some((c) => c.id === r.ref) && graves.has(r.ref));
+    for (const row of stale) await db.deleteRow('events', row.id);
+    if (orphans.length === 0) {
+      if (stale.length) await refresh();
+      return;
+    }
     let target = cals[0]?.id;
     if (!target) {
       target = crypto.randomUUID();
@@ -262,6 +272,10 @@ export function useDaybookState(identity: Identity | null) {
     }
     await sync.queueTombstone('calendars', id, id);
     await db.deleteRow('calendars', id);
+    const graves = ((await db.getMeta<string[]>('deletedCalendars')) ?? []) as unknown as { id: string; at: number }[];
+    const keep = (Array.isArray(graves) ? graves : []).filter((g) => Date.now() - g.at < 90 * 86_400_000);
+    if (!keep.some((g) => g.id === id)) keep.push({ id, at: Date.now() });
+    await db.setMeta('deletedCalendars', keep);
     await refresh();
     if (identity) void sync.round(identity);
   }
