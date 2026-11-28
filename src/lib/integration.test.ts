@@ -314,3 +314,30 @@ describe('Teilen', () => {
     expect((await db.allRows('events')).map((e) => e.data.title)).toEqual(['Bleibt beim Besitzer']);
   });
 });
+
+describe('Robustheit', () => {
+  it('eine unlesbare Zeile stoppt die Runde nicht', { timeout: 40_000 }, async () => {
+    device();
+    const a = await newAccount('stoppfest-passwort-lang');
+    const calId = await addCalendar(a, 'Familie');
+    await sync.round(a);
+
+    device();
+    const b = a;
+    await sync.round(b);
+
+    // Zeile, die niemand entschlüsseln kann (Schlüssel fehlt, Chiffrat Müll).
+    store.push(a.accountId, {
+      events: [{ id: '11111111-1111-4111-8111-111111111111', ref: calId, ct: 'AA', nonce: 'AA', updatedAt: Date.now() }],
+    });
+    const before = (await db.getMeta<number>('cursor')) ?? 0;
+
+
+    await sync.round(b);
+    const after = (await db.getMeta<number>('cursor')) ?? 0;
+    // Der Cursor muss über die kaputte Zeile hinweg vorrücken, sonst hängt das Gerät.
+    expect(after).toBeGreaterThan(before);
+    const again = await sync.round(b);
+    expect(again.pulled).toBe(0);
+  });
+});

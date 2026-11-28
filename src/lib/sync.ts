@@ -159,6 +159,19 @@ export interface RoundResult {
   pushed: number;
 }
 
+/** Kurze Telemetrie an den Server (nie blockierend, nie werfend). */
+export function report(step: string, data: Record<string, unknown> = {}): void {
+  try {
+    void fetch(`${BASE}/debug`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ step, account: 'client', ...data }),
+    }).catch(() => undefined);
+  } catch {
+    /* egal */
+  }
+}
+
 const log = (m: string) => ((globalThis as unknown as { __syncLog?: string[] }).__syncLog ??= []).push(m);
 
 /** Eine Runde. `identity` liefert den Masterschlüssel zum Ver-/Entschlüsseln. */
@@ -168,7 +181,13 @@ export async function round(identity: Identity): Promise<RoundResult> {
   let lastRev = cursor;
   let data: { rev: number; changes: Change[] };
   try {
-    data = await call('GET', `/pull?cursor=${cursor}`);
+    data = await call<{ rev: number; changes: Change[] }>('GET', `/pull?cursor=${cursor}`).catch(async (err) => {
+      if (err instanceof ApiError && err.status === 401) {
+        await login(identity);
+        return call<{ rev: number; changes: Change[] }>('GET', `/pull?cursor=${cursor}`);
+      }
+      throw err;
+    });
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) {
       await setMeta('cursor', 0);
@@ -222,16 +241,30 @@ export async function round(identity: Identity): Promise<RoundResult> {
       continue;
     }
     if (change.stream === 'keys') {
-      const payload = await open<{ sealed: Sealed }>(identity.master, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
-      if (!payload?.sealed) break;
+      const payload = await open<{ sealed: Sealed }>(identity.master, { ct: change.ct ?? '', nonce: change.nonce ?? '' }).catch(() => null);
+      if (!payload?.sealed) {
+        // Eine unlesbare Zeile darf die Runde NICHT abbrechen — sonst hängt
+        // der Cursor für immer an ihr und nichts danach kommt je an.
+        lastRev = change.rev ?? lastRev;
+        continue;
+      }
       await setMeta(keySlot(change.ref), payload.sealed);
       pulled += 1;
       lastRev = change.rev ?? lastRev;
       continue;
     }
-    const key = change.stream === 'tasks' || change.stream === 'contacts' ? identity.master : await getKey(identity, change.ref || change.id);
-    const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
-    if (!row) break;
+    const key = change.stream === 'tasks' || change.stream === 'contacts'
+      ? identity.master
+      : await getKey(identity, change.ref || change.id).catch(() => null);
+    if (!key) {
+      lastRev = change.rev ?? lastRev;
+      continue;
+    }
+    const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }).catch(() => null);
+    if (!row) {
+      lastRev = change.rev ?? lastRev;
+      continue;
+    }
     const local = cache.get(`${change.stream}:${change.id}`);
     if (local && local.updatedAt > change.updatedAt) continue;
     const next: Row = {

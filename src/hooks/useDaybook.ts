@@ -94,13 +94,16 @@ export function useDaybookState(identity: Identity | null) {
       if (running.current && Date.now() - running.current < 40_000) return;
       running.current = Date.now();
       try {
-        await sync.round(identity);
+        const res = await sync.round(identity);
+        sync.report('round', { pulled: res.pulled, pushed: res.pushed });
         const joined = await sync.joinedShares().catch(() => []);
         if (joined.length) await sync.pullForeign(identity, joined);
         await refresh();
         setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
       } catch (err) {
-        setStatus(err instanceof Error ? err.message : 'Fehler');
+        const msg = err instanceof Error ? err.message : 'Fehler';
+        sync.report('round-error', { msg });
+        setStatus(msg);
       } finally {
         running.current = 0;
       }

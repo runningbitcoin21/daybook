@@ -162,8 +162,8 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       if (!acc) throw new ApiError(404, 'unknown account');
       if (cursor > acc.rev) throw new ApiError(409, 'cursor beyond rev');
       const rows = filter.ref
-        ? db.prepare('SELECT stream,id,ref,ct,nonce,updated_at,deleted FROM records WHERE account=? AND ref=? AND rev>? ORDER BY rev').all(accountId, filter.ref, cursor)
-        : db.prepare('SELECT stream,id,ref,ct,nonce,updated_at,deleted FROM records WHERE account=? AND rev>? ORDER BY rev').all(accountId, cursor);
+        ? db.prepare('SELECT rev,stream,id,ref,ct,nonce,updated_at,deleted FROM records WHERE account=? AND ref=? AND rev>? ORDER BY rev').all(accountId, filter.ref, cursor)
+        : db.prepare('SELECT rev,stream,id,ref,ct,nonce,updated_at,deleted FROM records WHERE account=? AND rev>? ORDER BY rev').all(accountId, cursor);
       return {
         rev: acc.rev,
         changes: rows.map((r) => ({

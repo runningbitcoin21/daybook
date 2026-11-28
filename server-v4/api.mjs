@@ -57,6 +57,22 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    // Client-Telemetrie: auch hinter dem Proxy, der POST auf /debug-log schluckt.
+    if (req.method === 'POST' && pathname === '/api/v1/debug') {
+      const data = await body();
+      try {
+        const { appendFile } = await import('node:fs/promises');
+        await appendFile(
+          process.env.DAYBOOK_DEBUG_LOG || '/opt/data/logs/daybook-debug.log',
+          `${JSON.stringify({ ts: new Date().toISOString(), ...data })}\n`,
+        );
+      } catch {
+        /* Telemetrie darf nie stören */
+      }
+      json(res, 204, {});
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/pull') {
       const account = store.accountOf(bearer(req));
       const cursor = Number(query.get('cursor') ?? 0);
