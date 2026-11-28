@@ -89,11 +89,13 @@ export default function App() {
     window.__daybookIdentity = undefined;
     // Auch die Datenbank selbst löschen: ein Rest im Browser darf nicht
     // wieder auftauchen.
-    const name = localStorage.getItem('daybook4:db') ?? 'daybook4.v1';
-    try {
-      indexedDB.deleteDatabase(name);
-    } catch {
-      /* egal */
+    const name = localStorage.getItem('daybook4:db') ?? 'daybook4.v2';
+    for (const victim of [name, 'daybook4.v1', 'daybook4.v2']) {
+      try {
+        indexedDB.deleteDatabase(victim);
+      } catch {
+        /* egal */
+      }
     }
     localStorage.removeItem('daybook4:db');
     window.location.replace(`${window.location.pathname}?frisch=${Date.now()}`);

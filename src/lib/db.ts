@@ -16,7 +16,8 @@ export interface Row {
 /** Speicher dieses Geräts. Bei Bedarf wird ein frischer Name benutzt
  *  (siehe openDb), wenn der alte Speicher im Browser hängt. */
 const DB_KEY = 'daybook4:db';
-const dbName = (): string => localStorage.getItem(DB_KEY) ?? 'daybook4.v1';
+const CURRENT_DB = 'daybook4.v2';
+const dbName = (): string => localStorage.getItem(DB_KEY) ?? CURRENT_DB;
 const VERSION = 1;
 
 let handle: Promise<IDBDatabase> | null = null;
@@ -46,7 +47,7 @@ function openDb(attempt = 0): Promise<IDBDatabase> {
       handle = null;
       // Hängt der Speicher, unter neuem Namen weiterarbeiten (Server hat alles).
       indexedDB.deleteDatabase(dbName());
-      localStorage.setItem(DB_KEY, `daybook4.v1.${attempt + 1}`);
+      localStorage.setItem(DB_KEY, `${CURRENT_DB}.${attempt + 1}`);
       openDb(attempt + 1).then(resolve, reject);
     }, 2000);
     req.onsuccess = () => {
