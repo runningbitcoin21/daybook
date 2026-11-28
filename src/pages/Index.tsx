@@ -70,6 +70,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Erst nach kurzer Tipp-Pause suchen — sonst springt die Ansicht ab dem
+  // zweiten Buchstaben weg, während man noch tippt.
+  const [settledQuery, setSettledQuery] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettledQuery(query), 400);
+    return () => window.clearTimeout(t);
+  }, [query]);
+  const searchActive = searchOpen && settledQuery.trim().length >= 2;
   const [quotaText, setQuotaText] = useState('—');
   useEffect(() => {
     if (!daybook.accountId) return;
@@ -490,9 +498,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 id="pane-calendar"
                 className={cn('min-w-0 space-y-3', activePane === 'calendar' ? 'block' : 'hidden')}
               >
-                {query.trim() ? (
+                {searchActive ? (
                   <SearchResults
-                    query={query}
+                    query={settledQuery}
                     events={daybook.manualEvents}
                     tasks={daybook.tasks}
                     calendars={daybook.calendars}
@@ -508,7 +516,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 <div
                   role="group"
                   aria-label="Kalenderansicht"
-                  className={cn('inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1', query.trim() && 'hidden')}
+                  className={cn('inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1', searchActive && 'hidden')}
                 >
                   {VIEW_ORDER.map((key) => (
                     <button
@@ -564,7 +572,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 )}
                 </div>
 
-                <div className={cn('space-y-3', query.trim() && 'hidden')}>
+                <div className={cn('space-y-3', searchActive && 'hidden')}>
                 {view === 'week' ? (
                   <DayCalendar
                     selectedDay={selectedDay}
