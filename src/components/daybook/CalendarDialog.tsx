@@ -39,6 +39,7 @@ export interface CalendarDialogProps {
    * false removes them for good (ICS cleanup — no duplicates left behind).
    */
   onRemove: (id: string, keepEvents?: boolean) => void;
+  onClear: (id: string) => void;
   /** Opens the share dialog for this (already saved) calendar. */
   onShare: (calendar: Calendar) => void;
   /**
@@ -57,6 +58,7 @@ export function CalendarDialog({
   onOpenChange,
   onSave,
   onRemove,
+  onClear,
   onShare,
   onReset,
   resetReport,
@@ -269,6 +271,15 @@ export function CalendarDialog({
                     }}
                   >
                     In Privat verschieben
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      onClear(calendar.id);
+                      onOpenChange(false);
+                    }}
+                  >
+                    Nur Termine leeren
                   </Button>
                 </div>
               </div>

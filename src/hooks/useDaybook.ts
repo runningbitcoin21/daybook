@@ -10,6 +10,7 @@ import type { Calendar, CalEvent, Contact, EventOverride, IcsSource, ManualEvent
 import type { Identity } from '@/lib/crypto';
 import { importIcs as importRows } from '@/lib/icsImport';
 import { todayISO } from '@/lib/date';
+import { nextDue } from '@/lib/recurrence';
 import { nextCalendarColor } from '@/lib/calendars';
 
 export interface CalendarDraftShape {
@@ -167,7 +168,7 @@ export function useDaybookState(identity: Identity | null) {
           title: String(r.data.title ?? ''),
           notes: String(r.data.notes ?? ''),
           due: (r.data.due as string | null) ?? null,
-          recurrence: ({ freq: 'none' } as Recurrence),
+          recurrence: (r.data.recurrence as Recurrence | undefined) ?? ({ freq: 'none' } as const),
           subtasks: [] as Subtask[],
           done: Boolean(r.data.done),
           completedAt: null,
@@ -314,6 +315,18 @@ export function useDaybookState(identity: Identity | null) {
     if (identity) void sync.round(identity);
   }
 
+  /** Alle Termine eines Kalenders löschen, Kalender bleibt. */
+  async function clearCalendar(id: string) {
+    const victims = rows.filter((r) => r.kind === 'events' && r.ref === id);
+    for (const ev of victims) {
+      await sync.queueTombstone('events', ev.id, id);
+      await db.deleteRow('events', ev.id);
+    }
+    setLastDeleted(null);
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
   async function removeEvent(id: string) {
     const row = rows.find((r) => r.kind === 'events' && r.id === id);
     if (row) {
@@ -355,7 +368,7 @@ export function useDaybookState(identity: Identity | null) {
       id: crypto.randomUUID(),
       ref: '',
       updatedAt: Date.now(),
-      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, position: tasks.length },
+      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
     });
     await refresh();
     if (identity) void sync.round(identity);
@@ -399,7 +412,22 @@ export function useDaybookState(identity: Identity | null) {
     const id = typeof task === 'string' ? task : task.id;
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done: !row.data.done } });
+    const data = row.data as { done: boolean; due: string | null; recurrence?: Recurrence; title: string; notes: string };
+    const done = !data.done;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done } });
+    // Wiederkehrende Aufgabe: nach dem Abhaken rückt die Serie einen Schritt vor.
+    const next = done && data.recurrence && data.recurrence.freq !== 'none' && data.due
+      ? nextDue(data.due, data.recurrence)
+      : null;
+    if (next) {
+      await db.putRow({
+        kind: 'tasks',
+        id: crypto.randomUUID(),
+        ref: '',
+        updatedAt: Date.now(),
+        data: { title: data.title, notes: data.notes, due: next, done: false, recurrence: data.recurrence, position: tasks.length },
+      });
+    }
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -487,6 +515,7 @@ export function useDaybookState(identity: Identity | null) {
     addCalendar,
     updateCalendar,
     removeCalendar,
+    clearCalendar,
     resetCalendar,
     addCalendarShare: async () => undefined,
     removeCalendarShare: async () => undefined,

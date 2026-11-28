@@ -691,6 +691,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           onOpenChange={setCalendarDialogOpen}
           onSave={handleSaveCalendar}
           onRemove={daybook.removeCalendar}
+          onClear={(id) => void daybook.clearCalendar(id)}
           onShare={openShareCalendar}
           onReset={(calendar) => void daybook.resetCalendar(calendar.id)}
           resetReport={calendarDialogEntry ? daybook.resetReports[calendarDialogEntry.id] : undefined}
