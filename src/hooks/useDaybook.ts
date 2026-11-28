@@ -392,6 +392,24 @@ export function useDaybookState(identity: Identity | null) {
   }
 
   /** Löschung zurücknehmen: Zeile wiederherstellen, Grabstein zurückziehen. */
+  /** Sicherung: alle Zeilen als JSON (entschlüsselt), als Datei speichern. */
+  async function exportBackup() {
+    const rows = await db.allRows();
+    const payload = {
+      app: 'daybook',
+      version: 4,
+      exportedAt: new Date().toISOString(),
+      rows: rows.filter((r) => r.kind !== 'keys'),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `daybook-sicherung-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function dismissDeleted() {
     setLastDeleted(null);
   }
@@ -505,6 +523,7 @@ export function useDaybookState(identity: Identity | null) {
     refetchAll,
     lastDeleted,
     undoDelete,
+    exportBackup,
     dismissDeleted,
     addContact,
     removeContact,

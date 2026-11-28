@@ -70,11 +70,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [query, setQuery] = useState('');
   const [quotaText, setQuotaText] = useState('—');
   useEffect(() => {
+    if (!daybook.accountId) return;
     void sync
       .quota()
       .then((q) => setQuotaText(`${(q.used / 1048576).toFixed(1)} von ${Math.round(q.limit / 1048576)} MB`))
-      .catch(() => setQuotaText('—'));
-  }, [daybook.status]);
+      .catch((e) => { (window as unknown as { __qerr?: string }).__qerr = String(e); setQuotaText('—'); });
+  }, [daybook.accountId, daybook.status]);
   // Rückgängig-Leiste nach 7 s von selbst schließen.
   const deletedItem = daybook.lastDeleted;
   const dismissDeleted = daybook.dismissDeleted;
@@ -618,6 +619,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <div className="flex flex-wrap gap-1">
                     <Button variant="outline" size="sm" onClick={() => void daybook.syncNow()}>Jetzt abgleichen</Button>
                     <Button variant="outline" size="sm" onClick={() => void daybook.refetchAll()}>Alles neu holen</Button>
+                    <Button variant="outline" size="sm" onClick={() => void daybook.exportBackup()}>Sicherung laden</Button>
                     <Button variant="outline" size="sm" onClick={onLogout}>Sperren</Button>
                     <Button variant="ghost" size="sm" onClick={onClearDevice}>Gerät leeren</Button>
                   </div>
