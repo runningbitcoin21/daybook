@@ -89,10 +89,12 @@ export function useDaybookState(identity: Identity | null) {
     if (!identity) return;
     let alive = true;
     const tick = async () => {
-      if (!alive || !navigator.onLine) return;
+      if (!alive) return;
       // Wächter: hängt eine Runde, darf sie den Takt nach 40 s nicht mehr sperren.
       if (running.current && Date.now() - running.current < 40_000) return;
       running.current = Date.now();
+      setStatus(`läuft ${new Date().toLocaleTimeString('de-DE')}`);
+      sync.report('tick', { acc: identity.accountId.slice(0, 12), build: window.__daybookBuild, on: navigator.onLine });
       try {
         const res = await sync.round(identity);
         sync.report('round', { pulled: res.pulled, pushed: res.pushed, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
@@ -108,7 +110,10 @@ export function useDaybookState(identity: Identity | null) {
         running.current = 0;
       }
     };
-    const kick = window.setTimeout(() => void repairOrphans().then(() => tick()), 0);
+    const kick = window.setTimeout(() => {
+      // Aufräumen darf den Takt nicht verhindern.
+      void repairOrphans().catch(() => undefined).then(() => tick());
+    }, 0);
     const timer = window.setInterval(() => void tick(), 15_000);
     const onVis = () => document.visibilityState === 'visible' && void tick();
     document.addEventListener('visibilitychange', onVis);
