@@ -184,8 +184,12 @@ export function DayCalendar({
               </div>
             </div>
             {section.list.length === 0 ? (
-              <div className="rounded-xl border border-dashed px-4 py-3 text-center text-sm text-muted-foreground">
-                Keine Termine.
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm text-muted-foreground">
+                <span>Keine Termine.</span>
+                <Button size="sm" variant="outline" className="h-10" onClick={() => onAddEventForDay(section.iso ?? today)}>
+                  <CalendarPlus className="size-4" aria-hidden="true" />
+                  Termin anlegen
+                </Button>
               </div>
             ) : (
               <ul className="space-y-1.5">

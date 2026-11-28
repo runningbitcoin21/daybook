@@ -119,7 +119,7 @@ export function MiniCalendar({
               onClick={() => onSelectDay(iso)}
               aria-label={`${formatDateLong(iso)}${hasContent ? ' — Termine oder Aufgaben' : ''}`}
               aria-current={isSelected ? 'date' : undefined}
-              className="flex flex-col items-center gap-0.5 rounded-lg py-1 transition-colors hover:bg-muted"
+              className="flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition-colors hover:bg-muted"
             >
               <span
                 className={cn(

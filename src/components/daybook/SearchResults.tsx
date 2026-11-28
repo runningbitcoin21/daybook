@@ -41,7 +41,7 @@ export function SearchResults({ query, events, tasks, calendars, onOpen }: Searc
             className="flex w-full items-center gap-2 rounded border border-border/60 px-2 py-1.5 text-left text-sm hover:bg-muted/60"
           >
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: h.color }} />
-            <span className="min-w-0 flex-1 truncate">{h.title}</span>
+            <span className="line-clamp-2 min-w-0 flex-1">{h.title}</span>
             <span className="shrink-0 text-[11px] text-muted-foreground">
               {h.kind}
               {h.date ? ` · ${h.date.split('-').reverse().slice(0, 2).join('.')}` : ''}

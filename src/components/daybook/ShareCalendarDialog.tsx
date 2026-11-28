@@ -1,5 +1,6 @@
 // Teilen über Einladungscode (v4): Code erzeugen, Code einlösen.
 import { useEffect, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -132,9 +133,11 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
                   <Button
                     size="sm"
                     variant="ghost"
+                    className="h-11 w-11 shrink-0 p-0"
+                    aria-label={`Zugriff für ${m.account.slice(0, 8)} entziehen`}
                     onClick={() => void sync.revokeAccess(calendar.id, m.account).then(loadMembers)}
                   >
-                    entfernen
+                    <Trash2 className="size-4" aria-hidden="true" />
                   </Button>
                 </div>
               ))}

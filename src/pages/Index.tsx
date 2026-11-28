@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, Layers, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
+import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -68,6 +68,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState('');
+  const [fabOpen, setFabOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [quotaText, setQuotaText] = useState('—');
   useEffect(() => {
     if (!daybook.accountId) return;
@@ -401,9 +403,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Sheet open={calendarSheetOpen} onOpenChange={setCalendarSheetOpen}>
                   <SheetTrigger asChild>
-                    <Button variant="outline" size="sm" className="md:hidden" aria-label="Kalender verwalten">
+                    <Button variant="outline" size="sm" className="h-10 md:hidden" aria-label="Kalender verwalten">
                       <Layers className="h-4 w-4" aria-hidden="true" />
-                      <span className="hidden sm:inline">Kalender</span>
+                      <span>Kalender</span>
                     </Button>
                   </SheetTrigger>
                   <SheetContent side="left" className="w-[85vw] max-w-xs px-4">
@@ -413,7 +415,19 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     <div className="pb-6">{calendarList}</div>
                   </SheetContent>
                 </Sheet>
-                <span className="hidden text-xs text-muted-foreground sm:inline">{daybook.status}</span>
+                <span
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  title={daybook.status || 'noch nicht gelaufen'}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'h-2 w-2 rounded-full',
+                      /^(Stand|läuft)/.test(daybook.status) ? 'bg-emerald-500' : 'bg-red-500',
+                    )}
+                  />
+                  <span className="hidden sm:inline">{daybook.status || 'bereit'}</span>
+                </span>
                 <IcsControls
                   sources={daybook.sources}
                   taskCount={daybook.tasks.length}
@@ -431,21 +445,56 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               the bottom tab bar (variable height + safe-area + air), so the
               fixed-height shell never hides content behind the nav. From md
               upwards the document scrolls again, exactly as before. */}
-          <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+4.5rem)] pt-3 md:overflow-visible md:px-4 md:pb-8 md:pt-6">
+          <main
+            className={cn(
+              'mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-y-auto overscroll-contain px-3 pt-3 md:overflow-visible md:px-4 md:pb-8 md:pt-6',
+              deletedItem
+                ? 'pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+8rem)]'
+                : 'pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+4.5rem)]',
+            )}
+          >
             <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-6">
               <div
                 id="pane-calendar"
                 className={cn('min-w-0 space-y-3', activePane === 'calendar' ? 'block' : 'hidden')}
               >
                 <div className="flex items-center gap-2">
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Suchen …"
-                    aria-label="Termine und Aufgaben suchen"
-                    className="h-9 w-full rounded-full border border-input bg-background px-3 text-sm"
-                  />
+                  {searchOpen ? (
+                    <>
+                      <input
+                        autoFocus
+                        type="search"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="Suchen …"
+                        aria-label="Termine und Aufgaben suchen"
+                        className="h-10 w-full rounded-full border border-input bg-background px-3 text-sm"
+                      />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-10 w-10 shrink-0 p-0"
+                        aria-label="Suche schließen"
+                        onClick={() => {
+                          setSearchOpen(false);
+                          setQuery('');
+                        }}
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-10"
+                      aria-label="Suchen"
+                      onClick={() => setSearchOpen(true)}
+                    >
+                      <Search className="size-4" aria-hidden="true" />
+                      <span>Suchen</span>
+                    </Button>
+                  )}
                 </div>
 
                 {query.trim() ? (
@@ -673,14 +722,43 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       </nav>
 
       {activePane === 'calendar' ? (
-        <button
-          type="button"
-          onClick={() => openNew(selectedDay)}
-          aria-label="Aufgabe neu anlegen"
-          className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95 md:hidden"
-        >
-          <Plus className="size-5" aria-hidden="true" />
-        </button>
+        <div className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex flex-col items-end gap-2 md:hidden">
+          {fabOpen ? (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="shadow-lg"
+                onClick={() => {
+                  setFabOpen(false);
+                  openNewEvent(selectedDay);
+                }}
+              >
+                Termin
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="shadow-lg"
+                onClick={() => {
+                  setFabOpen(false);
+                  openNew(selectedDay);
+                }}
+              >
+                Aufgabe
+              </Button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setFabOpen((v) => !v)}
+            aria-label={fabOpen ? 'Auswahl schließen' : 'Neu anlegen'}
+            aria-expanded={fabOpen}
+            className="flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95"
+          >
+            <Plus className={cn('size-5 transition-transform', fabOpen && 'rotate-45')} aria-hidden="true" />
+          </button>
+        </div>
       ) : null}
 
       {dialogOpen ? (

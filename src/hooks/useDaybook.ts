@@ -11,6 +11,7 @@ import type { Identity } from '@/lib/crypto';
 import { importIcs as importRows } from '@/lib/icsImport';
 import { todayISO } from '@/lib/date';
 import { nextDue } from '@/lib/recurrence';
+import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
 
 export interface CalendarDraftShape {
@@ -328,6 +329,7 @@ export function useDaybookState(identity: Identity | null) {
   }
 
   async function removeEvent(id: string) {
+    haptic(12);
     const row = rows.find((r) => r.kind === 'events' && r.id === id);
     if (row) {
       setLastDeleted({ kind: 'events', id, data: row.data, ref: row.ref, label: String((row.data as { title?: string }).title ?? 'Termin') });
@@ -383,6 +385,7 @@ export function useDaybookState(identity: Identity | null) {
   }
 
   async function removeTask(id: string | Task) {
+    haptic(12);
     id = typeof id === 'string' ? id : id.id;
     const t = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (t) setLastDeleted({ kind: 'tasks', id, data: t.data, ref: t.ref, label: String((t.data as { title?: string }).title ?? 'Aufgabe') });
@@ -432,6 +435,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     const data = row.data as { done: boolean; due: string | null; recurrence?: Recurrence; title: string; notes: string };
     const done = !data.done;
+    haptic(done ? 10 : 6);
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done } });
     // Wiederkehrende Aufgabe: nach dem Abhaken rückt die Serie einen Schritt vor.
     const next = done && data.recurrence && data.recurrence.freq !== 'none' && data.due

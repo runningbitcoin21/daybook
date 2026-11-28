@@ -1,6 +1,7 @@
 // Kontakte: Merkliste für Personen (Name + optionale Konto-Kennung).
 // Teilen selbst läuft über Codes; der Kontakt hält nur den Namen fest.
 import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import * as sync from '@/lib/sync';
 import type { Contact } from '@/lib/types';
@@ -107,7 +108,15 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: Contacts
                   </button>
                 ) : null}
               </span>
-              <Button variant="ghost" size="sm" onClick={() => onRemove(c.id)}>entfernen</Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-11 w-11 shrink-0 p-0"
+                aria-label={`${c.name} entfernen`}
+                onClick={() => onRemove(c.id)}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+              </Button>
               {shown === c.id ? (
                 <span className="w-full basis-full text-[11px] text-muted-foreground">
                   {shared[0] === '…'
