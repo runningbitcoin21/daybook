@@ -64,6 +64,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   // "Erledigte anzeigen" — done tasks vanish from every list when switched off.
   const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted);
 
+  const [copied, setCopied] = useState(false);
   const [selectedDay, setSelectedDay] = useState(today);
   const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
   const [view, setView] = useState<CalendarView>('week');
@@ -530,7 +531,24 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <dl className="space-y-1 text-xs text-muted-foreground">
                     <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild || '—'}</dd></div>
                     <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || 'unbekannt'}</dd></div>
-                    <div className="flex justify-between"><dt>Konto</dt><dd className="font-mono">{daybook.accountId.slice(0, 12) || '—'}</dd></div>
+                    <div className="flex justify-between gap-2">
+                      <dt>Meine Kennung</dt>
+                      <dd className="flex items-center gap-1 font-mono">
+                        <span title={daybook.accountId}>{daybook.accountId.slice(0, 12) || '—'}</span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1 text-[11px]"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(daybook.accountId);
+                            setCopied(true);
+                            window.setTimeout(() => setCopied(false), 1500);
+                          }}
+                        >
+                          {copied ? 'kopiert' : 'kopieren'}
+                        </Button>
+                      </dd>
+                    </div>
                     <div className="flex justify-between"><dt>Kalender lokal</dt><dd>{daybook.calendars.length}</dd></div>
                   </dl>
                   <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
