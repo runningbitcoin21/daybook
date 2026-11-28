@@ -94,7 +94,7 @@ export function useDaybookState(identity: Identity | null) {
       }
     };
     const kick = window.setTimeout(() => void repairOrphans().then(() => tick()), 0);
-    const timer = window.setInterval(() => void tick(), 30_000);
+    const timer = window.setInterval(() => void tick(), 15_000);
     const onVis = () => document.visibilityState === 'visible' && void tick();
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -247,6 +247,7 @@ export function useDaybookState(identity: Identity | null) {
 
   async function updateCalendar(id: string, draft: CalendarDraftShape) {
     await writeCalendarRow(id, draft.name, draft.color, true);
+    if (identity) void sync.round(identity);
   }
 
   async function removeCalendar(id: string, keepEvents = false) {
@@ -279,6 +280,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!calendarId) return;
     await db.putRow({ kind: 'events', id: crypto.randomUUID(), ref: calendarId, updatedAt: Date.now(), data: payload });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function updateEvent(id: string, payload: Record<string, unknown>) {
@@ -286,6 +288,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     await db.putRow({ ...row, ref: String(payload.calendarId ?? row.ref), updatedAt: Date.now(), data: payload });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function removeEvent(id: string) {
@@ -311,6 +314,7 @@ export function useDaybookState(identity: Identity | null) {
     };
     await db.putRow({ ...row, ref: patch.calendarId ?? row.ref, updatedAt: Date.now(), data });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function removeImportedEvent(event: CalEvent) {
@@ -328,6 +332,7 @@ export function useDaybookState(identity: Identity | null) {
       data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, position: tasks.length },
     });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null }) {
@@ -335,6 +340,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due } });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function removeTask(id: string | Task) {
@@ -350,6 +356,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done: !row.data.done } });
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   async function moveTask(id: string, bucket: 'today' | 'tomorrow' | 'someday') {
