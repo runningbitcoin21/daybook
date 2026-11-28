@@ -162,7 +162,12 @@ export interface RoundResult {
 /** Kurze Telemetrie an den Server (nie blockierend, nie werfend). */
 export function report(step: string, data: Record<string, unknown> = {}): void {
   try {
-    void fetch(`${BASE}/debug`, {
+    // Absolute URL ohne Zugangsdaten: mit `user:pass@host` in der Adresse
+    // nimmt Chrome keine relative URL an.
+    const target = new URL(`${BASE}/debug`, location.href);
+    target.username = '';
+    target.password = '';
+    void fetch(target.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ step, account: 'client', ...data }),
