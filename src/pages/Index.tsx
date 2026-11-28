@@ -17,6 +17,7 @@ import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { ContactsPanel } from '@/components/daybook/ContactsPane';
+import { SearchResults } from '@/components/daybook/SearchResults';
 import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
@@ -65,6 +66,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted);
 
   const [copied, setCopied] = useState(false);
+  const [query, setQuery] = useState('');
   // Rückgängig-Leiste nach 7 s von selbst schließen.
   const deletedItem = daybook.lastDeleted;
   const dismissDeleted = daybook.dismissDeleted;
@@ -426,10 +428,35 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 id="pane-calendar"
                 className={cn('min-w-0 space-y-3', activePane === 'calendar' ? 'block' : 'hidden')}
               >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Suchen …"
+                    aria-label="Termine und Aufgaben suchen"
+                    className="h-9 w-full rounded-full border border-input bg-background px-3 text-sm"
+                  />
+                </div>
+
+                {query.trim() ? (
+                  <SearchResults
+                    query={query}
+                    events={daybook.manualEvents}
+                    tasks={daybook.tasks}
+                    calendars={daybook.calendars}
+                    onOpen={(date) => {
+                      setSelectedDay(date);
+                      setQuery('');
+                      setView('week');
+                    }}
+                  />
+                ) : null}
+
                 <div
                   role="group"
                   aria-label="Kalenderansicht"
-                  className="inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1"
+                  className={cn('inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1', query.trim() && 'hidden')}
                 >
                   {VIEW_ORDER.map((key) => (
                     <button
@@ -449,6 +476,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   ))}
                 </div>
 
+                <div className={cn('space-y-3', query.trim() && 'hidden')}>
                 {view === 'week' ? (
                   <DayCalendar
                     selectedDay={selectedDay}
@@ -490,6 +518,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     onRemoveEvent={handleRemoveEvent}
                   />
                 )}
+                </div>
               </div>
 
               <div
