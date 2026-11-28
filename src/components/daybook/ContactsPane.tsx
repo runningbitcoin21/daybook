@@ -2,15 +2,17 @@
 // Teilen selbst läuft über Codes; der Kontakt hält nur den Namen fest.
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import * as sync from '@/lib/sync';
 import type { Contact } from '@/lib/types';
 
 export interface ContactsPaneProps {
   contacts: Contact[];
+  calendars: { id: string; name: string }[];
   onAdd: (name: string, account: string) => void;
   onRemove: (id: string) => void;
 }
 
-export function ContactsPanel({ contacts, onAdd, onRemove }: ContactsPaneProps) {
+export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: ContactsPaneProps) {
   const [name, setName] = useState('');
   const [account, setAccount] = useState('');
   const [copied, setCopied] = useState('');
@@ -24,6 +26,25 @@ export function ContactsPanel({ contacts, onAdd, onRemove }: ContactsPaneProps) 
     setName('');
     setAccount('');
   };
+
+  const [shown, setShown] = useState<string>('');
+  const [shared, setShared] = useState<string[]>([]);
+
+  async function showShared(c: Contact) {
+    if (!c.account) return;
+    setShown(c.id);
+    setShared(['…']);
+    try {
+      const hits: string[] = [];
+      for (const cal of calendars) {
+        const members = await sync.membersOf(cal.id).catch(() => []);
+        if (members.some((m) => m.account === c.account)) hits.push(cal.name);
+      }
+      setShared(hits);
+    } catch {
+      setShared([]);
+    }
+  }
 
   const copy = (value: string) => {
     void navigator.clipboard?.writeText(value);
@@ -68,7 +89,13 @@ export function ContactsPanel({ contacts, onAdd, onRemove }: ContactsPaneProps) 
           {contacts.map((c) => (
             <li key={c.id} className="flex items-center justify-between gap-2 rounded border border-border/60 px-2 py-1.5 text-sm">
               <span className="min-w-0">
-                <span className="block truncate">{c.name}</span>
+                <button
+                  type="button"
+                  className="block max-w-full truncate text-left"
+                  onClick={() => void showShared(c)}
+                >
+                  {c.name}
+                </button>
                 {c.account ? (
                   <button
                     type="button"
@@ -81,6 +108,15 @@ export function ContactsPanel({ contacts, onAdd, onRemove }: ContactsPaneProps) 
                 ) : null}
               </span>
               <Button variant="ghost" size="sm" onClick={() => onRemove(c.id)}>entfernen</Button>
+              {shown === c.id ? (
+                <span className="w-full basis-full text-[11px] text-muted-foreground">
+                  {shared[0] === '…'
+                    ? 'prüfe …'
+                    : shared.length
+                      ? `Geteilt: ${shared.join(', ')}`
+                      : 'Nichts mit dieser Person geteilt.'}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>

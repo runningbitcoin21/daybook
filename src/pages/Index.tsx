@@ -553,6 +553,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               >
                 <ContactsPanel
                   contacts={daybook.contacts}
+                  calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name }))}
                   onAdd={(name, account) => void daybook.addContact(name, account)}
                   onRemove={(id) => void daybook.removeContact(id)}
                 />
@@ -566,7 +567,19 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <h2 className="text-sm font-semibold">Einstellungen</h2>
                   <dl className="space-y-1 text-xs text-muted-foreground">
                     <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild || '—'}</dd></div>
-                    <div className="flex justify-between"><dt>Verbindung</dt><dd>{daybook.status || 'unbekannt'}</dd></div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt>Verbindung</dt>
+                      <dd className="flex items-center gap-1">
+                        <span
+                          aria-hidden
+                          className={cn(
+                            'h-2 w-2 rounded-full',
+                            /^(Stand|läuft)/.test(daybook.status) ? 'bg-emerald-500' : 'bg-red-500',
+                          )}
+                        />
+                        <span>{daybook.status || 'noch nicht gelaufen'}</span>
+                      </dd>
+                    </div>
                     <div className="flex justify-between gap-2">
                       <dt>Meine Kennung</dt>
                       <dd className="flex items-center gap-1 font-mono">
