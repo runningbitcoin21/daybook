@@ -93,6 +93,20 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       return { token: issueToken(id) };
     },
 
+    /** Kontingent in Bytes. */
+    quota(accountId) {
+      const acc = account(accountId);
+      if (!acc) throw new ApiError(404, 'unknown account');
+      return { used: acc.used, limit: QUOTA };
+    },
+
+    /** Alte Löschmarken wegräumen (Standard 30 Tage). */
+    prune(days = 30) {
+      const before = now() - days * 86_400_000;
+      const info = db.prepare('DELETE FROM records WHERE deleted=1 AND updated_at < ?').run(before);
+      return Number(info.changes ?? 0);
+    },
+
     accountOf(token) {
       if (typeof token !== 'string' || token.length < 32) throw new ApiError(401, 'missing token');
       const row = db.prepare('SELECT account, expires FROM tokens WHERE hash = ?').get(sha(token));

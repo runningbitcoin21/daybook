@@ -24,6 +24,7 @@ import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { Skeleton } from '@/components/ui/skeleton';
 import { dueForBucket, type DaybookState } from '@/hooks/useDaybook';
+import * as sync from '@/lib/sync';
 import { useToast } from '@/hooks/useToast';
 import { baseEventCounts } from '@/lib/base-events';
 import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
@@ -67,6 +68,13 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState('');
+  const [quotaText, setQuotaText] = useState('—');
+  useEffect(() => {
+    void sync
+      .quota()
+      .then((q) => setQuotaText(`${(q.used / 1048576).toFixed(1)} von ${Math.round(q.limit / 1048576)} MB`))
+      .catch(() => setQuotaText('—'));
+  }, [daybook.status]);
   // Rückgängig-Leiste nach 7 s von selbst schließen.
   const deletedItem = daybook.lastDeleted;
   const dismissDeleted = daybook.dismissDeleted;
@@ -599,6 +607,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                       </dd>
                     </div>
                     <div className="flex justify-between"><dt>Kalender lokal</dt><dd>{daybook.calendars.length}</dd></div>
+                    <div className="flex justify-between"><dt>Speicher</dt><dd>{quotaText}</dd></div>
                   </dl>
                   <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
                     <p className="font-medium">Gerät oder Person?</p>

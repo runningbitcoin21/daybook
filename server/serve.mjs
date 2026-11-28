@@ -28,6 +28,19 @@ function defaultDistDir() {
   }
 }
 const DIST = defaultDistDir();
+// Löschmarken älter als 30 Tage regelmäßig entfernen.
+function schedulePrune(store) {
+  const run = () => {
+    try {
+      const n = store.prune(30);
+      if (n) console.log(`daybook: ${n} alte Löschmarken entfernt`);
+    } catch {
+      /* Aufräumen darf nie stören */
+    }
+  };
+  setTimeout(run, 60_000);
+  setInterval(run, 6 * 3600_000);
+}
 const COOKIE_NAME = 'daybook_session';
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const MAX_BODY = 8192;
@@ -150,6 +163,12 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     sweep();
     return v2Store;
   };
+  const getV4 = () => {
+    if (v4Store) return v4Store;
+    v4Store = createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
+    schedulePrune(v4Store);
+    return v4Store;
+  };
   void ensureDirs(resolveStoreDir()).catch((err) =>
     console.error('daybook: sync-data Verzeichnis nicht anlegbar', err),
   );
@@ -260,17 +279,17 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // Muss VOR dem Auth-Gate laufen: der Token ersetzt hier Cookie und Basic.
     // v4 zusätzlich unter /sync/v4 (dieser Pfad ist am Proxy bereits offen).
     if (requestUrl.pathname.startsWith('/sync/v4/')) {
-      v4Store ??= createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
+      const api = getV4();
       const inner = requestUrl.pathname.replace('/sync/v4', '/api/v1');
-      const handled4s = await handleV4(req, res, inner, requestUrl.searchParams, v4Store);
+      const handled4s = await handleV4(req, res, inner, requestUrl.searchParams, api);
       if (handled4s) return;
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'unknown api route' }));
     }
 
     if (requestUrl.pathname.startsWith('/api/v1/')) {
-      v4Store ??= createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
-      const handled4 = await handleV4(req, res, requestUrl.pathname, requestUrl.searchParams, v4Store);
+      const api = getV4();
+      const handled4 = await handleV4(req, res, requestUrl.pathname, requestUrl.searchParams, api);
       if (handled4) return;
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'unknown api route' }));

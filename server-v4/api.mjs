@@ -73,6 +73,11 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/api/v1/quota') {
+      json(res, 200, store.quota(store.accountOf(bearer(req))));
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/pull') {
       const account = store.accountOf(bearer(req));
       const cursor = Number(query.get('cursor') ?? 0);

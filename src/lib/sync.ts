@@ -488,6 +488,11 @@ export interface Member {
 }
 
 /** Wer hat Zugriff auf einen meiner Kalender? */
+/** Kontingent (Bytes) des eigenen Kontos. */
+export async function quota(): Promise<{ used: number; limit: number }> {
+  return call<{ used: number; limit: number }>('GET', '/quota');
+}
+
 export async function membersOf(stream: string): Promise<Member[]> {
   const res = await call<{ members: Member[] }>('GET', `/shares/members?stream=${stream}`);
   return res.members;
