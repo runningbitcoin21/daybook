@@ -2,7 +2,7 @@
 // v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/db';
-import type { Row } from '@/lib/db';
+import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { buildCalendar } from '@/lib/calendar';
 import { draftFromManualEvent } from '@/lib/event-draft';
@@ -34,6 +34,7 @@ function addDaysIso(iso: string, days: number): string {
 export function useDaybookState(identity: Identity | null) {
   const [rows, setRows] = useState<Row[]>([]);
   const [status, setStatus] = useState('');
+  const [lastDeleted, setLastDeleted] = useState<{ kind: Kind; id: string; data: Record<string, unknown>; ref: string; label: string } | null>(null);
   const [roles, setRoles] = useState<Record<string, string>>({});
   const running = useRef(0);
 
@@ -231,6 +232,8 @@ export function useDaybookState(identity: Identity | null) {
   }
 
   async function removeContact(id: string) {
+    const gone = rows.find((r) => r.kind === 'contacts' && r.id === id);
+    if (gone) setLastDeleted({ kind: 'contacts', id, data: gone.data, ref: gone.ref, label: 'Kontakt' });
     await sync.queueTombstone('contacts', id, '');
     await db.deleteRow('contacts', id);
     await refresh();
@@ -313,6 +316,9 @@ export function useDaybookState(identity: Identity | null) {
 
   async function removeEvent(id: string) {
     const row = rows.find((r) => r.kind === 'events' && r.id === id);
+    if (row) {
+      setLastDeleted({ kind: 'events', id, data: row.data, ref: row.ref, label: String((row.data as { title?: string }).title ?? 'Termin') });
+    }
     await sync.queueTombstone('events', id, row?.ref ?? '');
     await db.deleteRow('events', id);
     await refresh();
@@ -365,9 +371,28 @@ export function useDaybookState(identity: Identity | null) {
 
   async function removeTask(id: string | Task) {
     id = typeof id === 'string' ? id : id.id;
+    const t = rows.find((r) => r.kind === 'tasks' && r.id === id);
+    if (t) setLastDeleted({ kind: 'tasks', id, data: t.data, ref: t.ref, label: String((t.data as { title?: string }).title ?? 'Aufgabe') });
     await sync.queueTombstone('tasks', id, '');
     await db.deleteRow('tasks', id);
     await refresh();
+  }
+
+  /** Löschung zurücknehmen: Zeile wiederherstellen, Grabstein zurückziehen. */
+  function dismissDeleted() {
+    setLastDeleted(null);
+  }
+
+  async function undoDelete() {
+    const item = lastDeleted;
+    if (!item) return;
+    setLastDeleted(null);
+    const stillQueued = await sync.undoTombstone(item.kind, item.id);
+    await db.putRow({ kind: item.kind, id: item.id, ref: item.ref, data: item.data, updatedAt: Date.now() });
+    await refresh();
+    // War der Grabstein schon raus, muss die Wiederherstellung hoch.
+    if (!stillQueued && identity) void sync.round(identity);
+    else if (identity) void sync.round(identity);
   }
 
   async function toggleTaskDone(task: Task | string) {
@@ -450,6 +475,9 @@ export function useDaybookState(identity: Identity | null) {
     contacts,
     syncNow,
     refetchAll,
+    lastDeleted,
+    undoDelete,
+    dismissDeleted,
     addContact,
     removeContact,
     invites: [],

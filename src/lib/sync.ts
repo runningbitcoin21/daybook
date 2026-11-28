@@ -40,6 +40,15 @@ async function unmarkForeign(...ids: string[]): Promise<void> {
   await setMeta(FOREIGN, map);
 }
 
+/** Grabstein zurücknehmen (Rückgängig). Liefert true, wenn er noch nicht raus war. */
+export async function undoTombstone(kind: Kind, id: string): Promise<boolean> {
+  const list = (await getMeta<{ kind: Kind; id: string; ref: string; at: number }[]>(TOMBS)) ?? [];
+  const rest = list.filter((t) => !(t.kind === kind && t.id === id));
+  if (rest.length === list.length) return false;
+  await setMeta(TOMBS, rest);
+  return true;
+}
+
 export async function queueTombstone(kind: Kind, id: string, ref: string): Promise<void> {
   const list = (await getMeta<{ kind: Kind; id: string; ref: string; at: number }[]>(TOMBS)) ?? [];
   const rows = await allRows();

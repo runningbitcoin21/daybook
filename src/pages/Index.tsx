@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarDays, Layers, ListChecks, Lock, Plus, Settings, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -65,6 +65,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted);
 
   const [copied, setCopied] = useState(false);
+  // Rückgängig-Leiste nach 7 s von selbst schließen.
+  const deletedItem = daybook.lastDeleted;
+  const dismissDeleted = daybook.dismissDeleted;
+  useEffect(() => {
+    if (!deletedItem) return;
+    const t = window.setTimeout(() => dismissDeleted(), 7000);
+    return () => window.clearTimeout(t);
+  }, [deletedItem, dismissDeleted]);
   const [selectedDay, setSelectedDay] = useState(today);
   const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
   const [view, setView] = useState<CalendarView>('week');
@@ -649,6 +657,22 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
       {redeemOpen ? (
         <RedeemCodeDialog open onOpenChange={setRedeemOpen} onDone={() => daybook.refresh()} />
+      ) : null}
+
+      {daybook.lastDeleted ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-16 z-40 flex justify-center px-3">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-xs shadow-lg">
+            <span className="truncate">
+              „{daybook.lastDeleted.label}" gelöscht
+            </span>
+            <Button size="sm" variant="outline" onClick={() => void daybook.undoDelete()}>
+              rückgängig
+            </Button>
+            <Button size="sm" variant="ghost" onClick={daybook.dismissDeleted}>
+              ok
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       {sharedCalendar ? (
