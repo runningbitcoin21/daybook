@@ -403,7 +403,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onRemoveSource={daybook.removeSource}
                   onExport={handleExport}
                 />
-                <Button variant="ghost" size="sm" onClick={onLogout} aria-label="Abmelden">Abmelden</Button>
+                <Button variant="ghost" size="sm" onClick={onLogout} aria-label="Sperren">Sperren</Button>
               </div>
             </div>
           </header>
@@ -559,11 +559,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <div className="flex flex-wrap gap-1">
                     <Button variant="outline" size="sm" onClick={() => void daybook.syncNow()}>Jetzt abgleichen</Button>
                     <Button variant="outline" size="sm" onClick={() => void daybook.refetchAll()}>Alles neu holen</Button>
-                    <Button variant="outline" size="sm" onClick={onLogout}>Abmelden</Button>
+                    <Button variant="outline" size="sm" onClick={onLogout}>Sperren</Button>
                     <Button variant="ghost" size="sm" onClick={onClearDevice}>Gerät leeren</Button>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
+                    „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät. „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
                   </p>
                 </section>
               </div>

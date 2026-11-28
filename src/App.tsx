@@ -20,6 +20,7 @@ export default function App() {
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pending, setPending] = useState<Identity | null>(null);
 
 
   const daybook = useDaybookState(identity);
@@ -37,12 +38,17 @@ export default function App() {
     void (async () => {
       try {
         const saved = await db.getMeta<{ raw: string; accountId: string; verifier: string; salt: string }>(META_KEY);
-        if (!saved) {
+        if (!saved || localStorage.getItem('daybook4:locked') === '1') {
           setPhase('unlock');
           return;
         }
         const id = await importMaster(saved.raw, saved.accountId, saved.verifier, saved.salt);
-        await sync.login(id);
+        // Token erneuern; kennt der Server das Konto nicht, einmal registrieren.
+        try {
+          await sync.login(id);
+        } catch {
+          await sync.register(id);
+        }
         setIdentity(id);
         setPhase('ready');
       } catch {
@@ -55,21 +61,34 @@ export default function App() {
     window.__daybookIdentity = identity ?? undefined;
   }, [identity]);
 
+  async function finish(id: Identity) {
+    await db.setMeta(META_ID, id.accountId);
+    await db.setMeta(META_VERIFIER, id.verifier);
+    await sync.register(id);
+    await db.setMeta(META_KEY, { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt });
+    setPass('');
+    setPending(null);
+    localStorage.removeItem('daybook4:locked');
+    setIdentity(id);
+    setPhase('ready');
+  }
+
   async function unlock() {
     setBusy(true);
     setError('');
+    setPending(null);
     try {
       if (pass.length < 8) throw new Error('Mindestens 8 Zeichen.');
       const id = await deriveIdentity(pass);
       const stored = await db.getMeta<string>(META_VERIFIER);
       if (stored && stored !== id.verifier) throw new Error('Passphrase passt nicht zu diesem Konto.');
-      await db.setMeta(META_ID, id.accountId);
-      await db.setMeta(META_VERIFIER, id.verifier);
-      await sync.register(id);
-      await db.setMeta(META_KEY, { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt });
-      setPass('');
-      setIdentity(id);
-      setPhase('ready');
+      // Kennt der Server das Konto? Wenn nicht, ist es neu — vorher nachfragen.
+      try {
+        await sync.login(id);
+        await finish(id);
+      } catch {
+        setPending(id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
     } finally {
@@ -101,11 +120,14 @@ export default function App() {
     window.location.replace(`${window.location.pathname}?frisch=${Date.now()}`);
   }
 
-  function logout() {
+  /** Sperren: Schlüssel bleibt im Gerät, nur die Sitzung endet. */
+  function lock() {
     sync.forgetToken();
-    void db.deleteMeta(META_KEY);
+    localStorage.setItem('daybook4:locked', '1');
     setIdentity(null);
     window.__daybookIdentity = undefined;
+    setPass('');
+    setError('');
     setPhase('unlock');
   }
 
@@ -131,6 +153,23 @@ export default function App() {
           Gleiche Passphrase wie auf deinen Geräten. Andere Kalender holst du danach in der App mit einem Code.
         </p>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {pending ? (
+          <div className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-xs">
+            <p className="font-medium">Diese Passphrase gehört zu keinem Konto — neu anlegen?</p>
+            <p className="text-muted-foreground">
+              Bei einem Tippfehler entsteht sonst ein leeres Konto. Kennung dazu:{' '}
+              <span className="font-mono">{pending.accountId.slice(0, 12)}</span>
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" disabled={busy} onClick={() => void finish(pending)}>
+                Konto anlegen
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setPending(null)}>
+                Passphrase neu eingeben
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <Button disabled={busy || phase === 'loading'} onClick={() => void unlock()}>
           {phase === 'loading' ? 'Lade …' : busy ? 'Bitte warten …' : 'Entsperren'}
         </Button>
@@ -139,5 +178,5 @@ export default function App() {
     );
   }
 
-  return <Index daybook={daybook} onLogout={logout} onClearDevice={() => void clearDevice()} />;
+  return <Index daybook={daybook} onLogout={lock} onClearDevice={() => void clearDevice()} />;
 }
