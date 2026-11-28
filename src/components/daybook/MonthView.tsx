@@ -226,8 +226,12 @@ export function MonthView({
             </Button>
           </div>
           {dayEvents.length === 0 ? (
-            <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground">
-              Keine Termine an diesem Tag.
+            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm text-muted-foreground">
+              <span>Keine Termine an diesem Tag.</span>
+              <Button size="sm" variant="outline" className="h-10" onClick={() => onAddEventForDay(selectedDay)}>
+                <CalendarPlus className="size-4" aria-hidden="true" />
+                Termin anlegen
+              </Button>
             </div>
           ) : (
             <ul className="space-y-1.5">
