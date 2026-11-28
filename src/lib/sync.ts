@@ -34,14 +34,6 @@ async function flushForeign(): Promise<void> {
 }
 
 /** Gelöschte Kalender merken (90 Tage), damit Waisen nicht zurückkommen. */
-async function rememberGrave(id: string): Promise<void> {
-  const list = (await getMeta<{ id: string; at: number }[]>('deletedCalendars')) ?? [];
-  const keep = Array.isArray(list) ? list.filter((g) => Date.now() - g.at < 90 * 86_400_000) : [];
-  if (keep.some((g) => g.id === id)) return;
-  keep.push({ id, at: Date.now() });
-  await setMeta('deletedCalendars', keep);
-}
-
 async function unmarkForeign(...ids: string[]): Promise<void> {
   const map = await foreignIds();
   for (const id of ids) delete map[id];
@@ -208,7 +200,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
     const kb = b.stream === 'keys' ? 0 : 1;
     return ka - kb || a.updatedAt - b.updatedAt;
   });
-  // Noch nicht bestätigte Grabsteine: die Zeile nicht wiederbeleben.
+  // Offene Grabsteine: die Zeile nicht wiederbeleben, bis der Server sie hat.
   const pending = new Set(
     ((await getMeta<{ kind: Kind; id: string }[]>(TOMBS)) ?? []).map((t) => `${t.kind}:${t.id}`),
   );
@@ -238,7 +230,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
       const local = cache.get(`${change.stream}:${change.id}`);
       if (local && local.updatedAt > change.updatedAt) continue;
       dels.push({ kind: change.stream, id: change.id });
-      if (change.stream === 'calendars') await rememberGrave(change.id);
+
       cache.delete(`${change.stream}:${change.id}`);
       pulled += 1;
       lastRev = change.rev ?? lastRev;
@@ -439,7 +431,7 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
         await deleteRow(change.stream, change.id);
         cache.delete(`${change.stream}:${change.id}`);
         await unmarkForeign(change.id);
-        if (change.stream === 'calendars') await rememberGrave(change.id);
+  
         // Auch im EIGENEN Konto als Grabstein festhalten — sonst liefert der
         // Besitzer-Stream die Zeile nach der Bestätigung wieder aus und sie
         // lebt erneut auf.
