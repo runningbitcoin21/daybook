@@ -334,8 +334,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   }
 
   const brand = (
-    <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-      <CalendarDays className="size-4" />
+    <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center text-muted-foreground">
+      <CalendarDays className="size-5" />
     </span>
   );
 
@@ -394,49 +394,81 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 md:px-4 md:py-3">
-              {/* Brand on mobile — the sidebar carries it from md upwards. */}
-              <div className="flex items-center gap-2 md:hidden">
+            <div className="flex h-14 items-center gap-2 px-3 md:px-4">
+              {/* Marke auf dem Handy — ab md trägt sie die Seitenleiste. */}
+              <div className="flex min-w-0 items-center gap-2 md:hidden">
                 {brand}
-                <h1 className="text-base font-semibold leading-tight tracking-tight">Daybook</h1>
+                <h1 className="truncate text-base font-semibold leading-tight tracking-tight">Daybook</h1>
               </div>
-              <div className="ml-auto flex flex-wrap items-center gap-2">
+
+              <div className="ml-auto flex items-center gap-1.5">
+                {/* Zustand: Punkt mit Zeit, antippbar für Details. */}
+                {/^(Stand|läuft)/.test(daybook.status) ? (
+                  <span className="hidden tabular-nums text-xs text-muted-foreground lg:inline">
+                    {daybook.status}
+                  </span>
+                ) : (
+                  <span
+                    className="flex items-center gap-1.5 px-1 text-xs text-red-500"
+                    title={daybook.status || 'noch nicht gelaufen'}
+                  >
+                    <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                    <span className="hidden sm:inline">{daybook.status || 'bereit'}</span>
+                  </span>
+                )}
+
                 <Sheet open={calendarSheetOpen} onOpenChange={setCalendarSheetOpen}>
                   <SheetTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-10 md:hidden" aria-label="Kalender verwalten">
-                      <Layers className="h-4 w-4" aria-hidden="true" />
-                      <span>Kalender</span>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-10 w-10 md:hidden"
+                      aria-label="Kalender, Import und Export"
+                    >
+                      <Layers className="size-4" aria-hidden="true" />
                     </Button>
                   </SheetTrigger>
                   <SheetContent side="left" className="w-[85vw] max-w-xs px-4">
                     <SheetHeader className="px-0">
                       <SheetTitle>Kalender</SheetTitle>
                     </SheetHeader>
-                    <div className="pb-6">{calendarList}</div>
+                    <div className="space-y-4 pb-6">
+                      {calendarList}
+                      <div className="border-t border-border/60 pt-3">
+                        <IcsControls
+                          sources={daybook.sources}
+                          taskCount={daybook.tasks.length}
+                          ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
+                          onImport={handleImport}
+                          onRemoveSource={daybook.removeSource}
+                          onExport={handleExport}
+                        />
+                      </div>
+                    </div>
                   </SheetContent>
                 </Sheet>
-                <span
-                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
-                  title={daybook.status || 'noch nicht gelaufen'}
-                >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'h-2 w-2 rounded-full',
-                      /^(Stand|läuft)/.test(daybook.status) ? 'bg-emerald-500' : 'bg-red-500',
-                    )}
+
+                <div className="hidden md:block">
+                  <IcsControls
+                    sources={daybook.sources}
+                    taskCount={daybook.tasks.length}
+                    ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
+                    onImport={handleImport}
+                    onRemoveSource={daybook.removeSource}
+                    onExport={handleExport}
                   />
-                  <span className="hidden sm:inline">{daybook.status || 'bereit'}</span>
-                </span>
-                <IcsControls
-                  sources={daybook.sources}
-                  taskCount={daybook.tasks.length}
-                  ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
-                  onImport={handleImport}
-                  onRemoveSource={daybook.removeSource}
-                  onExport={handleExport}
-                />
-                <Button variant="ghost" size="sm" onClick={onLogout} aria-label="Sperren">Sperren</Button>
+                </div>
+
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-10 w-10"
+                  onClick={onLogout}
+                  aria-label="Sperren"
+                  title="Sperren"
+                >
+                  <Lock className="size-4" aria-hidden="true" />
+                </Button>
               </div>
             </div>
           </header>
@@ -458,45 +490,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 id="pane-calendar"
                 className={cn('min-w-0 space-y-3', activePane === 'calendar' ? 'block' : 'hidden')}
               >
-                <div className="flex items-center gap-2">
-                  {searchOpen ? (
-                    <>
-                      <input
-                        autoFocus
-                        type="search"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Suchen …"
-                        aria-label="Termine und Aufgaben suchen"
-                        className="h-10 w-full rounded-full border border-input bg-background px-3 text-sm"
-                      />
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-10 w-10 shrink-0 p-0"
-                        aria-label="Suche schließen"
-                        onClick={() => {
-                          setSearchOpen(false);
-                          setQuery('');
-                        }}
-                      >
-                        <X className="size-4" aria-hidden="true" />
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-10"
-                      aria-label="Suchen"
-                      onClick={() => setSearchOpen(true)}
-                    >
-                      <Search className="size-4" aria-hidden="true" />
-                      <span>Suchen</span>
-                    </Button>
-                  )}
-                </div>
-
                 {query.trim() ? (
                   <SearchResults
                     query={query}
@@ -511,6 +504,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   />
                 ) : null}
 
+                <div className="flex items-center gap-2">
                 <div
                   role="group"
                   aria-label="Kalenderansicht"
@@ -532,6 +526,42 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                       {VIEW_LABELS[key]}
                     </button>
                   ))}
+                </div>
+                {searchOpen ? (
+                  <>
+                    <input
+                      autoFocus
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Suchen …"
+                      aria-label="Termine und Aufgaben suchen"
+                      className="h-10 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-sm"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-10 w-10 shrink-0"
+                      aria-label="Suche schließen"
+                      onClick={() => {
+                        setSearchOpen(false);
+                        setQuery('');
+                      }}
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="ml-auto h-10 w-10 shrink-0"
+                    aria-label="Suchen"
+                    onClick={() => setSearchOpen(true)}
+                  >
+                    <Search className="size-4" aria-hidden="true" />
+                  </Button>
+                )}
                 </div>
 
                 <div className={cn('space-y-3', query.trim() && 'hidden')}>
