@@ -81,11 +81,22 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, 
   const url = new URL(`${BASE}${path}`, location.href);
   url.username = '';
   url.password = '';
-  const res = await fetch(url.toString(), {
-    method,
-    headers: { ...(raw ? { 'Content-Type': 'application/json' } : {}), ...(token() ? { Authorization: `Bearer ${token()}` } : {}) },
-    body: raw || undefined,
-  });
+  // Zeitlimit: eine hängende Anfrage darf den Takt nicht dauerhaft blockieren.
+  const ctl = new AbortController();
+  const guard = setTimeout(() => ctl.abort(), 20_000);
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), {
+      method,
+      headers: { ...(raw ? { 'Content-Type': 'application/json' } : {}), ...(token() ? { Authorization: `Bearer ${token()}` } : {}) },
+      body: raw || undefined,
+      signal: ctl.signal,
+    });
+  } catch {
+    throw new ApiError(0, 'keine Verbindung');
+  } finally {
+    clearTimeout(guard);
+  }
   let payload: unknown = null;
   try {
     payload = await res.json();

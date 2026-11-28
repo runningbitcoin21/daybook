@@ -35,7 +35,7 @@ export function useDaybookState(identity: Identity | null) {
   const [rows, setRows] = useState<Row[]>([]);
   const [status, setStatus] = useState('');
   const [roles, setRoles] = useState<Record<string, string>>({});
-  const running = useRef(false);
+  const running = useRef(0);
 
   const refresh = useCallback(async () => {
     const all = await db.allRows();
@@ -89,8 +89,10 @@ export function useDaybookState(identity: Identity | null) {
     if (!identity) return;
     let alive = true;
     const tick = async () => {
-      if (running.current || !alive || !navigator.onLine) return;
-      running.current = true;
+      if (!alive || !navigator.onLine) return;
+      // Wächter: hängt eine Runde, darf sie den Takt nach 40 s nicht mehr sperren.
+      if (running.current && Date.now() - running.current < 40_000) return;
+      running.current = Date.now();
       try {
         await sync.round(identity);
         const joined = await sync.joinedShares().catch(() => []);
@@ -100,7 +102,7 @@ export function useDaybookState(identity: Identity | null) {
       } catch (err) {
         setStatus(err instanceof Error ? err.message : 'Fehler');
       } finally {
-        running.current = false;
+        running.current = 0;
       }
     };
     const kick = window.setTimeout(() => void repairOrphans().then(() => tick()), 0);
@@ -195,6 +197,16 @@ export function useDaybookState(identity: Identity | null) {
   );
 
   /** Sofort synchronisieren (Knopf in den Einstellungen). */
+  /** Alles lokal wegwerfen und frisch vom Server holen (Anmeldung bleibt). */
+  async function refetchAll() {
+    await db.clearAll();
+    for (const key of ['cursor', 'cursor:events', 'cursor:calendars', 'cursor:tasks', 'cursor:keys', 'cursor:contacts', 'foreign', 'tombs', 'deletedCalendars']) {
+      await db.deleteMeta(key).catch(() => undefined);
+    }
+    await refresh();
+    await syncNow();
+  }
+
   async function syncNow() {
     if (!identity) return;
     try {
@@ -442,6 +454,7 @@ export function useDaybookState(identity: Identity | null) {
     tasks,
     contacts,
     syncNow,
+    refetchAll,
     addContact,
     removeContact,
     invites: [],
