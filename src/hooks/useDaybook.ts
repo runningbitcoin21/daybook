@@ -95,14 +95,14 @@ export function useDaybookState(identity: Identity | null) {
       running.current = Date.now();
       try {
         const res = await sync.round(identity);
-        sync.report('round', { pulled: res.pulled, pushed: res.pushed });
+        sync.report('round', { pulled: res.pulled, pushed: res.pushed, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
         const joined = await sync.joinedShares().catch(() => []);
         if (joined.length) await sync.pullForeign(identity, joined);
         await refresh();
         setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Fehler';
-        sync.report('round-error', { msg });
+        sync.report('round-error', { msg, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
         setStatus(msg);
       } finally {
         running.current = 0;
