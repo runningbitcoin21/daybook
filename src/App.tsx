@@ -26,7 +26,13 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
-    window.__daybookBuild = document.querySelector('[data-build]')?.getAttribute('data-build') ?? '';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('reset') === '1' || window.location.search.includes('frisch=')) {
+      localStorage.removeItem('daybook4:token');
+    }
+    // Version = Bundle-Hash des geladenen Skripts (stabil, prüfbar).
+    const src = [...document.querySelectorAll('script[src]')].map((el) => (el as HTMLScriptElement).src).find((u) => u.includes('/assets/index-'));
+    window.__daybookBuild = src?.match(/index-([A-Za-z0-9_-]+)\.js/)?.[1] ?? '';
     // Einmal angemeldet bleibt angemeldet: der Schlüssel liegt im Gerät.
     void (async () => {
       try {
@@ -72,12 +78,25 @@ export default function App() {
   }
 
   async function clearDevice() {
-    await db.clearAll();
-    await db.deleteMeta(META_KEY);
+    try {
+      await db.clearAll();
+    } catch {
+      /* Speicher hängt — die Datenbank unten trotzdem wegwerfen */
+    }
+    await db.deleteMeta(META_KEY).catch(() => undefined);
     sync.forgetToken();
     setIdentity(null);
     window.__daybookIdentity = undefined;
-    window.location.reload();
+    // Auch die Datenbank selbst löschen: ein Rest im Browser darf nicht
+    // wieder auftauchen.
+    const name = localStorage.getItem('daybook4:db') ?? 'daybook4.v1';
+    try {
+      indexedDB.deleteDatabase(name);
+    } catch {
+      /* egal */
+    }
+    localStorage.removeItem('daybook4:db');
+    window.location.replace(`${window.location.pathname}?frisch=${Date.now()}`);
   }
 
   function logout() {
