@@ -1,11 +1,26 @@
-// Minimaler Service Worker: nur da, damit die App installierbar bleibt.
-// Alles geht ans Netz; HTML network-first, damit neue Builds sofort kommen.
+// Service Worker: App-Hülle offline verfügbar halten.
+// Regeln: Sync-API immer ans Netz (frische Daten bzw. Fehler), Hülle aus dem
+// Cache, sobald das Netz fehlt. HTML network-first, damit neue Builds ankommen.
+const SHELL = 'daybook-shell-v1';
+const SHELL_FILES = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+
 self.addEventListener('install', (e) => {
-  self.skipWaiting();
+  e.waitUntil(
+    caches
+      .open(SHELL)
+      .then((c) => c.addAll(SHELL_FILES))
+      .catch(() => undefined)
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(self.clients.claim());
+  e.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
 });
 
 self.addEventListener('fetch', (e) => {
@@ -15,12 +30,35 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/sync/')) return;
 
+  const isNavigation = req.mode === 'navigate';
+  const isAsset = url.pathname.startsWith('/assets/');
+
+  if (isAsset) {
+    e.respondWith(
+      caches.match(req).then(
+        (hit) =>
+          hit ||
+          fetch(req).then((res) => {
+            const copy = res.clone();
+            void caches.open(SHELL).then((c) => c.put(req, copy));
+            return res;
+          }),
+      ),
+    );
+    return;
+  }
+
   e.respondWith(
     fetch(req)
-      .then((res) => res)
+      .then((res) => {
+        if (res.ok && (isNavigation || SHELL_FILES.includes(url.pathname))) {
+          const copy = res.clone();
+          void caches.open(SHELL).then((c) => c.put(isNavigation ? '/index.html' : req, copy));
+        }
+        return res;
+      })
       .catch(async () => {
-        const cache = await caches.open('daybook-shell');
-        const hit = await cache.match(req, { ignoreSearch: true });
+        const hit = await caches.match(isNavigation ? '/index.html' : req, { ignoreSearch: true });
         if (hit) return hit;
         throw new Error('offline');
       }),

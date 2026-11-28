@@ -18,6 +18,7 @@ import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { ContactsPanel } from '@/components/daybook/ContactsPane';
 import { SearchResults } from '@/components/daybook/SearchResults';
+import { StorageHint } from '@/components/daybook/StorageHint';
 import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
@@ -350,6 +351,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
       <UpdateBanner />
+      <StorageHint onBackup={() => daybook.exportBackup()} />
+      {/keine Verbindung|Netzwerk|Zeitüberschreitung/.test(daybook.status) ? (
+        <div className="mx-auto mt-2 w-[calc(100%-1.5rem)] max-w-3xl rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200" role="status">
+          Offline — Änderungen bleiben lokal und gehen nach, sobald wieder Netz da ist.
+        </div>
+      ) : null}
       <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
         {/* Sidebar (desktop): brand, mini calendar with real navigation, areas */}
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-border/60 bg-card/40 px-4 py-5 md:flex">

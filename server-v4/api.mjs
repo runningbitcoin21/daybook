@@ -3,6 +3,21 @@ import { ApiError } from './store.mjs';
 
 const MAX_BODY = 16 * 1024 * 1024;
 
+// Offene Ereigniskanäle (SSE) je Konto — für sofortiges Wecken des anderen
+// Geräts. Rein im Speicher; bei Neustart baut der Client neu auf.
+const watchers = new Map();
+const notify = (account, rev) => {
+  const set = watchers.get(account);
+  if (!set) return;
+  for (const res of set) {
+    try {
+      res.write(`data: ${rev}\n\n`);
+    } catch {
+      set.delete(res);
+    }
+  }
+};
+
 const json = (res, status, payload) => {
   const body = JSON.stringify(payload);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
@@ -57,6 +72,36 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    // Ereigniskanal: meldet neue Revisionen, sobald jemand schreibt.
+    if (req.method === 'GET' && pathname === '/api/v1/events') {
+      const token = query.get('token') ?? bearer(req);
+      const account = store.accountOf(token);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.write(`retry: 3000\n`);
+      res.write(`data: ${store.revOf(account)}\n\n`);
+      const set = watchers.get(account) ?? new Set();
+      set.add(res);
+      watchers.set(account, set);
+      const beat = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          clearInterval(beat);
+        }
+      }, 25_000);
+      req.on('close', () => {
+        clearInterval(beat);
+        set.delete(res);
+        if (set.size === 0) watchers.delete(account);
+      });
+      return true;
+    }
+
     // Client-Telemetrie: auch hinter dem Proxy, der POST auf /debug-log schluckt.
     if (req.method === 'POST' && pathname === '/api/v1/debug') {
       const data = await body();
@@ -97,7 +142,9 @@ export async function handle(req, res, pathname, query, store) {
       const rev = store.revOf(account);
       const cursor = Number(data.cursor ?? rev);
       if (cursor > rev) throw new ApiError(409, 'cursor beyond rev');
-      json(res, 200, store.push(account, data.changes));
+      const result = store.push(account, data.changes);
+      json(res, 200, result);
+      if (result.applied.length) notify(account, store.revOf(account));
       return true;
     }
 

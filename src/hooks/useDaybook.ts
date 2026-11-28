@@ -107,6 +107,7 @@ export function useDaybookState(identity: Identity | null) {
       // Aufräumen darf den Takt nicht verhindern.
       void repairOrphans().catch(() => undefined).then(() => tick());
     }, 0);
+    const stopWatch = sync.watch(() => void tick());
     const timer = window.setInterval(() => void tick(), 15_000);
     const onVis = () => document.visibilityState === 'visible' && void tick();
     document.addEventListener('visibilitychange', onVis);
@@ -114,6 +115,7 @@ export function useDaybookState(identity: Identity | null) {
       alive = false;
       window.clearTimeout(kick);
       window.clearInterval(timer);
+      stopWatch();
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [identity, refresh]);

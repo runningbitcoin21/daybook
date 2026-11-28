@@ -69,6 +69,24 @@ function token(): string {
   return localStorage.getItem('daybook4:token') ?? '';
 }
 
+/** Ereigniskanal: ruft `onPing`, sobald ein anderes Gerät schreibt. */
+export function watch(onPing: () => void): () => void {
+  if (!token() || typeof EventSource === 'undefined') return () => undefined;
+  const url = new URL(`${BASE}/events`, location.href);
+  url.username = '';
+  url.password = '';
+  url.searchParams.set('token', token());
+  const src = new EventSource(url.toString());
+  let last = 0;
+  src.onmessage = () => {
+    const now = Date.now();
+    if (now - last < 300) return;
+    last = now;
+    onPing();
+  };
+  return () => src.close();
+}
+
 export function saveToken(value: string): void {
   localStorage.setItem('daybook4:token', value);
 }

@@ -52,3 +52,11 @@ button, input, select, textarea {
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .muted { color: var(--muted); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* iOS/Safari: Text-zoom beim Fokussieren verhindern (Eingaben < 16px zoomen)
+   und Doppeltipp-Zoom auf Flächen entschärfen. */
+html { -webkit-text-size-adjust: 100%; }
+button, a, [role='tab'] { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 640px) {
+  input, textarea, select { font-size: 16px; }
+}
