@@ -79,7 +79,7 @@ export function EventDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="flex max-h-[min(calc(100dvh-1.5rem),calc(100vh-1.5rem))] flex-col overflow-hidden sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{initial ? 'Termin bearbeiten' : 'Neuer Termin'}</DialogTitle>
           <DialogDescription>
@@ -89,7 +89,7 @@ export function EventDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-2">
+        <div className="-mx-1 grid gap-4 overflow-y-auto px-1 py-2">
           <div className="grid gap-2">
             <Label htmlFor="event-title">Titel</Label>
             <Input
@@ -266,7 +266,7 @@ export function EventDialog({
           </div>
         </div>
 
-        <DialogFooter className="gap-2 sm:justify-between">
+        <DialogFooter className="shrink-0 gap-2 border-t border-border/60 pt-3 sm:justify-between">
           {initial && onRemove ? (
             <Button
               variant="destructive"
