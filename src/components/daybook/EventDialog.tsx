@@ -37,8 +37,17 @@ export interface EventDialogProps {
   lockedCalendarIds?: string[];
   defaultCalendarId: string;
   onOpenChange: (open: boolean) => void;
-  onSave: (draft: EventDraft) => void;
-  onRemove?: () => void;
+  onSave: (draft: EventDraft, scope: 'one' | 'series') => void;
+  onRemove?: (scope: 'one' | 'series') => void;
+  /** Gesetzt, wenn das Vorkommen zu einer Serie gehört. */
+  series?: boolean;
+}
+
+/** Wochentagskürzel (MO..SU) eines ISO-Datums. */
+function weekdayOf(iso: string): string {
+  const names = ['SU', 'MO', 'DI', 'MI', 'DO', 'FR', 'SA'];
+  const d = new Date(`${iso}T12:00:00`);
+  return names[Number.isNaN(d.getTime()) ? 1 : d.getDay()];
 }
 
 export function EventDialog({
@@ -52,17 +61,19 @@ export function EventDialog({
   onOpenChange,
   onSave,
   onRemove,
+  series = false,
 }: EventDialogProps) {
   const [draft, setDraft] = useState<EventDraft>(
     () => initial ?? blankDraft(defaultDate, defaultCalendarId),
   );
 
+  const [scope, setScope] = useState<'one' | 'series'>('one');
   const patch = (partial: Partial<EventDraft>) => setDraft((prev) => ({ ...prev, ...partial }));
 
   const submit = () => {
     const title = draft.title.trim();
     if (!title || !draft.date) return;
-    onSave({ ...draft, title });
+    onSave({ ...draft, title }, series ? scope : 'series');
     onOpenChange(false);
   };
 
@@ -226,6 +237,24 @@ export function EventDialog({
             ) : null}
           </div>
 
+          {!imported ? (
+            <div className="grid gap-2">
+              <Label htmlFor="event-rule">Wiederholung</Label>
+              <select
+                id="event-rule"
+                className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+                value={draft.rule}
+                onChange={(e) => patch({ rule: e.target.value })}
+              >
+                <option value="">Einmalig</option>
+                <option value="FREQ=DAILY">Täglich</option>
+                <option value={`FREQ=WEEKLY;BYDAY=${weekdayOf(draft.date)}`}>Wöchentlich</option>
+                <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Werktags</option>
+                <option value="FREQ=MONTHLY">Monatlich</option>
+              </select>
+            </div>
+          ) : null}
+
           <div className="grid gap-2">
             <Label htmlFor="event-notes">Notiz (optional)</Label>
             <Textarea
@@ -242,7 +271,7 @@ export function EventDialog({
             <Button
               variant="destructive"
               onClick={() => {
-                onRemove();
+                onRemove(series ? scope : 'series');
                 onOpenChange(false);
               }}
             >
@@ -251,7 +280,25 @@ export function EventDialog({
           ) : (
             <span />
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {series ? (
+              <div role="group" aria-label="Umfang" className="inline-flex h-9 items-center rounded-full border border-border/60 bg-muted/60 p-1">
+                {(['one', 'series'] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={scope === value}
+                    onClick={() => setScope(value)}
+                    className={cn(
+                      'h-7 rounded-full px-3 text-xs font-medium transition-colors',
+                      scope === value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {value === 'one' ? 'Nur dieser' : 'Serie'}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Abbrechen
             </Button>

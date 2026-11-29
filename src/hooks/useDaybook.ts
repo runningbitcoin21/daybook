@@ -153,9 +153,13 @@ export function useDaybookState(identity: Identity | null) {
           startTime: (r.data.startTime ?? r.data.start) ? String(r.data.startTime ?? r.data.start) : null,
           endTime: (r.data.endTime ?? r.data.end) ? String(r.data.endTime ?? r.data.end) : null,
           allDay: Boolean(r.data.allDay ?? !(r.data.startTime ?? r.data.start)),
-          category: '',
-          location: '',
+          category: String(r.data.category ?? ''),
+          location: String(r.data.location ?? ''),
           notes: String(r.data.notes ?? ''),
+          rule: r.data.rule ? String(r.data.rule) : undefined,
+          exdates: Array.isArray(r.data.exdates) ? (r.data.exdates as string[]) : undefined,
+          recid: r.data.recid ? String(r.data.recid) : undefined,
+          logicalId: r.data.logicalId ? String(r.data.logicalId) : undefined,
           createdAt: r.updatedAt,
           updatedAt: r.updatedAt,
         })),
@@ -301,6 +305,61 @@ export function useDaybookState(identity: Identity | null) {
   }
 
   /* --------------------------------------------------------------- Termine */
+
+  /** Nur EIN Vorkommen einer Serie ändern (Ausnahme-Zeile). */
+  async function overrideOccurrence(baseId: string, occurrenceDate: string, payload: Record<string, unknown>) {
+    const base = rows.find((r) => r.kind === 'events' && r.id === baseId);
+    if (!base) return;
+    const key = `${baseId}#${occurrenceDate}`;
+    await db.putRow({
+      kind: 'events',
+      id: crypto.randomUUID(),
+      ref: String(payload.calendarId ?? base.ref),
+      updatedAt: Date.now(),
+      data: { ...payload, logicalId: key, recid: occurrenceDate },
+    });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  /** Serie ab einem Vorkommen teilen: altes Ende dort kappen, neuer Teil ab da. */
+  async function splitSeries(baseId: string, occurrenceStart: string, payload: Record<string, unknown>) {
+    const base = rows.find((r) => r.kind === 'events' && r.id === baseId);
+    if (!base) return;
+    const data = base.data as { rule?: string; exdates?: string[] };
+    const rule = (data.rule ?? '').replace(/;?UNTIL=\d{8}/, '');
+    const day = occurrenceStart.slice(0, 10);
+    // Letzter Tag VOR dem Schnitt.
+    const before = new Date(`${day}T12:00:00`);
+    before.setDate(before.getDate() - 1);
+    const lastOld = before.toISOString().slice(0, 10).replace(/-/g, '');
+    await db.putRow({
+      ...base,
+      updatedAt: Date.now(),
+      data: { ...base.data, rule: `${rule};UNTIL=${lastOld}` },
+    });
+    await db.putRow({
+      kind: 'events',
+      id: crypto.randomUUID(),
+      ref: String(payload.calendarId ?? base.ref),
+      updatedAt: Date.now() + 1,
+      data: { ...payload, date: day, rule },
+    });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  /** Nur EIN Vorkommen auslassen (EXDATE an der Serie). */
+  async function excludeOccurrence(baseId: string, occurrenceDate: string) {
+    const base = rows.find((r) => r.kind === 'events' && r.id === baseId);
+    if (!base) return;
+    const data = base.data as { exdates?: string[] };
+    const list = [...(data.exdates ?? [])];
+    if (!list.includes(occurrenceDate)) list.push(occurrenceDate);
+    await db.putRow({ ...base, updatedAt: Date.now(), data: { ...base.data, exdates: list } });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
 
   async function addEvent(payload: Record<string, unknown>) {
     const calendarId = String(payload.calendarId ?? calendars[0]?.id ?? '');
@@ -550,6 +609,9 @@ export function useDaybookState(identity: Identity | null) {
     declineInvite: async () => undefined,
     toggleCalendarVisible,
     addEvent,
+    overrideOccurrence,
+    splitSeries,
+    excludeOccurrence,
     updateEvent,
     removeEvent,
     removeImportedEvent,

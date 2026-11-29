@@ -181,6 +181,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventDialogId, setEventDialogId] = useState<string | null>(null);
   const [eventDialogOccurrence, setEventDialogOccurrence] = useState<CalEvent | null>(null);
+  /** Ursprungsdatum, wenn eine Serie an einem Vorkommen geöffnet wurde. */
+  const [eventSeriesDate, setEventSeriesDate] = useState<string | null>(null);
   const [eventDefaultDate, setEventDefaultDate] = useState(today);
 
   const openNewEvent = (day: string) => {
@@ -202,6 +204,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       return;
     }
     setEventDefaultDate(event.start.slice(0, 10));
+    setEventSeriesDate(event.manual ? event.start : null);
     if (event.manual) {
       setEventDialogId(event.uid);
       setEventDialogOccurrence(null);
@@ -212,7 +215,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     setEventDialogOpen(true);
   };
 
-  const handleSaveEvent = (draft: EventDraft) => {
+  const handleSaveEvent = (draft: EventDraft, scope: 'one' | 'series' = 'series') => {
     const payload = {
       calendarId: draft.calendarId,
       title: draft.title,
@@ -225,6 +228,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       category: draft.category,
       location: draft.location,
       notes: draft.notes,
+      rule: draft.rule || undefined,
     };
     if (eventDialogOccurrence) {
       daybook.overrideEvent(eventDialogOccurrence, {
@@ -245,6 +249,19 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       });
       // The occurrence keeps its identity but follows its new day for display.
       setEventDialogOccurrence(null);
+    } else if (eventDialogId && scope === 'one' && eventSeriesDate) {
+      // Nur dieses Vorkommen: Ausnahme-Zeile, die Serie bleibt unberührt.
+      void daybook.overrideOccurrence(eventDialogId, eventSeriesDate, {
+        ...payload,
+        date: draft.date,
+        logicalId: `${eventDialogId}#${eventSeriesDate}`,
+        recid: eventSeriesDate,
+        rule: editedEvent?.rule,
+      });
+    } else if (eventDialogId && scope === 'series' && eventSeriesDate &&
+      eventSeriesDate.slice(0, 10) !== editedEvent?.date) {
+      // Ab hier neu: Serie teilen.
+      void daybook.splitSeries(eventDialogId, eventSeriesDate, payload);
     } else if (eventDialogId) {
       daybook.updateEvent(eventDialogId, payload);
     } else {
@@ -256,8 +273,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
   // Manual entries are deleted outright; an imported occurrence gets a
   // tombstone so no re-import brings it back.
-  const handleRemoveEvent = (event: CalEvent) => {
-    if (event.manual) {
+  const handleRemoveEvent = (event: CalEvent, scope: 'one' | 'series' = 'series') => {
+    const base = daybook.manualEvents.find((e) => e.id === event.uid);
+    if (base?.rule && scope === 'one') {
+      void daybook.excludeOccurrence(base.id, event.start);
+    } else if (event.manual) {
       daybook.removeEvent(event.uid);
     } else {
       daybook.removeImportedEvent(event);
@@ -268,7 +288,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     daybook.manualEvents.find((entry) => entry.id === eventDialogId) ?? null;
 
   const eventDialogInitial: EventDraft | null = editedEvent
-    ? draftFromManualEvent(editedEvent, defaultCalendarForEntry(daybook.calendars))
+    ? {
+        ...draftFromManualEvent(editedEvent, defaultCalendarForEntry(daybook.calendars)),
+        // Ein geöffnetes Vorkommen steht auf seinem Tag, nicht auf dem Serienanker.
+        date: (eventSeriesDate ?? editedEvent.date).slice(0, 10),
+      }
     : eventDialogOccurrence
       ? draftFromOccurrence(eventDialogOccurrence)
       : null;
@@ -896,9 +920,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           defaultCalendarId={defaultCalendarForEntry(daybook.calendars)}
           onOpenChange={setEventDialogOpen}
           onSave={handleSaveEvent}
-          onRemove={() => {
+          series={Boolean(editedEvent?.rule)}
+          onRemove={(scope) => {
             if (eventDialogOccurrence) {
               daybook.removeImportedEvent(eventDialogOccurrence);
+            } else if (eventDialogId && scope === 'one' && eventSeriesDate) {
+              void daybook.excludeOccurrence(eventDialogId, eventSeriesDate);
             } else if (eventDialogId) {
               daybook.removeEvent(eventDialogId);
             }

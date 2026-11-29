@@ -14,6 +14,8 @@ export interface EventDraft {
   category: string;
   location: string;
   notes: string;
+  /** Wiederholung (RRULE-Kurzform, ohne 'RRULE:'); '' = einmalig. */
+  rule: string;
 }
 
 /** Empty draft for a new entry. */
@@ -29,6 +31,7 @@ export function blankDraft(defaultDate: string, defaultCalendarId: string): Even
     category: '',
     location: '',
     notes: '',
+    rule: '',
   };
 }
 
@@ -45,6 +48,7 @@ export function draftFromManualEvent(event: ManualEvent, defaultCalendarId: stri
     category: event.category,
     location: event.location ?? '',
     notes: event.notes,
+    rule: event.rule ?? '',
   };
 }
 
@@ -66,5 +70,6 @@ export function draftFromOccurrence(event: CalEvent): EventDraft {
     category: event.categories[0] ?? '',
     location: event.location ?? '',
     notes: event.description,
+    rule: '',
   };
 }
