@@ -105,12 +105,17 @@ export async function handle(req, res, pathname, query, store) {
     // Client-Telemetrie: auch hinter dem Proxy, der POST auf /debug-log schluckt.
     if (req.method === 'POST' && pathname === '/api/v1/debug') {
       const data = await body();
+      const logPath = process.env.DAYBOOK_DEBUG_LOG || '/opt/data/logs/daybook-debug.log';
       try {
-        const { appendFile } = await import('node:fs/promises');
-        await appendFile(
-          process.env.DAYBOOK_DEBUG_LOG || '/opt/data/logs/daybook-debug.log',
-          `${JSON.stringify({ ts: new Date().toISOString(), ...data })}\n`,
-        );
+        const { appendFile, stat, rename } = await import('node:fs/promises');
+        // Größenbegrenzung: ab 2 MB einmal wegrotieren, eine Vorversion bleibt.
+        try {
+          const { size } = await stat(logPath);
+          if (size > 2 * 1024 * 1024) await rename(logPath, `${logPath}.1`);
+        } catch {
+          /* Datei fehlt noch */
+        }
+        await appendFile(logPath, `${JSON.stringify({ ts: new Date().toISOString(), ...data })}\n`);
       } catch {
         /* Telemetrie darf nie stören */
       }
