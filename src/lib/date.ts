@@ -52,9 +52,11 @@ export function daysInMonth(y: number, m: number): number {
 }
 
 /** Monday-based start of the week containing iso. */
-export function startOfWeekISO(iso: string): string {
+/** Wochenstart: 1 = Montag (Standard), 0 = Sonntag. */
+export function startOfWeekISO(iso: string, weekStart: 0 | 1 = 1): string {
   const wd = weekdayOf(iso);
-  return addDays(iso, wd === 0 ? -6 : 1 - wd);
+  const diff = weekStart === 0 ? -wd : wd === 0 ? -6 : 1 - wd;
+  return addDays(iso, diff);
 }
 
 const longFormat = new Intl.DateTimeFormat('de-DE', {
@@ -160,8 +162,8 @@ export function shiftMonth(month: MonthKey, delta: number): MonthKey {
  * The 42 Monday-based ISO days (6 weeks) covering the month grid that
  * contains iso — the fixed-height layout month calendars use.
  */
-export function monthGrid(iso: string): string[] {
+export function monthGrid(iso: string, weekStart: 0 | 1 = 1): string[] {
   const { y, m } = parseISO(iso);
-  const start = startOfWeekISO(isoFromParts(y, m, 1));
+  const start = startOfWeekISO(isoFromParts(y, m, 1), weekStart);
   return Array.from({ length: 42 }, (_, i) => addDays(start, i));
 }

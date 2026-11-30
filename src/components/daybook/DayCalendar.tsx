@@ -24,6 +24,7 @@ import { OverdueTasksBlock } from './OverdueTasksBlock';
 export interface DayCalendarProps {
   selectedDay: string;
   today: string;
+  weekStartsOn?: 0 | 1;
   events: CalEvent[];
   /** Calendars, for the colour dot on each row. */
   calendars?: Calendar[];
@@ -46,6 +47,7 @@ export interface DayCalendarProps {
 export function DayCalendar({
   selectedDay,
   today,
+  weekStartsOn,
   events,
   calendars = [],
   tasks,
@@ -61,7 +63,7 @@ export function DayCalendar({
   onEditEvent,
   onRemoveEvent,
 }: DayCalendarProps) {
-  const weekStart = startOfWeekISO(selectedDay);
+  const weekStart = startOfWeekISO(selectedDay, weekStartsOn ?? 1);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const dayEvents = eventsOnDay(events, selectedDay);
   // Round-11 reference: today's agenda followed by tomorrow's, each as its own
@@ -81,7 +83,7 @@ export function DayCalendar({
       ? overdueTasks(tasks, today).filter((t) => !dayTasks.some((d) => d.id === t.id))
       : [];
 
-  const weekdayHeads = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  const weekdayHeads = (weekStartsOn ?? 1) === 0 ? ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'] : ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
   return (
     <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">

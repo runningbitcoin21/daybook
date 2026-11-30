@@ -25,6 +25,7 @@ export interface MonthViewProps {
   onMonthShift: (delta: number) => void;
   selectedDay: string;
   today: string;
+  weekStartsOn?: 0 | 1;
   events: CalEvent[];
   /** Calendars, for the colour dot on each row. */
   calendars?: Calendar[];
@@ -51,6 +52,7 @@ export function MonthView({
   onMonthShift,
   selectedDay,
   today,
+  weekStartsOn = 1,
   events,
   calendars = [],
   tasks,
@@ -67,7 +69,7 @@ export function MonthView({
   onRemoveEvent,
 }: MonthViewProps) {
   const monthIso = isoFromParts(month.y, month.m, 1);
-  const gridDays = useMemo(() => monthGrid(monthIso), [monthIso]);
+  const gridDays = useMemo(() => monthGrid(monthIso, weekStartsOn ?? 1), [monthIso, weekStartsOn]);
 
   // Six Monday-based rows, each labelled with the ISO week of its Monday
   // (a row that starts in the previous year keeps that year's week number).
@@ -142,7 +144,7 @@ export function MonthView({
         <span className="py-1 text-center text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
           KW
         </span>
-        {WEEKDAY_HEADS.map((head) => (
+        {(weekStartsOn === 0 ? ['So', ...WEEKDAY_HEADS.slice(0, 6)] : WEEKDAY_HEADS).map((head) => (
           <span
             key={head}
             className="py-1 text-center text-[10px] font-medium uppercase tracking-wider text-muted-foreground"

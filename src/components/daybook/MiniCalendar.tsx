@@ -20,6 +20,7 @@ export interface MiniCalendarProps {
   onMonthShift: (delta: number) => void;
   selectedDay: string;
   today: string;
+  weekStartsOn?: 0 | 1;
   events: CalEvent[];
   tasks: Task[];
   onSelectDay: (iso: string) => void;
@@ -32,12 +33,13 @@ export function MiniCalendar({
   onMonthShift,
   selectedDay,
   today,
+  weekStartsOn = 1,
   events,
   tasks,
   onSelectDay,
 }: MiniCalendarProps) {
   const monthIso = isoFromParts(month.y, month.m, 1);
-  const gridDays = useMemo(() => monthGrid(monthIso), [monthIso]);
+  const gridDays = useMemo(() => monthGrid(monthIso, weekStartsOn), [monthIso, weekStartsOn]);
 
   // One dot per day: any event start or any task occurrence within the grid.
   const contentDays = useMemo(() => {
@@ -98,7 +100,7 @@ export function MiniCalendar({
         aria-label={`Tage im ${formatMonthLong(monthIso)}`}
         className="grid grid-cols-7 gap-y-0.5"
       >
-        {WEEKDAY_HEADS.map((head) => (
+        {(weekStartsOn === 0 ? ['So', ...WEEKDAY_HEADS.slice(0, 6)] : WEEKDAY_HEADS).map((head) => (
           <span
             key={head}
             className="py-1 text-center text-[10px] font-medium uppercase tracking-wider text-muted-foreground"

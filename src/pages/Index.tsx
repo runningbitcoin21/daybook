@@ -71,6 +71,13 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
+  const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(() =>
+    localStorage.getItem('daybook4:weekStart') === '0' ? 0 : 1,
+  );
+  const setWeekStart = (value: 0 | 1) => {
+    localStorage.setItem('daybook4:weekStart', String(value));
+    setWeekStartsOn(value);
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   // Erst nach kurzer Tipp-Pause suchen — sonst springt die Ansicht ab dem
   // zweiten Buchstaben weg, während man noch tippt.
@@ -403,6 +410,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
             onMonthShift={(delta) => setMiniMonth((prev) => shiftMonth(prev, delta))}
             selectedDay={selectedDay}
             today={today}
+            weekStartsOn={weekStartsOn}
             events={daybook.calendar.events}
             tasks={visibleTasks}
             onSelectDay={selectDayAndFocus}
@@ -639,6 +647,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <DayCalendar
                     selectedDay={selectedDay}
                     today={today}
+                    weekStartsOn={weekStartsOn}
                     events={daybook.calendar.events}
                     calendars={daybook.calendars}
                     tasks={visibleTasks}
@@ -660,6 +669,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     onMonthShift={(delta) => setCalendarMonth((prev) => shiftMonth(prev, delta))}
                     selectedDay={selectedDay}
                     today={today}
+                    weekStartsOn={weekStartsOn}
                     events={daybook.calendar.events}
                     calendars={daybook.calendars}
                     tasks={visibleTasks}
@@ -759,6 +769,25 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     </div>
                     <div className="flex justify-between"><dt>Kalender lokal</dt><dd>{daybook.calendars.length}</dd></div>
                     <div className="flex justify-between"><dt>Speicher</dt><dd>{quotaText}</dd></div>
+                    <div className="flex items-center justify-between">
+                      <dt>Woche beginnt</dt>
+                      <dd className="flex gap-1">
+                        {([1, 0] as const).map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={weekStartsOn === value}
+                            onClick={() => setWeekStart(value)}
+                            className={cn(
+                              'h-7 rounded-full px-2.5 text-xs',
+                              weekStartsOn === value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+                            )}
+                          >
+                            {value === 1 ? 'Montag' : 'Sonntag'}
+                          </button>
+                        ))}
+                      </dd>
+                    </div>
                   </dl>
                   <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
                     <p className="font-medium">Gerät oder Person?</p>
