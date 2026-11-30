@@ -25,6 +25,8 @@ export interface Task {
   recurrence: Recurrence;
   subtasks: Subtask[];
   done: boolean;
+  /** Hohe Priorität — steht in Listen oben und wird rot markiert. */
+  high?: boolean;
   completedAt: number | null;
   createdAt: number;
   updatedAt: number;

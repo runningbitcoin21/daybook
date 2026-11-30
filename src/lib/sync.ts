@@ -506,6 +506,12 @@ export interface Member {
 }
 
 /** Wer hat Zugriff auf einen meiner Kalender? */
+/** Leere Konten auf dem Server löschen (Aufräumen). */
+export async function dropEmptyAccounts(): Promise<number> {
+  const res = await call<{ removed: number }>('DELETE', '/accounts/empty');
+  return res.removed;
+}
+
 /** Kontingent (Bytes) des eigenen Kontos. */
 export async function quota(): Promise<{ used: number; limit: number }> {
   return call<{ used: number; limit: number }>('GET', '/quota');

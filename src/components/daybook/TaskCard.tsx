@@ -96,6 +96,9 @@ export function TaskCard({
           className="min-w-0 flex-1 text-left"
           aria-label={`${task.title} bearbeiten`}
         >
+          {task.high ? (
+            <span className="mr-1 inline-block size-2 shrink-0 rounded-full bg-red-500 align-middle" aria-label="wichtig" />
+          ) : null}
           <span
             data-testid="task-title"
             className={cn(

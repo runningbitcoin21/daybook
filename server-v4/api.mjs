@@ -123,6 +123,12 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    if (req.method === 'DELETE' && pathname === '/api/v1/accounts/empty') {
+      store.accountOf(bearer(req));
+      json(res, 200, { removed: store.dropEmptyAccounts() });
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/quota') {
       json(res, 200, store.quota(store.accountOf(bearer(req))));
       return true;

@@ -178,6 +178,7 @@ export function useDaybookState(identity: Identity | null) {
           recurrence: (r.data.recurrence as Recurrence | undefined) ?? ({ freq: 'none' } as const),
           subtasks: [] as Subtask[],
           done: Boolean(r.data.done),
+          high: Boolean(r.data.high),
           completedAt: null,
           createdAt: r.updatedAt,
           updatedAt: r.updatedAt,
@@ -235,6 +236,14 @@ export function useDaybookState(identity: Identity | null) {
       updatedAt: Date.now(),
       data: { name, note: '', account: account || undefined },
     });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  async function renameContact(id: string, name: string) {
+    const row = rows.find((r) => r.kind === 'contacts' && r.id === id);
+    if (!row) return;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, name } });
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -425,22 +434,22 @@ export function useDaybookState(identity: Identity | null) {
 
   /* ------------------------------------------------------------ Aufgaben */
 
-  async function addTask(draft: { title: string; notes?: string; due: string | null; recurrence?: Recurrence }) {
+  async function addTask(draft: { title: string; notes?: string; due: string | null; recurrence?: Recurrence; high?: boolean }) {
     await db.putRow({
       kind: 'tasks',
       id: crypto.randomUUID(),
       ref: '',
       updatedAt: Date.now(),
-      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
+      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, high: Boolean(draft.high), position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
     });
     await refresh();
     if (identity) void sync.round(identity);
   }
 
-  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null }) {
+  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; high?: boolean }) {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due } });
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, high: Boolean(draft.high) } });
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -591,6 +600,7 @@ export function useDaybookState(identity: Identity | null) {
     exportBackup,
     dismissDeleted,
     addContact,
+    renameContact,
     removeContact,
     invites: [],
     backfillReports: {} as Record<string, never>,

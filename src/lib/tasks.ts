@@ -28,7 +28,9 @@ export function compareByPosition(a: Task, b: Task): number {
  * Used by every reorderable list (Heute fällig, Morgen, Irgendwann, Tagesliste).
  */
 export function orderForList(tasks: Task[]): Task[] {
-  return [...tasks].sort((a, b) => Number(a.done) - Number(b.done) || compareByPosition(a, b));
+  return [...tasks].sort(
+    (a, b) => Number(a.done) - Number(b.done) || Number(Boolean(b.high)) - Number(Boolean(a.high)) || compareByPosition(a, b),
+  );
 }
 
 /** New rank at the end of a bucket list. */

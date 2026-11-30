@@ -36,15 +36,17 @@ interface DraftState {
   weekdays: number[];
   /** UNTIL bound carried through edits (set by ICS import). */
   until?: string;
+  high: boolean;
 }
 
 function toDraft(task: Task | null, defaultDue: string | null): DraftState {
   if (!task) {
-    return { title: '', notes: '', due: defaultDue, freq: 'none', interval: 1, weekdays: [] };
+    return { title: '', notes: '', due: defaultDue, freq: 'none', interval: 1, weekdays: [], high: false };
   }
   const r = task.recurrence;
   const freq: FreqChoice = r.freq;
   return {
+    high: Boolean(task.high),
     title: task.title,
     notes: task.notes,
     due: task.due,
@@ -86,6 +88,7 @@ export interface TaskDialogProps {
     notes: string;
     due: string | null;
     recurrence: Recurrence;
+    high: boolean;
   }) => void;
   onRemove: (id: string) => void;
 }
@@ -109,7 +112,7 @@ export function TaskDialog({ open, task, defaultDue, onOpenChange, onSave, onRem
   const submit = () => {
     const title = draft.title.trim();
     if (!title) return;
-    onSave({ title, notes: draft.notes, due: draft.due, recurrence: toRecurrence(draft) });
+    onSave({ title, notes: draft.notes, due: draft.due, recurrence: toRecurrence(draft), high: draft.high });
     onOpenChange(false);
   };
 
@@ -125,7 +128,19 @@ export function TaskDialog({ open, task, defaultDue, onOpenChange, onSave, onRem
 
         <div className="-mx-1 grid gap-4 overflow-y-auto px-1 py-2">
           <div className="grid gap-2">
-            <Label htmlFor="task-title">Titel</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="task-title">Titel</Label>
+              <Button
+                type="button"
+                size="sm"
+                variant={draft.high ? 'default' : 'outline'}
+                className="h-8 px-2 text-xs"
+                aria-pressed={draft.high}
+                onClick={() => patch({ high: !draft.high })}
+              >
+                Wichtig
+              </Button>
+            </div>
             <Input
               id="task-title"
               value={draft.title}

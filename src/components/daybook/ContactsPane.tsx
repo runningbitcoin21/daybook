@@ -11,9 +11,10 @@ export interface ContactsPaneProps {
   calendars: { id: string; name: string }[];
   onAdd: (name: string, account: string) => void;
   onRemove: (id: string) => void;
+  onRename: (id: string, name: string) => void;
 }
 
-export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: ContactsPaneProps) {
+export function ContactsPanel({ contacts, calendars, onAdd, onRemove, onRename }: ContactsPaneProps) {
   const [name, setName] = useState('');
   const [account, setAccount] = useState('');
   const [copied, setCopied] = useState('');
@@ -29,6 +30,8 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: Contacts
   };
 
   const [shown, setShown] = useState<string>('');
+  const [editing, setEditing] = useState<string>('');
+  const [editName, setEditName] = useState('');
   const [shared, setShared] = useState<string[]>([]);
 
   async function showShared(c: Contact) {
@@ -94,6 +97,10 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: Contacts
                   type="button"
                   className="block max-w-full truncate text-left"
                   onClick={() => void showShared(c)}
+                  onDoubleClick={() => {
+                    setEditing(c.id);
+                    setEditName(c.name);
+                  }}
                 >
                   {c.name}
                 </button>
@@ -117,6 +124,33 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: Contacts
               >
                 <Trash2 className="size-4" aria-hidden="true" />
               </Button>
+              {editing === c.id ? (
+                <span className="flex w-full basis-full items-center gap-1">
+                  <input
+                    autoFocus
+                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && editName.trim()) {
+                        onRename(c.id, editName.trim());
+                        setEditing('');
+                      }
+                      if (e.key === 'Escape') setEditing('');
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    className="h-9"
+                    onClick={() => {
+                      if (editName.trim()) onRename(c.id, editName.trim());
+                      setEditing('');
+                    }}
+                  >
+                    ok
+                  </Button>
+                </span>
+              ) : null}
               {shown === c.id ? (
                 <span className="w-full basis-full text-[11px] text-muted-foreground">
                   {shared[0] === '…'
@@ -124,6 +158,17 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove }: Contacts
                     : shared.length
                       ? `Geteilt: ${shared.join(', ')}`
                       : 'Nichts mit dieser Person geteilt.'}
+                  {' · '}
+                  <button
+                    type="button"
+                    className="underline decoration-dotted"
+                    onClick={() => {
+                      setEditing(c.id);
+                      setEditName(c.name);
+                    }}
+                  >
+                    umbenennen
+                  </button>
                 </span>
               ) : null}
             </li>

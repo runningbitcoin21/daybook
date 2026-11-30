@@ -93,6 +93,25 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       return { token: issueToken(id) };
     },
 
+    /** Leere Konten (keine Zeilen) entfernen; liefert die Anzahl. */
+    dropEmptyAccounts() {
+      const rows = db.prepare(
+        'SELECT id FROM accounts WHERE id NOT IN (SELECT DISTINCT account FROM records)',
+      ).all();
+      db.exec('BEGIN');
+      try {
+        for (const { id } of rows) {
+          db.prepare('DELETE FROM tokens WHERE account=?').run(id);
+          db.prepare('DELETE FROM accounts WHERE id=?').run(id);
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+      return rows.length;
+    },
+
     /** Kontingent in Bytes. */
     quota(accountId) {
       const acc = account(accountId);

@@ -19,6 +19,8 @@ export interface CalendarListProps {
   /** What the last history backfill did, per calendar. */
   backfillReports?: Record<string, BackfillReport>;
   onToggleVisible: (id: string) => void;
+  /** Alle Kalender auf einmal ein-/ausblenden. */
+  onToggleAll?: (visible: boolean) => void;
   onEdit: (calendar: Calendar) => void;
   /** Opens the share dialog for that calendar. */
   onShare: (calendar: Calendar) => void;
@@ -68,6 +70,7 @@ export function CalendarList({
   onAcceptInvite,
   onDeclineInvite,
   onNew,
+  onToggleAll,
 }: CalendarListProps) {
   return (
     <section aria-label="Kalenderliste" className="space-y-2">
@@ -75,6 +78,16 @@ export function CalendarList({
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           Kalender
         </h2>
+        {onToggleAll ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={() => onToggleAll(!calendars.every((c) => c.visible !== false))}
+          >
+            {calendars.every((c) => c.visible !== false) ? 'alle aus' : 'alle an'}
+          </Button>
+        ) : null}
         <Button
           variant="ghost"
           size="icon"

@@ -30,13 +30,14 @@ import { useToast } from '@/hooks/useToast';
 import { baseEventCounts } from '@/lib/base-events';
 import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
 import { draftFromManualEvent, draftFromOccurrence, type EventDraft } from '@/lib/event-draft';
-import { monthOf, shiftMonth, todayISO } from '@/lib/date';
+import { addDays, monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
 import { filterCompleted } from '@/lib/tasks';
 import type { Calendar, CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface DialogDraft {
+  high?: boolean;
   title: string;
   notes: string;
   due: string | null;
@@ -84,7 +85,10 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     if (!daybook.accountId) return;
     void sync
       .quota()
-      .then((q) => setQuotaText(`${(q.used / 1048576).toFixed(1)} von ${Math.round(q.limit / 1048576)} MB`))
+      .then((q) => {
+        const pct = q.used / q.limit;
+        setQuotaText(`${(q.used / 1048576).toFixed(1)} von ${Math.round(q.limit / 1048576)} MB${pct > 0.8 ? ' — fast voll' : ''}`);
+      })
       .catch((e) => { (window as unknown as { __qerr?: string }).__qerr = String(e); setQuotaText('—'); });
   }, [daybook.accountId, daybook.status]);
   // Rückgängig-Leiste nach 7 s von selbst schließen.
@@ -170,6 +174,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       onAcceptInvite={daybook.acceptInvite}
       onDeclineInvite={daybook.declineInvite}
       onNew={openNewCalendar}
+      onToggleAll={(visible) => {
+        for (const c of daybook.calendars) if ((c.visible !== false) !== visible) daybook.toggleCalendarVisible(c.id);
+      }}
     />
       <Button variant="outline" size="sm" className="w-full" onClick={() => setRedeemOpen(true)}>
         Code einlösen
@@ -535,6 +542,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     events={daybook.manualEvents}
                     tasks={daybook.tasks}
                     calendars={daybook.calendars}
+                    contacts={daybook.contacts}
+                    onOpenContacts={() => {
+                      setActivePane('contacts');
+                      setQuery('');
+                      setSubmittedQuery('');
+                    }}
                     onOpen={(date) => {
                       setSelectedDay(date);
                       setQuery('');
@@ -701,6 +714,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name }))}
                   onAdd={(name, account) => void daybook.addContact(name, account)}
                   onRemove={(id) => void daybook.removeContact(id)}
+                  onRename={(id, name) => void daybook.renameContact(id, name)}
                 />
               </div>
 
@@ -756,6 +770,32 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     <Button variant="outline" size="sm" onClick={() => void daybook.syncNow()}>Jetzt abgleichen</Button>
                     <Button variant="outline" size="sm" onClick={() => void daybook.refetchAll()}>Alles neu holen</Button>
                     <Button variant="outline" size="sm" onClick={() => void daybook.exportBackup()}>Sicherung laden</Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        const empty = daybook.calendars.filter((c) => (eventCounts[c.id] ?? 0) === 0);
+                        if (empty.length === 0) {
+                          toast({ title: 'Keine leeren Kalender' });
+                          return;
+                        }
+                        for (const c of empty) daybook.removeCalendar(c.id, false);
+                        toast({ title: `${empty.length} leere Kalender entfernt` });
+                      }}
+                    >
+                      Leere Kalender löschen
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        void sync.dropEmptyAccounts().then((n) =>
+                          toast({ title: n ? `${n} leere Konten entfernt` : 'Keine leeren Konten' }),
+                        );
+                      }}
+                    >
+                      Leere Konten aufräumen
+                    </Button>
                     <Button variant="outline" size="sm" onClick={onLogout}>Sperren</Button>
                     <Button variant="ghost" size="sm" onClick={onClearDevice}>Gerät leeren</Button>
                   </div>
@@ -921,6 +961,19 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           onOpenChange={setEventDialogOpen}
           onSave={handleSaveEvent}
           series={Boolean(editedEvent?.rule)}
+          onDuplicate={(draft) =>
+            daybook.addEvent({
+              calendarId: draft.calendarId,
+              title: draft.title,
+              date: addDays(draft.date, 1),
+              allDay: draft.allDay,
+              startTime: draft.allDay ? null : draft.startTime,
+              endTime: draft.allDay ? null : draft.endTime,
+              category: draft.category,
+              location: draft.location,
+              notes: draft.notes,
+            })
+          }
           onRemove={(scope) => {
             if (eventDialogOccurrence) {
               daybook.removeImportedEvent(eventDialogOccurrence);
