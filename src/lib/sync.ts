@@ -95,7 +95,7 @@ export function forgetToken(): void {
   localStorage.removeItem('daybook4:token');
 }
 
-async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const raw = body === undefined ? '' : JSON.stringify(body);
   const url = new URL(`${BASE}${path}`, location.href);
   url.username = '';

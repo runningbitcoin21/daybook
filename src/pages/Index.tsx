@@ -1,3 +1,4 @@
+import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { useEffect, useState } from 'react';
 import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -71,6 +72,10 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
+  const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const refreshDevices = () => {
+    void listDevices().then(setDevices).catch(() => setDevices([]));
+  };
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(() =>
     localStorage.getItem('daybook4:weekStart') === '0' ? 0 : 1,
   );
@@ -111,6 +116,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [view, setView] = useState<CalendarView>('week');
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
   const [activePane, setActivePane] = useState<Pane>('calendar');
+  useEffect(() => {
+    if (activePane === 'settings') refreshDevices();
+  }, [activePane]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<Task | null>(null);
   const [dialogDue, setDialogDue] = useState<string | null>(null);
@@ -831,6 +839,38 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <p className="text-[11px] text-muted-foreground">
                     „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät. „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
                   </p>
+                </section>
+
+                <section className="space-y-2 rounded-lg border border-border/60 p-3">
+                  <h3 className="text-sm font-semibold">Vertrauenswürdige Geräte</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Geräte in dieser Liste entsperren ohne Passphrase. Ein verlorenes Gerät hier entfernen.
+                  </p>
+                  <ul className="space-y-1">
+                    {devices.map((device) => (
+                      <li key={device.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span>
+                          {device.name}
+                          <span className="ml-1 text-muted-foreground">
+                            {new Date(device.seen).toLocaleDateString('de-DE')}
+                          </span>
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => {
+                            void removeDevice(device.id).then(() => refreshDevices());
+                          }}
+                        >
+                          entfernen
+                        </Button>
+                      </li>
+                    ))}
+                    {devices.length === 0 ? (
+                      <li className="text-xs text-muted-foreground">Keine hinterlegt.</li>
+                    ) : null}
+                  </ul>
                 </section>
               </div>
             </div>

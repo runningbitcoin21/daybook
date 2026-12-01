@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } from '@/lib/crypto';
 import * as db from '@/lib/db';
+import { deviceUnlock, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
 import { useDaybookState } from '@/hooks/useDaybook';
 import Index from '@/pages/Index';
@@ -38,11 +39,30 @@ export default function App() {
     void (async () => {
       try {
         const saved = await db.getMeta<{ raw: string; accountId: string; verifier: string; salt: string }>(META_KEY);
+        if (!saved) {
+          // Kein Schlüssel im Gerät: vertrauenswürdiges Gerät versuchen.
+          const viaDevice = localStorage.getItem('daybook4:locked') === '1' ? null : await deviceUnlock();
+          if (viaDevice) {
+            await db.setMeta(META_ID, viaDevice.accountId);
+            await db.setMeta(META_VERIFIER, viaDevice.verifier);
+            await db.setMeta(META_KEY, viaDevice);
+            const viaId = await importMaster(viaDevice.raw, viaDevice.accountId, viaDevice.verifier, viaDevice.salt);
+            try {
+              await sync.login(viaId);
+            } catch {
+              await sync.register(viaId);
+            }
+            setIdentity(viaId);
+            setPhase('ready');
+            return;
+          }
+        }
         if (!saved || localStorage.getItem('daybook4:locked') === '1') {
           setPhase('unlock');
           return;
         }
         const id = await importMaster(saved.raw, saved.accountId, saved.verifier, saved.salt);
+        if (!localStorage.getItem('daybook4:device') && !readDeviceCookie()) void rememberDevice(saved);
         // Token erneuern; kennt der Server das Konto nicht, einmal registrieren.
         try {
           await sync.login(id);
@@ -65,7 +85,9 @@ export default function App() {
     await db.setMeta(META_ID, id.accountId);
     await db.setMeta(META_VERIFIER, id.verifier);
     await sync.register(id);
-    await db.setMeta(META_KEY, { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt });
+    const meta = { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt };
+    await db.setMeta(META_KEY, meta);
+    void rememberDevice(meta);
     setPass('');
     setPending(null);
     localStorage.removeItem('daybook4:locked');

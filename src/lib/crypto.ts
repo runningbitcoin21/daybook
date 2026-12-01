@@ -140,3 +140,30 @@ export async function deriveCodeKey(code: string): Promise<CryptoKey> {
 }
 
 export const hash = digest;
+
+/** Zufälliges Gerätegeheimnis (32 Byte, hex). */
+export function newDeviceSecret(): string {
+  return randomHex(32);
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+/** Beliebigen Text mit einem Gerätegeheimnis verschlüsseln (Box für den Server). */
+export async function sealWithSecret(text: string, secretHex: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', hexToBytes(secretHex) as unknown as BufferSource, { name: 'AES-GCM' }, false, ['encrypt']) as CryptoKey;
+  const iv = randomBytes(12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as unknown as BufferSource }, key, enc.encode(text)));
+  return `${toB64(iv)}.${toB64(ct)}`;
+}
+
+/** Box mit dem Gerätegeheimnis öffnen. */
+export async function openWithSecret(box: string, secretHex: string): Promise<string> {
+  const [ivB64, ctB64] = box.split('.');
+  const key = await crypto.subtle.importKey('raw', hexToBytes(secretHex) as unknown as BufferSource, { name: 'AES-GCM' }, false, ['decrypt']) as CryptoKey;
+  const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(ivB64) as unknown as BufferSource }, key, fromB64(ctB64) as unknown as BufferSource);
+  return dec.decode(raw);
+}

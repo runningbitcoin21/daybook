@@ -123,6 +123,33 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    // Vertrauenswürdige Geräte: ohne Passphrase entsperren.
+    if (req.method === 'POST' && pathname === '/api/v1/devices/unlock') {
+      const data = await body();
+      const hit = store.deviceUnlock(String(data.id), String(data.hash));
+      if (!hit) throw new ApiError(401, 'Gerät unbekannt');
+      json(res, 200, hit);
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/devices') {
+      const account = store.accountOf(bearer(req));
+      const data = await body();
+      json(res, 201, store.addDevice(account, String(data.name || 'Gerät'), String(data.hash), String(data.box)));
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/devices') {
+      json(res, 200, { devices: store.listDevices(store.accountOf(bearer(req))) });
+      return true;
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/v1/devices/')) {
+      store.removeDevice(store.accountOf(bearer(req)), pathname.slice('/api/v1/devices/'.length));
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     if (req.method === 'DELETE' && pathname === '/api/v1/accounts/empty') {
       store.accountOf(bearer(req));
       json(res, 200, { removed: store.dropEmptyAccounts() });

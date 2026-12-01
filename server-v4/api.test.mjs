@@ -165,3 +165,25 @@ describe('Teilen', () => {
     expect((await req('POST', '/api/v1/shares/redeem', { code: 'ABCDEF0123' }, guest.token)).status).toBe(404);
   });
 });
+
+describe('Geräte', () => {
+  it('anlegen, ohne Passphrase entsperren, entfernen', async () => {
+    const a = await account();
+    const created = await req('POST', '/api/v1/devices', { name: 'Testgerät', hash: 'h1', box: 'b1' }, a.token);
+    expect(created.status).toBe(201);
+
+    const unlock = await req('POST', '/api/v1/devices/unlock', { id: created.body.id, hash: 'h1' });
+    expect(unlock.status).toBe(200);
+    expect(unlock.body.box).toBe('b1');
+    expect(unlock.body.account).toBe(a.id);
+
+    expect((await req('POST', '/api/v1/devices/unlock', { id: created.body.id, hash: 'falsch' })).status).toBe(401);
+
+    const list = await req('GET', '/api/v1/devices', null, a.token);
+    expect(list.body.devices).toHaveLength(1);
+
+    await req('DELETE', `/api/v1/devices/${created.body.id}`, null, a.token);
+    expect((await req('GET', '/api/v1/devices', null, a.token)).body.devices).toHaveLength(0);
+    expect((await req('POST', '/api/v1/devices/unlock', { id: created.body.id, hash: 'h1' })).status).toBe(401);
+  });
+});

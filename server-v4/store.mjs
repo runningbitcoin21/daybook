@@ -1,7 +1,7 @@
 // v4-Server: Konten über Passphrase-Verifier, Geräte-Token, verschlüsselte
 // Datensätze, Einladungscodes. SQLite, WAL, Transaktionen.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomBytes } from 'node:crypto';
 
 export const STREAMS = ['calendars', 'events', 'tasks', 'keys', 'contacts'];
 const MAX_RECORD = 300_000;
@@ -47,6 +47,15 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       PRIMARY KEY (account, stream, id)
     );
     CREATE INDEX IF NOT EXISTS records_rev ON records (account, rev);
+    CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY,
+      account TEXT NOT NULL,
+      name TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      box TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      seen INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS shares (
       code TEXT PRIMARY KEY,
       owner TEXT NOT NULL,
@@ -91,6 +100,37 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       if (!row) throw new ApiError(404, 'unknown account');
       if (row.verifier !== verifier) throw new ApiError(401, 'wrong passphrase');
       return { token: issueToken(id) };
+    },
+
+    /** Vertrauenswürdiges Gerät anlegen (Box = verschlüsselter Hauptschlüssel). */
+    addDevice(account, name, hash, box) {
+      const id = randomUUID();
+      const now = Date.now();
+      db.prepare(
+        'INSERT INTO devices (id, account, name, hash, box, created, seen) VALUES (?,?,?,?,?,?,?)',
+      ).run(id, account, name, hash, box, now, now);
+      return { id, name, created: now };
+    },
+
+    /** Box eines Geräts zurückgeben, wenn das Geheimnis stimmt. */
+    deviceUnlock(id, hash) {
+      const row = db.prepare('SELECT account, box FROM devices WHERE id=? AND hash=?').get(id, hash);
+      if (!row) return null;
+      db.prepare('UPDATE devices SET seen=? WHERE id=?').run(Date.now(), id);
+      return { account: row.account, box: row.box };
+    },
+
+    listDevices(account) {
+      return db.prepare('SELECT id, name, created, seen FROM devices WHERE account=? ORDER BY seen DESC').all(account);
+    },
+
+    removeDevice(account, id) {
+      db.prepare('DELETE FROM devices WHERE account=? AND id=?').run(account, id);
+    },
+
+    /** Alle Geräte eines Kontos verwerfen (z. B. bei Kontowechsel). */
+    dropDevices(account) {
+      db.prepare('DELETE FROM devices WHERE account=?').run(account);
     },
 
     /** Leere Konten (keine Zeilen) entfernen; liefert die Anzahl. */
