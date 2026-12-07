@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { describeRecurrence } from '@/lib/recurrence';
-import type { Recurrence, Subtask, Task } from '@/lib/types';
+import type { Calendar, Contact, Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const WEEKDAY_LABELS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -31,24 +31,30 @@ interface DraftState {
   title: string;
   notes: string;
   due: string | null;
+  dueTime: string;
   freq: FreqChoice;
   interval: number;
   weekdays: number[];
   /** UNTIL bound carried through edits (set by ICS import). */
   until?: string;
   high: boolean;
+  assignee: string;
+  calendarId: string;
 }
 
-function toDraft(task: Task | null, defaultDue: string | null): DraftState {
+function toDraft(task: Task | null, defaultDue: string | null, defaultCalendarId?: string): DraftState {
   if (!task) {
-    return { title: '', notes: '', due: defaultDue, freq: 'none', interval: 1, weekdays: [], high: false };
+    return { title: '', notes: '', due: defaultDue, dueTime: '', freq: 'none', interval: 1, weekdays: [], high: false, assignee: '', calendarId: defaultCalendarId ?? '' };
   }
   const r = task.recurrence;
   const freq: FreqChoice = r.freq;
   return {
     high: Boolean(task.high),
+    assignee: task.assignee ?? '',
+    calendarId: task.calendarId ?? '',
     title: task.title,
     notes: task.notes,
+    dueTime: task.dueTime ?? '',
     due: task.due,
     freq,
     interval: 'interval' in r ? r.interval : 1,
@@ -82,19 +88,38 @@ export interface TaskDialogProps {
   open: boolean;
   task: Task | null;
   defaultDue: string | null;
+  /** Kontakte für die Zuweisung. */
+  contacts?: Contact[];
+  /** Kalender zur Auswahl (Aufgabe gehört zu einem Kalender). */
+  calendars?: Calendar[];
+  defaultCalendarId?: string;
   onOpenChange: (open: boolean) => void;
   onSave: (draft: {
     title: string;
     notes: string;
     due: string | null;
+    dueTime: string | null;
     recurrence: Recurrence;
     high: boolean;
+    assignee: string | null;
+    assigneeName: string | null;
+    calendarId: string | null;
   }) => void;
   onRemove: (id: string) => void;
 }
 
-export function TaskDialog({ open, task, defaultDue, onOpenChange, onSave, onRemove }: TaskDialogProps) {
-  const [draft, setDraft] = useState<DraftState>(() => toDraft(task, defaultDue));
+export function TaskDialog({
+  open,
+  task,
+  defaultDue,
+  contacts = [],
+  calendars = [],
+  defaultCalendarId,
+  onOpenChange,
+  onSave,
+  onRemove,
+}: TaskDialogProps) {
+  const [draft, setDraft] = useState<DraftState>(() => toDraft(task, defaultDue, defaultCalendarId));
 
   const patch = (partial: Partial<DraftState>) => setDraft((prev) => ({ ...prev, ...partial }));
 
@@ -112,7 +137,17 @@ export function TaskDialog({ open, task, defaultDue, onOpenChange, onSave, onRem
   const submit = () => {
     const title = draft.title.trim();
     if (!title) return;
-    onSave({ title, notes: draft.notes, due: draft.due, recurrence: toRecurrence(draft), high: draft.high });
+    onSave({
+      title,
+      notes: draft.notes,
+      due: draft.due,
+      dueTime: draft.dueTime || null,
+      recurrence: toRecurrence(draft),
+      high: draft.high,
+      assignee: draft.assignee || null,
+      assigneeName: contacts.find((c) => c.id === draft.assignee)?.name ?? null,
+      calendarId: draft.calendarId || null,
+    });
     onOpenChange(false);
   };
 
@@ -169,7 +204,52 @@ export function TaskDialog({ open, task, defaultDue, onOpenChange, onSave, onRem
                 value={draft.due ?? ''}
                 onChange={(e) => patch({ due: e.target.value || null })}
               />
+              {draft.due ? (
+                <Input
+                  id="task-due-time"
+                  aria-label="Uhrzeit"
+                  type="time"
+                  value={draft.dueTime}
+                  onChange={(e) => patch({ dueTime: e.target.value })}
+                />
+              ) : null}
             </div>
+            {calendars.length > 0 ? (
+              <div className="grid gap-2">
+                <Label htmlFor="task-calendar">Kalender</Label>
+                <Select value={draft.calendarId || 'none'} onValueChange={(v) => patch({ calendarId: v === 'none' ? '' : v })}>
+                  <SelectTrigger id="task-calendar" aria-label="Kalender wählen">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Kein Kalender</SelectItem>
+                    {calendars.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+            {contacts.length > 0 ? (
+              <div className="grid gap-2">
+                <Label htmlFor="task-assignee">Zuweisen an</Label>
+                <Select value={draft.assignee || 'none'} onValueChange={(v) => patch({ assignee: v === 'none' ? '' : v })}>
+                  <SelectTrigger id="task-assignee" aria-label="Person wählen">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Niemand</SelectItem>
+                    {contacts.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             <div className="grid gap-2">
               <Label htmlFor="task-freq">Wiederholung</Label>
               <Select value={draft.freq} onValueChange={(v) => patch({ freq: v as FreqChoice })}>

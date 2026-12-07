@@ -11,6 +11,8 @@ import { createServer } from 'node:http';
 import { readFile, stat, appendFile } from 'node:fs/promises';
 import { join, resolve, sep, extname } from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { handleSyncRequest } from './sync-api.mjs';
 import { handleV2 } from './v2/api.mjs';
@@ -167,11 +169,47 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     if (v4Store) return v4Store;
     v4Store = createV4Store(join(resolveStoreDir(), 'v4.sqlite'));
     schedulePrune(v4Store);
+    scheduleReminders(v4Store);
     return v4Store;
   };
   void ensureDirs(resolveStoreDir()).catch((err) =>
     console.error('daybook: sync-data Verzeichnis nicht anlegbar', err),
   );
+
+  /** Erinnerungen: jede Minute fällige Push-Nachrichten verschicken. */
+  function scheduleReminders(store) {
+    const keysFile = process.env.DAYBOOK_VAPID_FILE;
+    if (!keysFile) return;
+    let webpush;
+    try {
+      webpush = createRequire(import.meta.url)('web-push');
+      const keys = JSON.parse(readFileSync(keysFile, 'utf8'));
+      webpush.setVapidDetails('mailto:daybook@localhost', keys.publicKey, keys.privateKey);
+      process.env.DAYBOOK_VAPID_PUBLIC = keys.publicKey;
+    } catch (err) {
+      console.error('daybook: Push nicht eingerichtet', err.message);
+      return;
+    }
+    const tick = async () => {
+      const due = store.dueReminders(Date.now());
+      for (const reminder of due) {
+        store.markReminderSent(reminder.id);
+        const subs = store.pushes(reminder.account);
+        for (const sub of subs) {
+          try {
+            await webpush.sendNotification(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              JSON.stringify({ title: 'Aufgabe fällig', body: reminder.title, id: reminder.id }),
+            );
+          } catch (err) {
+            if (err?.statusCode === 404 || err?.statusCode === 410) store.dropPush(sub.endpoint);
+          }
+        }
+      }
+    };
+    const timer = setInterval(() => void tick(), 60_000);
+    timer.unref?.();
+  }
 
   function authOk(header) {
     if (!header) return false;

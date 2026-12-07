@@ -187,3 +187,19 @@ describe('Geräte', () => {
     expect((await req('POST', '/api/v1/devices/unlock', { id: created.body.id, hash: 'h1' })).status).toBe(401);
   });
 });
+
+describe('Erinnerungen', () => {
+  it('Abo hinterlegen, Erinnerung setzen und löschen', async () => {
+    const a = await account();
+    expect((await req('POST', '/api/v1/push/sub', { endpoint: 'https://push/1', p256dh: 'p', auth: 'a' }, a.token)).status).toBe(201);
+
+    const at = Date.now() + 60_000;
+    expect((await req('POST', '/api/v1/reminders', { id: 'r1', at, title: 'Müll' }, a.token)).status).toBe(200);
+
+    const due = store.dueReminders(Date.now() + 120_000);
+    expect(due.map((r) => r.title)).toContain('Müll');
+
+    await req('POST', '/api/v1/reminders', { id: 'r1', at: null, title: 'Müll' }, a.token);
+    expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).not.toContain('r1');
+  });
+});

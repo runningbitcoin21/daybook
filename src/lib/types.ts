@@ -22,9 +22,17 @@ export interface Task {
   notes: string;
   /** Local calendar date 'YYYY-MM-DD' the task is due on; null = someday. */
   due: string | null;
+  /** Uhrzeit 'HH:MM' zur Fälligkeit; null/fehlt = ganztägig. */
+  dueTime?: string | null;
   recurrence: Recurrence;
   subtasks: Subtask[];
   done: boolean;
+  /** Kalender, zu dem die Aufgabe gehört (fehlt = sichtbar in jedem Fall). */
+  calendarId?: string | null;
+  /** Kontakt-Kennung, dem die Aufgabe zugewiesen ist (optional). */
+  assignee?: string | null;
+  /** Name zum Zeitpunkt der Zuweisung (Anzeige ohne Kontakt-Nachschlag). */
+  assigneeName?: string | null;
   /** Hohe Priorität — steht in Listen oben und wird rot markiert. */
   high?: boolean;
   completedAt: number | null;

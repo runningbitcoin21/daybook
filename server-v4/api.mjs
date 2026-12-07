@@ -123,6 +123,34 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/api/v1/push/key') {
+      json(res, 200, { publicKey: process.env.DAYBOOK_VAPID_PUBLIC ?? '' });
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/push/sub') {
+      const account = store.accountOf(bearer(req));
+      const data = await body();
+      store.addPush(account, String(data.endpoint), String(data.p256dh), String(data.auth));
+      json(res, 201, { ok: true });
+      return true;
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/v1/push/sub') {
+      store.dropPush(String(query.get('endpoint') ?? ''));
+      json(res, 200, { ok: true });
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/reminders') {
+      const account = store.accountOf(bearer(req));
+      const data = await body();
+      if (data.at === null) store.clearReminder(String(data.id));
+      else store.setReminder(String(data.id), account, Number(data.at), String(data.title || 'Aufgabe'));
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     // Vertrauenswürdige Geräte: ohne Passphrase entsperren.
     if (req.method === 'POST' && pathname === '/api/v1/devices/unlock') {
       const data = await body();
@@ -171,6 +199,11 @@ export async function handle(req, res, pathname, query, store) {
         if (!store.access(owner, ref, account)) throw new ApiError(403, 'no access');
       }
       json(res, 200, store.pull(owner || account, cursor, ref ? { ref } : {}));
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/push/key') {
+      json(res, 200, { publicKey: process.env.DAYBOOK_VAPID_PUBLIC ?? '' });
       return true;
     }
 

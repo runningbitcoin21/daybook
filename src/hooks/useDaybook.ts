@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/db';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
+import { dueStamp, scheduleReminder } from '@/lib/reminders';
 import { buildCalendar } from '@/lib/calendar';
 import { draftFromManualEvent } from '@/lib/event-draft';
 import type { Calendar, CalEvent, Contact, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
@@ -175,10 +176,14 @@ export function useDaybookState(identity: Identity | null) {
           title: String(r.data.title ?? ''),
           notes: String(r.data.notes ?? ''),
           due: (r.data.due as string | null) ?? null,
+          dueTime: (r.data.dueTime as string | null) ?? null,
           recurrence: (r.data.recurrence as Recurrence | undefined) ?? ({ freq: 'none' } as const),
           subtasks: [] as Subtask[],
           done: Boolean(r.data.done),
           high: Boolean(r.data.high),
+          calendarId: (r.data.calendarId as string | null) ?? null,
+          assignee: (r.data.assignee as string | null) ?? null,
+          assigneeName: (r.data.assigneeName as string | null) ?? null,
           completedAt: null,
           createdAt: r.updatedAt,
           updatedAt: r.updatedAt,
@@ -434,22 +439,32 @@ export function useDaybookState(identity: Identity | null) {
 
   /* ------------------------------------------------------------ Aufgaben */
 
-  async function addTask(draft: { title: string; notes?: string; due: string | null; recurrence?: Recurrence; high?: boolean }) {
+  /** Erinnerung passend zur Fälligkeit setzen (Vergangenheit = löschen). */
+  async function setReminderFor(id: string, due: string | null, time: string | null, title: string) {
+    const at = dueStamp(due, time);
+    if (at && at > Date.now() - 60_000) await scheduleReminder(id, at, title);
+    else await scheduleReminder(id, null, title);
+  }
+
+  async function addTask(draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; recurrence?: Recurrence; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null }) {
+    const id = crypto.randomUUID();
     await db.putRow({
       kind: 'tasks',
-      id: crypto.randomUUID(),
+      id,
       ref: '',
       updatedAt: Date.now(),
-      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, done: false, high: Boolean(draft.high), position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
+      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, done: false, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
     });
+    void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
     if (identity) void sync.round(identity);
   }
 
-  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; high?: boolean }) {
+  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null }) {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, high: Boolean(draft.high) } });
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null } });
+    void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -461,6 +476,7 @@ export function useDaybookState(identity: Identity | null) {
     if (t) setLastDeleted({ kind: 'tasks', id, data: t.data, ref: t.ref, label: String((t.data as { title?: string }).title ?? 'Aufgabe') });
     await sync.queueTombstone('tasks', id, '');
     await db.deleteRow('tasks', id);
+    void scheduleReminder(id, null, '');
     await refresh();
   }
 
@@ -507,6 +523,7 @@ export function useDaybookState(identity: Identity | null) {
     const done = !data.done;
     haptic(done ? 10 : 6);
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done } });
+    void scheduleReminder(id, done ? null : dueStamp(row.data.due as string | null, row.data.dueTime as string | null), data.title);
     // Wiederkehrende Aufgabe: nach dem Abhaken rückt die Serie einen Schritt vor.
     const next = done && data.recurrence && data.recurrence.freq !== 'none' && data.due
       ? nextDue(data.due, data.recurrence)

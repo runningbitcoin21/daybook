@@ -56,6 +56,19 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       created INTEGER NOT NULL,
       seen INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS pushes (
+      endpoint TEXT PRIMARY KEY,
+      account TEXT NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS reminders (
+      id TEXT PRIMARY KEY,
+      account TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      sent INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS shares (
       code TEXT PRIMARY KEY,
       owner TEXT NOT NULL,
@@ -131,6 +144,46 @@ export function createStore(path, { now = () => Date.now() } = {}) {
     /** Alle Geräte eines Kontos verwerfen (z. B. bei Kontowechsel). */
     dropDevices(account) {
       db.prepare('DELETE FROM devices WHERE account=?').run(account);
+    },
+
+    addPush(account, endpoint, p256dh, auth) {
+      db.prepare('INSERT OR REPLACE INTO pushes (endpoint, account, p256dh, auth) VALUES (?,?,?,?)').run(
+        endpoint,
+        account,
+        p256dh,
+        auth,
+      );
+    },
+
+    pushes(account) {
+      return db.prepare('SELECT endpoint, p256dh, auth FROM pushes WHERE account=?').all(account);
+    },
+
+    dropPush(endpoint) {
+      db.prepare('DELETE FROM pushes WHERE endpoint=?').run(endpoint);
+    },
+
+    /** Erinnerung setzen (überschreibt dieselbe Aufgabe). */
+    setReminder(id, account, at, title) {
+      db.prepare('INSERT OR REPLACE INTO reminders (id, account, at, title, sent) VALUES (?,?,?,?,0)').run(
+        id,
+        account,
+        at,
+        title,
+      );
+    },
+
+    clearReminder(id) {
+      db.prepare('DELETE FROM reminders WHERE id=?').run(id);
+    },
+
+    /** Fällige Erinnerungen aller Konten holen. */
+    dueReminders(now) {
+      return db.prepare('SELECT id, account, title FROM reminders WHERE sent=0 AND at<=?').all(now);
+    },
+
+    markReminderSent(id) {
+      db.prepare('UPDATE reminders SET sent=1 WHERE id=?').run(id);
     },
 
     /** Leere Konten (keine Zeilen) entfernen; liefert die Anzahl. */

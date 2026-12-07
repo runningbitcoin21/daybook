@@ -29,7 +29,11 @@ export function compareByPosition(a: Task, b: Task): number {
  */
 export function orderForList(tasks: Task[]): Task[] {
   return [...tasks].sort(
-    (a, b) => Number(a.done) - Number(b.done) || Number(Boolean(b.high)) - Number(Boolean(a.high)) || compareByPosition(a, b),
+    (a, b) =>
+      Number(a.done) - Number(b.done) ||
+      Number(Boolean(b.high)) - Number(Boolean(a.high)) ||
+      (a.dueTime ?? '99:99').localeCompare(b.dueTime ?? '99:99') ||
+      compareByPosition(a, b),
   );
 }
 

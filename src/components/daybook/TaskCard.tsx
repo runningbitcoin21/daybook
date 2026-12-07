@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CalendarClock, ChevronDown, ListChecks, Repeat, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,6 +46,8 @@ export function TaskCard({
   onMove,
 }: TaskCardProps) {
   const [subtaskDraft, setSubtaskDraft] = useState('');
+  const [dx, setDx] = useState(0);
+  const drag = useRef<{ x: number; y: number; active: boolean } | null>(null);
   const openSubtasks = task.subtasks.filter((s) => !s.done).length;
   const recurrenceLabel = describeRecurrence(task.recurrence);
 
@@ -72,9 +74,45 @@ export function TaskCard({
   };
 
   return (
+    <div className="relative">
+      {dx !== 0 ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-between rounded-xl bg-muted px-3 text-[11px] text-muted-foreground">
+          <span>{dx > 0 ? (task.done ? 'wieder öffnen' : 'erledigen') : ''}</span>
+          <span>{dx < 0 ? 'löschen' : ''}</span>
+        </div>
+      ) : null}
     <div
+      style={dx === 0 ? undefined : { transform: `translateX(${dx}px)` }}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('button, input, textarea, [role=menu]')) return;
+        drag.current = { x: e.clientX, y: e.clientY, active: false };
+      }}
+      onPointerMove={(e) => {
+        if (!drag.current) return;
+        const moveX = e.clientX - drag.current.x;
+        const moveY = e.clientY - drag.current.y;
+        if (!drag.current.active && Math.abs(moveX) < 8) return;
+        if (!drag.current.active && Math.abs(moveY) > Math.abs(moveX)) {
+          drag.current = null;
+          return;
+        }
+        drag.current.active = true;
+        setDx(moveX);
+      }}
+      onPointerUp={() => {
+        if (!drag.current) return;
+        const offset = drag.current.active ? dx : 0;
+        drag.current = null;
+        setDx(0);
+        if (offset > 80) onToggle(task);
+        else if (offset < -80) onRemove(task.id);
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+        setDx(0);
+      }}
       className={cn(
-        'rounded-xl border border-border/70 bg-card p-3 transition-colors sm:p-3.5',
+        'touch-pan-y rounded-xl border border-border/70 bg-card p-3 transition-colors sm:p-3.5',
         !task.done && 'hover:border-border',
         task.done && 'opacity-60',
       )}
@@ -96,6 +134,11 @@ export function TaskCard({
           className="min-w-0 flex-1 text-left"
           aria-label={`${task.title} bearbeiten`}
         >
+          {task.assigneeName ? (
+            <span className="mr-1 rounded-full bg-muted px-1.5 py-0.5 align-middle text-[10px] text-muted-foreground">
+              {task.assigneeName}
+            </span>
+          ) : null}
           {task.high ? (
             <span className="mr-1 inline-block size-2 shrink-0 rounded-full bg-red-500 align-middle" aria-label="wichtig" />
           ) : null}
@@ -162,6 +205,7 @@ export function TaskCard({
             <Badge variant="outline" className="gap-1 border-border/70 bg-muted/70 text-foreground/80">
               <CalendarClock className="h-3 w-3" />
               {task.due === addDays(today, 1) ? 'Morgen' : formatDateShort(task.due)}
+              {task.dueTime ? ` ${task.dueTime}` : ''}
             </Badge>
           ) : null}
           {recurrenceLabel ? (
@@ -229,6 +273,7 @@ export function TaskCard({
           </Button>
         </div>
       )}
+    </div>
     </div>
   );
 }

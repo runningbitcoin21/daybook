@@ -1,4 +1,5 @@
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
+import { permission, subscribe } from '@/lib/reminders';
 import { useEffect, useState } from 'react';
 import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -42,6 +43,9 @@ interface DialogDraft {
   title: string;
   notes: string;
   due: string | null;
+  dueTime?: string | null;
+  assignee?: string | null;
+  assigneeName?: string | null;
   recurrence: Recurrence;
 }
 
@@ -67,12 +71,17 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const today = todayISO();
 
   // "Erledigte anzeigen" — done tasks vanish from every list when switched off.
-  const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted);
+  const visibleCalendars = daybook.calendars.filter((c) => c.visible !== false);
+  const visibleCalendarIds = new Set(visibleCalendars.map((c) => c.id));
+  const visibleTasks = filterCompleted(daybook.tasks, config.showCompleted).filter(
+    (task) => !task.calendarId || visibleCalendarIds.has(task.calendarId),
+  );
 
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [, setNotifyState] = useState<string>('');
   const refreshDevices = () => {
     void listDevices().then(setDevices).catch(() => setDevices([]));
   };
@@ -839,6 +848,30 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <p className="text-[11px] text-muted-foreground">
                     „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät. „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
                   </p>
+                </section>
+
+                <section className="space-y-2 rounded-lg border border-border/60 p-3">
+                  <h3 className="text-sm font-semibold">Erinnerungen</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Meldet fällige Aufgaben mit Uhrzeit — auch bei geschlossener App.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant={permission() === 'granted' ? 'secondary' : 'outline'}
+                      size="sm"
+                      onClick={() => {
+                        void subscribe().then((err) => {
+                          setNotifyState(permission());
+                          if (err) toast({ title: err });
+                        });
+                      }}
+                    >
+                      {permission() === 'granted' ? 'Erinnerungen aktiv' : 'Erinnerungen erlauben'}
+                    </Button>
+                    {permission() === 'denied' ? (
+                      <span className="text-[11px] text-muted-foreground">im Browser blockiert</span>
+                    ) : null}
+                  </div>
                 </section>
 
                 <section className="space-y-2 rounded-lg border border-border/60 p-3">
