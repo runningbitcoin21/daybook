@@ -993,6 +993,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       {dialogOpen ? (
         <TaskDialog
           open
+          contacts={daybook.contacts}
+          calendars={visibleCalendars}
+          defaultCalendarId={visibleCalendars[0]?.id}
           task={dialogTask}
           defaultDue={dialogDue}
           onOpenChange={setDialogOpen}

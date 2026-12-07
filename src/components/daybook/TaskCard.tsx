@@ -84,7 +84,7 @@ export function TaskCard({
     <div
       style={dx === 0 ? undefined : { transform: `translateX(${dx}px)` }}
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).closest('button, input, textarea, [role=menu]')) return;
+        if ((e.target as HTMLElement).closest('input, textarea, [role=menu]')) return;
         drag.current = { x: e.clientX, y: e.clientY, active: false };
       }}
       onPointerMove={(e) => {
