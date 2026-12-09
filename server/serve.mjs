@@ -349,18 +349,20 @@ export function createApp({ user, pass, secret, dist = DIST }) {
       return res.end(JSON.stringify({ error: 'unknown sync route' }));
     }
 
-    // Auth gate: valid session cookie OR basic auth. A present but wrong basic
-    // header still gets 401 + WWW-Authenticate so curl keeps prompting/retrying.
-    if (req.headers.authorization) {
+    // Auth gate. Reihenfolge: Sitzungs-Cookie zuerst (dann stören alte
+    // Basic-Zugangsdaten im Browser nicht mehr), danach Basic (curl).
+    // Seiten bekommen die eigene Anmeldeseite statt 401 — so taucht der
+    // native Browser-Dialog gar nicht erst auf.
+    if (!sessionOk(req)) {
       if (!authOk(req.headers.authorization)) {
+        const wantsPage = (req.headers.accept ?? '').includes('text/html');
+        if (wantsPage) return sendLogin(res, Boolean(req.headers.authorization));
         res.writeHead(401, {
           'WWW-Authenticate': 'Basic realm="Daybook", charset="UTF-8"',
           'Cache-Control': 'no-store',
         });
         return res.end('Unauthorized');
       }
-    } else if (!sessionOk(req)) {
-      return sendLogin(res, false);
     }
 
     try {
