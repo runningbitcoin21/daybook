@@ -499,8 +499,9 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       log(`  key=${Boolean(key)} opened=${Boolean(row)}`);
       if (!row) continue;
       if (local && !(await foreignIds())[change.id]) {
-        // Eigene Fassung bleibt stehen (der Besitzer behält seine Zeile).
-        continue;
+        // Eigene Kopie eines fremden Kalenders: als fremd merken und dann
+        // normal weiterverarbeiten, sonst kämen Änderungen des Besitzers nie an.
+        enqueueForeign(change.id);
       }
       if (local && local.updatedAt > change.updatedAt) continue;
       const data = change.stream === 'calendars' ? { ...row, sharedFrom: link.owner } : row;
