@@ -401,6 +401,28 @@ export async function redeemInvite(identity: Identity, code: string): Promise<Jo
   return { owner: res.owner, stream: res.stream, role: res.role };
 }
 
+/**
+ * Schlüssel eines geteilten Kalenders neu holen: der Server liefert die
+ * Verpackung und den Code, das Gerät packt sie mit dem Masterschlüssel neu.
+ */
+export async function recoverKey(identity: Identity, stream: string): Promise<boolean> {
+  try {
+    const res = await call<{ wrap_ct: string; wrap_nonce: string; code: string }>(
+      'GET',
+      `/shares/key?stream=${encodeURIComponent(stream)}`,
+    );
+    if (!res.wrap_ct) return false;
+    const { deriveCodeKey } = await import('./crypto');
+    const raw = await unwrapKey(await deriveCodeKey(res.code), { ct: res.wrap_ct, nonce: res.wrap_nonce });
+    if (!raw) return false;
+    await setMeta(keySlot(stream), await wrapKey(identity.master, raw));
+    await setMeta(`code:${stream}`, res.code);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function joinedShares(): Promise<Joined[]> {
   const res = await call<{ joined: Joined[]; guests: { account: string; stream: string; role: 'read' | 'write' }[] }>('GET', '/shares');
   const own = res.guests.filter((g) => g.role === 'write').map((g) => ({ owner: g.account, stream: g.stream, role: 'read' as const }));
@@ -418,11 +440,17 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
   for (const link of joined) {
     // Rolle merken (für „darf schreiben" in der Oberfläche).
     if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) await setMeta(`role:${link.stream}`, link.role);
-    // Fehlt der Kalender-Schlüssel (z. B. nach Aufräumen), über den Code neu holen.
+    // Fehlt der Kalender-Schlüssel (z. B. nach Leeren des Geräts), beim
+    // Server nachfragen — der hält den mit dem Code verpackten Schlüssel.
     if (!(await getKey(identity, link.stream))) {
-      const code = await getMeta<string>(`code:${link.stream}`);
-      if (code) await redeemInvite(identity, code).catch(() => undefined);
+      const recovered = await recoverKey(identity, link.stream);
+      if (recovered) await setMeta(`cursor:${link.owner}:${link.stream}`, 0);
+      if (!recovered) {
+        const code = await getMeta<string>(`code:${link.stream}`);
+        if (code) await redeemInvite(identity, code).catch(() => undefined);
+      }
     }
+    if (!(await getKey(identity, link.stream))) continue;
     const slot = `cursor:${link.owner}:${link.stream}`;
     const since = (await getMeta<number>(slot)) ?? 0;
     const res = await call<{ rev: number; changes: Change[] }>(

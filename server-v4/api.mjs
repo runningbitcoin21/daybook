@@ -247,6 +247,15 @@ export async function handle(req, res, pathname, query, store) {
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/api/v1/shares/key') {
+      const account = store.accountOf(bearer(req));
+      const stream = String(query.get('stream') ?? '');
+      const hit = store.memberKey(account, stream);
+      if (!hit || !hit.wrap_ct) throw new ApiError(404, 'kein Schlüssel');
+      json(res, 200, hit);
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/shares/members') {
       const account = store.accountOf(bearer(req));
       const stream = String(query.get('stream') ?? '');

@@ -88,6 +88,14 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       PRIMARY KEY (account, owner, stream)
     );
   `);
+  // Ältere Datenbanken: Spalten für den Schlüssel-Nachschlag ergänzen.
+  for (const col of ['wrap_ct TEXT', 'wrap_nonce TEXT', 'code TEXT']) {
+    try {
+      db.exec(`ALTER TABLE members ADD COLUMN ${col}`);
+    } catch {
+      /* Spalte existiert schon */
+    }
+  }
 
   const account = (id) => db.prepare('SELECT id, verifier, rev, used FROM accounts WHERE id = ?').get(id);
 
@@ -264,6 +272,11 @@ export function createStore(path, { now = () => Date.now() } = {}) {
             }
             used += delta;
             rev += 1;
+            // Kalender gelöscht: Mitglieder-Einträge entfernen, sonst ziehen
+            // Gäste ewig an einem Grabstein.
+            if (stream === 'calendars' && rec.deleted === true) {
+              db.prepare('DELETE FROM members WHERE owner=? AND stream=?').run(accountId, rec.id);
+            }
             db.prepare(
               `INSERT INTO records (account, stream, id, ref, ct, nonce, updated_at, deleted, rev)
                VALUES (?,?,?,?,?,?,?,?,?)
@@ -328,8 +341,9 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       if (!share) throw new ApiError(404, 'unknown code');
       if (share.expires < now()) throw new ApiError(410, 'code expired');
       if (share.owner === guest) throw new ApiError(400, 'own code');
-      db.prepare('INSERT OR REPLACE INTO members (account, owner, stream, role) VALUES (?,?,?,?)')
-        .run(guest, share.owner, share.stream, share.role);
+      db.prepare(
+        'INSERT OR REPLACE INTO members (account, owner, stream, role, wrap_ct, wrap_nonce, code) VALUES (?,?,?,?,?,?,?)',
+      ).run(guest, share.owner, share.stream, share.role, share.wrap_ct, share.wrap_nonce, code);
       db.prepare('UPDATE shares SET status=? WHERE code=?').run('redeemed', code);
       return { owner: share.owner, stream: share.stream, role: share.role, wrapCt: share.wrap_ct, wrapNonce: share.wrap_nonce };
     },
@@ -341,6 +355,13 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       const asHost = db.prepare('SELECT role FROM members WHERE account=? AND owner=? AND stream=?').get(holder, reader, stream);
       if (asHost && asHost.role === 'write') return { role: 'read' };
       return null;
+    },
+
+    /** Verpackter Schlüssel + Code für ein Mitglied (Wiederherstellung). */
+    memberKey(guest, stream) {
+      return db
+        .prepare('SELECT owner, wrap_ct, wrap_nonce, code FROM members WHERE account=? AND stream=?')
+        .get(guest, stream);
     },
 
     sharesOf(owner) {

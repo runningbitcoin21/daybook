@@ -203,3 +203,30 @@ describe('Erinnerungen', () => {
     expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).not.toContain('r1');
   });
 });
+
+describe('Schlüssel-Nachschlag', () => {
+  it('Mitglied holt Verpackung und Code, Fremder bekommt 404', async () => {
+    const owner = await account();
+    const guest = await account();
+    const created = await req('POST', '/api/v1/shares', { stream: 'cal-1', role: 'write' }, owner.token);
+    await req('PUT', `/api/v1/shares/${created.body.code}`, { wrapCt: 'ct', wrapNonce: 'n' }, owner.token);
+    await req('POST', '/api/v1/shares/redeem', { code: created.body.code }, guest.token);
+
+    const hit = await req('GET', '/api/v1/shares/key?stream=cal-1', null, guest.token);
+    expect(hit.status).toBe(200);
+    expect(hit.body.wrap_ct).toBe('ct');
+    expect(hit.body.code).toBe(created.body.code);
+
+    const stranger = await account();
+    expect((await req('GET', '/api/v1/shares/key?stream=cal-1', null, stranger.token)).status).toBe(404);
+  });
+
+  it('gelöschter Kalender räumt Mitglieder ab', async () => {
+    const owner = await account();
+    const guest = await account();
+    const created = await req('POST', '/api/v1/shares', { stream: 'cal-2', role: 'write' }, owner.token);
+    await req('POST', '/api/v1/shares/redeem', { code: created.body.code }, guest.token);
+    await req('POST', '/api/v1/push', { changes: { calendars: [{ stream: 'calendars', id: 'cal-2', ref: 'cal-2', updatedAt: Date.now(), deleted: true, ct: '', nonce: '' }] } }, owner.token);
+    expect((await req('GET', '/api/v1/shares/key?stream=cal-2', null, guest.token)).status).toBe(404);
+  });
+});
