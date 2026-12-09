@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { bucketsForTask } from '@/lib/calendar';
+import { localIsoOf } from '@/lib/date';
 import { orderForList } from '@/lib/tasks';
 import type { Bucket, Subtask, Task } from '@/lib/types';
 import { SortableList } from './SortableList';
@@ -44,9 +45,16 @@ export function TaskPanel({
 
   const isOverdue = (task: Task) => task.due !== null && task.due < today && !task.done;
 
+  /** Erledigte Aufgabe gehört zum Tag, an dem sie abgehakt wurde. */
+  const doneToday = (task: Task) => {
+    if (!task.done) return true;
+    if (task.completedAt) return localIsoOf(new Date(task.completedAt)) === today;
+    return task.due === today;
+  };
+
   const lists = useMemo(() => {
     const forBucket = (bucket: Bucket): Task[] =>
-      tasks.filter((t) => bucketsForTask(t, today).includes(bucket));
+      tasks.filter((t) => bucketsForTask(t, today).includes(bucket) && doneToday(t));
     const todayAll = forBucket('today');
     return {
       // The overdue group keeps its fixed due-date order (no manual ranking).

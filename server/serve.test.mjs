@@ -94,7 +94,7 @@ describe('session cookie signature and expiry', () => {
 
 describe('login flow over real HTTP', () => {
   it('serves the German login page instead of 401 without any auth', async () => {
-    const res = await fetch(base);
+    const res = await fetch(base, { headers: { accept: 'text/html' } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
     expect(res.headers.get('cache-control')).toContain('no-store');
@@ -150,14 +150,14 @@ describe('login flow over real HTTP', () => {
     const cookie = await loginAndGetCookie();
     const value = cookie.slice('daybook_session='.length);
     const tampered = `daybook_session=${value.slice(0, -1)}${value.endsWith('0') ? '1' : '0'}`;
-    const res = await fetch(base, { headers: { cookie: tampered } });
+    const res = await fetch(base, { headers: { cookie: tampered, accept: 'text/html' } });
     expect(res.status).toBe(200);
     expect(isLoginPage(await res.text())).toBe(true);
   });
 
   it('an expired but correctly signed cookie falls back to the login page', async () => {
     const expired = `daybook_session=${signSession(SECRET, Date.now() - 1000)}`;
-    const res = await fetch(base, { headers: { cookie: expired } });
+    const res = await fetch(base, { headers: { cookie: expired, accept: 'text/html' } });
     expect(res.status).toBe(200);
     expect(isLoginPage(await res.text())).toBe(true);
   });
@@ -181,7 +181,7 @@ describe('login flow over real HTTP', () => {
     expect(cleared).toContain('daybook_session=;');
     expect(cleared).toContain('Max-Age=0');
 
-    const after = await fetch(base, { headers: { cookie: 'daybook_session=' } });
+    const after = await fetch(base, { headers: { cookie: 'daybook_session=', accept: 'text/html' } });
     expect(after.status).toBe(200);
     expect(isLoginPage(await after.text())).toBe(true);
   });

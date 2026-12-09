@@ -184,7 +184,7 @@ export function useDaybookState(identity: Identity | null) {
           calendarId: (r.data.calendarId as string | null) ?? null,
           assignee: (r.data.assignee as string | null) ?? null,
           assigneeName: (r.data.assigneeName as string | null) ?? null,
-          completedAt: null,
+          completedAt: (r.data.completedAt as number | null) ?? null,
           createdAt: r.updatedAt,
           updatedAt: r.updatedAt,
           position: Number(r.data.position ?? 0),
@@ -522,7 +522,7 @@ export function useDaybookState(identity: Identity | null) {
     const data = row.data as { done: boolean; due: string | null; recurrence?: Recurrence; title: string; notes: string };
     const done = !data.done;
     haptic(done ? 10 : 6);
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done } });
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, done, completedAt: done ? Date.now() : null } });
     void scheduleReminder(id, done ? null : dueStamp(row.data.due as string | null, row.data.dueTime as string | null), data.title);
     // Wiederkehrende Aufgabe: nach dem Abhaken rückt die Serie einen Schritt vor.
     const next = done && data.recurrence && data.recurrence.freq !== 'none' && data.due
