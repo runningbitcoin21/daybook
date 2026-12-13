@@ -8,7 +8,7 @@
 // Session secret: DAYBOOK_SESSION_SECRET (in /opt/data/secrets/daybook.env);
 // without it an ephemeral secret is generated (sessions die on restart).
 import { createServer } from 'node:http';
-import { readFile, stat, appendFile } from 'node:fs/promises';
+import { readFile, stat, appendFile, rename } from 'node:fs/promises';
 import { join, resolve, sep, extname } from 'node:path';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -255,12 +255,28 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // because the public route reaches this endpoint without basic auth.
     const requestUrl = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'POST' && requestUrl.pathname === '/debug-log') {
-      if ((requestUrl.searchParams.get('key') ?? '') !== (process.env.DAYBOOK_DEBUG_KEY || '')) {
+      // Session is the gate. The shared key, when configured, is a second factor.
+      if (!sessionOk(req)) {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      const debugKey = process.env.DAYBOOK_DEBUG_KEY || '';
+      if (debugKey && (requestUrl.searchParams.get('key') ?? '') !== debugKey) {
         res.writeHead(404);
         return res.end('Not found');
       }
       const chunks = [];
       let size = 0;
+      try {
+        const logPath = process.env.DAYBOOK_DEBUG_LOG || '/opt/data/cache/scratch/daybook-debug.log';
+        const st = await stat(logPath).catch(() => null);
+        // Keep at most ~1 MB of history; drop older content instead of growing forever.
+        if (st && st.size > 1_000_000) {
+          await rename(logPath, `${logPath}.1`).catch(() => {});
+        }
+      } catch {
+        // rotation is best-effort; diagnostics must never break the app
+      }
       for await (const chunk of req) {
         size += chunk.length;
         if (size > 8192) break;
