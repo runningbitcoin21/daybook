@@ -195,13 +195,16 @@ export function createApp({ user, pass, secret, dist = DIST }) {
       for (const reminder of due) {
         store.markReminderSent(reminder.id);
         const subs = store.pushes(reminder.account);
+        if (!subs.length) console.log(`daybook: keine Push-Abos für ${reminder.account.slice(0, 8)}`);
         for (const sub of subs) {
           try {
             await webpush.sendNotification(
               { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
               JSON.stringify({ title: 'Aufgabe fällig', body: reminder.title, id: reminder.id }),
             );
+            console.log(`daybook: Push raus (${reminder.title})`);
           } catch (err) {
+            console.log(`daybook: Push fehlgeschlagen ${err?.statusCode ?? ''} ${err?.body ?? err?.message ?? ''}`);
             if (err?.statusCode === 404 || err?.statusCode === 410) store.dropPush(sub.endpoint);
           }
         }

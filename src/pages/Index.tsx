@@ -860,10 +860,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                       variant={permission() === 'granted' ? 'secondary' : 'outline'}
                       size="sm"
                       onClick={() => {
-                        void subscribe().then((err) => {
-                          setNotifyState(permission());
-                          if (err) toast({ title: err });
-                        });
+                        void subscribe()
+                          .then((err) => {
+                            setNotifyState(permission());
+                            if (err) toast({ title: err });
+                          })
+                          .catch((err: Error) => toast({ title: err.message || 'Erinnerungen nicht möglich' }));
                       }}
                     >
                       {permission() === 'granted' ? 'Erinnerungen aktiv' : 'Erinnerungen erlauben'}

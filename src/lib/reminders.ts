@@ -17,8 +17,11 @@ function toB64(buffer: ArrayBuffer | null): string {
   return btoa(String.fromCharCode(...new Uint8Array(buffer)));
 }
 
+/** base64url (VAPID) → Bytes; atob braucht Standard-Alphabet und Füllung. */
 function fromB64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const standard = text.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = standard + '='.repeat((4 - (standard.length % 4)) % 4);
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
 }
 
 /** Abo anlegen (fragt einmal nach Erlaubnis). */
@@ -38,13 +41,13 @@ export async function subscribe(): Promise<string | null> {
       userVisibleOnly: true,
       applicationServerKey: fromB64(key.publicKey) as unknown as BufferSource,
     }));
-  const endpoint = sub.endpoint || (sub.toJSON() as { endpoint?: string }).endpoint || '';
+  const json = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+  const endpoint = sub.endpoint || json.endpoint || '';
   if (!endpoint) return 'Das Gerät liefert kein Push-Ziel.';
-  await call('POST', '/push/sub', {
-    endpoint,
-    p256dh: toB64(sub.getKey('p256dh')),
-    auth: toB64(sub.getKey('auth')),
-  });
+  const p256dh = json.keys?.p256dh || toB64(sub.getKey('p256dh'));
+  const auth = json.keys?.auth || toB64(sub.getKey('auth'));
+  if (!p256dh || !auth) return 'Das Gerät liefert keine Push-Schlüssel.';
+  await call('POST', '/push/sub', { endpoint, p256dh, auth });
   return null;
 }
 
