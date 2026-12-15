@@ -1,5 +1,5 @@
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
-import { permission, subscribe } from '@/lib/reminders';
+import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import { useEffect, useState } from 'react';
 import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -81,7 +81,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
-  const [, setNotifyState] = useState<string>('');
+  const [notifyOn, setNotifyOn] = useState(false);
   const refreshDevices = () => {
     void listDevices().then(setDevices).catch(() => setDevices([]));
   };
@@ -126,7 +126,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
   const [activePane, setActivePane] = useState<Pane>('calendar');
   useEffect(() => {
-    if (activePane === 'settings') refreshDevices();
+    if (activePane === 'settings') {
+      refreshDevices();
+      void active().then(setNotifyOn);
+      void permission();
+    }
   }, [activePane]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<Task | null>(null);
@@ -855,21 +859,46 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <p className="text-[11px] text-muted-foreground">
                     Meldet fällige Aufgaben mit Uhrzeit — auch bei geschlossener App.
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
-                      variant={permission() === 'granted' ? 'secondary' : 'outline'}
+                      variant={notifyOn ? 'secondary' : 'outline'}
                       size="sm"
                       onClick={() => {
+                        if (notifyOn) {
+                          void unsubscribe().then(() => {
+                            setNotifyOn(false);
+                            toast({ title: 'Erinnerungen aus' });
+                          });
+                          return;
+                        }
                         void subscribe()
-                          .then((err) => {
-                            setNotifyState(permission());
-                            if (err) toast({ title: err });
+                          .then(async (err) => {
+                            if (err) {
+                              toast({ title: err });
+                              return;
+                            }
+                            setNotifyOn(await active());
+                            toast({ title: 'Erinnerungen an' });
+                            void resync(daybook.tasks);
                           })
                           .catch((err: Error) => toast({ title: err.message || 'Erinnerungen nicht möglich' }));
                       }}
                     >
-                      {permission() === 'granted' ? 'Erinnerungen aktiv' : 'Erinnerungen erlauben'}
+                      {notifyOn ? 'Erinnerungen aktiv' : 'Erinnerungen erlauben'}
                     </Button>
+                    {notifyOn ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          void testNotification().then((ok) =>
+                            toast({ title: ok ? 'Testmeldung gezeigt' : 'Testmeldung fehlgeschlagen' }),
+                          );
+                        }}
+                      >
+                        Test
+                      </Button>
+                    ) : null}
                     {permission() === 'denied' ? (
                       <span className="text-[11px] text-muted-foreground">im Browser blockiert</span>
                     ) : null}

@@ -51,6 +51,55 @@ export async function subscribe(): Promise<string | null> {
   return null;
 }
 
+/** Abo-Stand wirklich prüfen (nicht nur die Erlaubnis). */
+export async function active(): Promise<boolean> {
+  if (!pushSupported() || permission() !== 'granted') return false;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return Boolean(await reg?.pushManager.getSubscription());
+  } catch {
+    return false;
+  }
+}
+
+/** Abo wieder aufheben. */
+export async function unsubscribe(): Promise<void> {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (!sub) return;
+    await call('DELETE', `/push/sub?endpoint=${encodeURIComponent(sub.endpoint)}`);
+    await sub.unsubscribe();
+  } catch {
+    /* egal */
+  }
+}
+
+/** Sofort eine Meldung zeigen (Selbsttest). */
+export async function testNotification(): Promise<boolean> {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return false;
+    await reg.showNotification('Daybook', { body: 'Erinnerungen funktionieren auf diesem Gerät.', icon: '/icon-192.png' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Erinnerungen für alle kommenden Aufgaben (mit Uhrzeit) neu hinterlegen —
+ * nötig, wenn das Abo erst nach dem Anlegen entstanden ist.
+ */
+export async function resync(tasks: { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean }[]): Promise<void> {
+  if (!(await active())) return;
+  for (const task of tasks) {
+    if (task.done) continue;
+    const at = dueStamp(task.due, task.dueTime);
+    if (at && at > Date.now()) await scheduleReminder(task.id, at, task.title);
+  }
+}
+
 /** Erinnerung für eine Aufgabe setzen oder löschen (at = null). */
 export async function scheduleReminder(id: string, at: number | null, title: string) {
   if (!pushSupported() || permission() !== 'granted') return;

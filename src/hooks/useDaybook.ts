@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/db';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
-import { dueStamp, scheduleReminder } from '@/lib/reminders';
+import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
 import { buildCalendar } from '@/lib/calendar';
 import { draftFromManualEvent } from '@/lib/event-draft';
 import type { Calendar, CalEvent, Contact, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
@@ -36,6 +36,8 @@ function addDaysIso(iso: string, days: number): string {
 
 export function useDaybookState(identity: Identity | null) {
   const [rows, setRows] = useState<Row[]>([]);
+  const rowsRef = useRef<Row[]>([]);
+  rowsRef.current = rows;
   const [status, setStatus] = useState('');
   const [lastDeleted, setLastDeleted] = useState<{ kind: Kind; id: string; data: Record<string, unknown>; ref: string; label: string } | null>(null);
   const [roles, setRoles] = useState<Record<string, string>>({});
@@ -82,6 +84,8 @@ export function useDaybookState(identity: Identity | null) {
   useEffect(() => {
     if (!identity) return;
     let alive = true;
+    // Einmal je Start: Erinnerungen für kommende Aufgaben nachziehen.
+    void resync(rowsRef.current.filter((r) => r.kind === 'tasks').map((r) => r.data as { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean })).catch(() => undefined);
     const tick = async () => {
       if (!alive) return;
       // Wächter: hängt eine Runde, darf sie den Takt nach 40 s nicht mehr sperren.
