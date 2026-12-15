@@ -273,12 +273,19 @@ export function calendarOf(calendars: Calendar[], id: string): Calendar | undefi
 /** First visible calendar — the default for new manual entries. Read-only
  *  received calendars are skipped: an entry there could never be published. */
 export function defaultCalendarForEntry(calendars: Calendar[]): string {
+  // Ein ausdrücklich privater Kalender hat Vorrang — dort landet der Alltag,
+  // nicht in "Ferien" oder anderen Saisonkalendern.
+  const priv = calendars.find((c) => PRIVATE_NAME.test(c.name) && c.visible && canWriteCalendar(c));
   return (
+    priv?.id ??
     calendars.find((c) => c.visible && canWriteCalendar(c))?.id ??
     calendars.find((c) => c.visible)?.id ??
     DEFAULT_CALENDAR_ID
   );
 }
+
+/** Namen, die als "privat" gelten. */
+const PRIVATE_NAME = /^(privat|private|persönlich|personal)$/i;
 
 /**
  * Name for the calendar an ICS import creates: the file's X-WR-CALNAME, or the
