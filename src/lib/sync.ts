@@ -277,7 +277,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
       lastRev = change.rev ?? lastRev;
       continue;
     }
-    const key = change.stream === 'tasks' || change.stream === 'contacts'
+    const key = change.stream === 'contacts' || (change.stream === 'tasks' && !change.ref)
       ? identity.master
       : await getKey(identity, change.ref || change.id).catch(() => null);
     if (!key) {
@@ -323,8 +323,13 @@ export async function round(identity: Identity): Promise<RoundResult> {
     if ((await foreignIds())[row.id]) continue;
     const known = sent[sentKey(row.kind, row.id)];
     if (known !== undefined && known >= row.updatedAt) continue;
-    const master = row.kind === 'tasks' || row.kind === 'keys' || row.kind === 'contacts';
-    const key = master ? identity.master : await getKey(identity, row.kind === 'calendars' ? row.id : row.ref);
+    // Aufgaben verschlüsseln wie Termine mit dem Kalender-Schlüssel, sobald sie
+    // in einem Kalender liegen — sonst könnten Mitleser sie nicht öffnen.
+    const withCalendarKey =
+      row.kind === 'events' || row.kind === 'calendars' || (row.kind === 'tasks' && Boolean(row.ref));
+    const key = withCalendarKey
+      ? await getKey(identity, row.kind === 'calendars' ? row.id : row.ref)
+      : identity.master;
     if (!key) continue;
     const sealed = await seal(key, row.data);
     (changes[row.kind] ??= []).push({

@@ -181,7 +181,7 @@ export function useDaybookState(identity: Identity | null) {
           subtasks: [] as Subtask[],
           done: Boolean(r.data.done),
           high: Boolean(r.data.high),
-          calendarId: (r.data.calendarId as string | null) ?? null,
+          calendarId: (r.data.calendarId as string | null) ?? (r.ref || null),
           assignee: (r.data.assignee as string | null) ?? null,
           assigneeName: (r.data.assigneeName as string | null) ?? null,
           completedAt: (r.data.completedAt as number | null) ?? null,
@@ -303,6 +303,16 @@ export function useDaybookState(identity: Identity | null) {
       } else {
         await sync.queueTombstone('events', ev.id, ev.ref);
         await db.deleteRow('events', ev.id);
+      }
+    }
+    // Aufgaben wandern mit ihrem Kalender: mitnehmen oder mitlöschen.
+    for (const task of rows.filter((r) => r.kind === 'tasks' && r.ref === id)) {
+      const into = calendars.find((c) => c.id !== id);
+      if (keepEvents && into) {
+        await db.putRow({ ...task, ref: into.id, updatedAt: Date.now(), data: { ...task.data, calendarId: into.id } });
+      } else {
+        await sync.queueTombstone('tasks', task.id, id);
+        await db.deleteRow('tasks', task.id);
       }
     }
     await sync.queueTombstone('calendars', id, id);
@@ -451,7 +461,7 @@ export function useDaybookState(identity: Identity | null) {
     await db.putRow({
       kind: 'tasks',
       id,
-      ref: '',
+      ref: draft.calendarId ?? '',
       updatedAt: Date.now(),
       data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, done: false, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
     });
@@ -463,7 +473,7 @@ export function useDaybookState(identity: Identity | null) {
   async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null }) {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null } });
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null }, ref: draft.calendarId ?? row.ref });
     void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
     if (identity) void sync.round(identity);
@@ -474,7 +484,7 @@ export function useDaybookState(identity: Identity | null) {
     id = typeof id === 'string' ? id : id.id;
     const t = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (t) setLastDeleted({ kind: 'tasks', id, data: t.data, ref: t.ref, label: String((t.data as { title?: string }).title ?? 'Aufgabe') });
-    await sync.queueTombstone('tasks', id, '');
+    await sync.queueTombstone('tasks', id, String(t?.ref ?? ''));
     await db.deleteRow('tasks', id);
     void scheduleReminder(id, null, '');
     await refresh();

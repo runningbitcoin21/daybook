@@ -59,6 +59,15 @@ async function addEvent(calId: string, title: string) {
   return evId;
 }
 
+async function addTask(calId: string, title: string) {
+  const id = crypto.randomUUID();
+  await db.putRow({
+    kind: 'tasks', id, ref: calId, updatedAt: Date.now(),
+    data: { title, notes: '', due: '2026-12-24', done: false, subtasks: [], recurrence: { freq: 'none' }, calendarId: calId },
+  });
+  return id;
+}
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'daybook4it-'));
   store = createStore(join(dir, 'it.sqlite'));
@@ -339,5 +348,36 @@ describe('Robustheit', () => {
     expect(after).toBeGreaterThan(before);
     const again = await sync.round(b);
     expect(again.pulled).toBe(0);
+  });
+});
+
+describe('Aufgaben in geteilten Kalendern', () => {
+  it('Aufgabe des Besitzers erscheint beim Gast und umgekehrt', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await addTask(calId, 'Müll rausbringen');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('noch ein anderes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    expect((await db.allRows('tasks')).map((t) => t.data.title)).toEqual(['Müll rausbringen']);
+
+    await addTask(calId, 'Vom Gast erledigt');
+    await sync.round(guest);
+
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    expect((await db.allRows('tasks')).map((t) => t.data.title).sort()).toEqual([
+      'Müll rausbringen',
+      'Vom Gast erledigt',
+    ]);
   });
 });
