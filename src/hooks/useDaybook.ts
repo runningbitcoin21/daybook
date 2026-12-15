@@ -542,9 +542,9 @@ export function useDaybookState(identity: Identity | null) {
       await db.putRow({
         kind: 'tasks',
         id: crypto.randomUUID(),
-        ref: '',
+        ref: row.ref,
         updatedAt: Date.now(),
-        data: { title: data.title, notes: data.notes, due: next, done: false, recurrence: data.recurrence, position: tasks.length },
+        data: { title: data.title, notes: data.notes, due: next, done: false, recurrence: data.recurrence, position: tasks.length, calendarId: row.ref || null },
       });
     }
     await refresh();

@@ -9,21 +9,22 @@ const SENT = 'sent';
 const TOMBS = 'tombs';
 const FOREIGN = 'foreign';
 
-async function foreignIds(): Promise<Record<string, true>> {
-  return (await getMeta<Record<string, true>>(FOREIGN)) ?? {};
+/** Fremde Zeilen mit Zeitpunkt der Übernahme (Wert = ms). */
+async function foreignIds(): Promise<Record<string, number>> {
+  return (await getMeta<Record<string, number>>(FOREIGN)) ?? {};
 }
 
 /** (bleibt für Einzelfälle, siehe enqueueForeign) */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 async function markForeign(id: string): Promise<void> {
-  await setMeta(FOREIGN, { ...(await foreignIds()), [id]: true });
+  await setMeta(FOREIGN, { ...(await foreignIds()), [id]: Date.now() });
 }
 
-let foreignDirty: Record<string, true> | null = null;
+let foreignDirty: Record<string, number> | null = null;
 
 function enqueueForeign(id: string): void {
   foreignDirty ??= {};
-  foreignDirty[id] = true;
+  foreignDirty[id] = Date.now();
 }
 
 async function flushForeign(): Promise<void> {
@@ -320,7 +321,10 @@ export async function round(identity: Identity): Promise<RoundResult> {
   for (const row of await allRows()) {
     if (tombIds.has(`${row.kind}:${row.id}`)) continue;
     // Empfangene Kopien gehören dem fremden Konto — nicht doppelt senden.
-    if ((await foreignIds())[row.id]) continue;
+    // Wurde die Kopie danach geändert (abhaken, umbenennen), muss sie hoch.
+    const foreignAt = (await foreignIds())[row.id];
+    // Alte Marken (noch `true`) blockieren nichts — einmal neu senden ist harmlos.
+    if (typeof foreignAt === 'number' && foreignAt >= row.updatedAt) continue;
     const known = sent[sentKey(row.kind, row.id)];
     if (known !== undefined && known >= row.updatedAt) continue;
     // Aufgaben verschlüsseln wie Termine mit dem Kalender-Schlüssel, sobald sie

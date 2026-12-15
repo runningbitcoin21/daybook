@@ -380,4 +380,31 @@ describe('Aufgaben in geteilten Kalendern', () => {
       'Vom Gast erledigt',
     ]);
   });
+
+  it('Abhaken beim Gast kommt beim Besitzer an', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    const taskId = await addTask(calId, 'Müll rausbringen');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('wieder ein anderes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+
+    const row = (await db.allRows('tasks')).find((t) => t.id === taskId)!;
+    expect(row).toBeTruthy();
+    await db.putRow({ ...row, updatedAt: Date.now() + 5, data: { ...row.data, done: true } });
+    await sync.round(guest);
+
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    expect((await db.allRows('tasks')).find((t) => t.id === taskId)?.data.done).toBe(true);
+  });
 });
