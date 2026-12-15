@@ -113,8 +113,10 @@ export function useDaybookState(identity: Identity | null) {
         const res = await sync.round(identity);
         sync.report('round', { pulled: res.pulled, pushed: res.pushed, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
         const joined = await sync.joinedShares().catch(() => []);
-        if (joined.length) await sync.pullForeign(identity, joined);
-        await refresh();
+        let foreign = 0;
+        if (joined.length) foreign = await sync.pullForeign(identity, joined);
+        // Nur neu zeichnen, wenn sich wirklich etwas geändert hat.
+        if (res.pulled || res.pushed || foreign) await refresh();
         setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Fehler';

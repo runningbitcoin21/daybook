@@ -446,6 +446,9 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
   const pending = new Set(
     ((await getMeta<{ kind: Kind; id: string }[]>(TOMBS)) ?? []).map((t) => `${t.kind}:${t.id}`),
   );
+  // Alle lokalen Zeilen EINMAL laden — nicht pro geteiltem Kalender erneut.
+  const shared = new Map<string, Row>();
+  for (const row of await allRows()) shared.set(`${row.kind}:${row.id}`, row);
   for (const link of joined) {
     // Rolle merken (für „darf schreiben" in der Oberfläche).
     if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) await setMeta(`role:${link.stream}`, link.role);
@@ -466,9 +469,8 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       'GET',
       `/pull?cursor=${since}&ref=${link.stream}&owner=${link.owner}`,
     );
-    // Lokale Zeilen dieses Laufs einmal laden statt pro Änderung.
-    const cache = new Map<string, Row>();
-    for (const row of await allRows()) cache.set(`${row.kind}:${row.id}`, row);
+    // Lokale Zeilen aus dem gemeinsamen Schnappschuss (spart einen Vollscan).
+    const cache = shared;
     const puts: Row[] = [];
     const flush = async (force = false) => {
       if (!force && puts.length < 200) return;

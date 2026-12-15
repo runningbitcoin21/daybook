@@ -48,6 +48,8 @@ export async function subscribe(): Promise<string | null> {
   const auth = json.keys?.auth || toB64(sub.getKey('auth'));
   if (!p256dh || !auth) return 'Das Gerät liefert keine Push-Schlüssel.';
   await call('POST', '/push/sub', { endpoint, p256dh, auth });
+  // Frisches Abo: Erinnerungen werden gleich neu hinterlegt.
+  localStorage.removeItem('daybook4:reminders');
   return null;
 }
 
@@ -93,11 +95,14 @@ export async function testNotification(): Promise<boolean> {
  */
 export async function resync(tasks: { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean }[]): Promise<void> {
   if (!(await active())) return;
-  for (const task of tasks) {
-    if (task.done) continue;
-    const at = dueStamp(task.due, task.dueTime);
-    if (at && at > Date.now()) await scheduleReminder(task.id, at, task.title);
-  }
+  const due = tasks
+    .filter((t) => !t.done)
+    .map((t) => ({ id: t.id, title: t.title, at: dueStamp(t.due, t.dueTime) }))
+    .filter((t): t is { id: string; title: string; at: number } => Boolean(t.at) && (t.at as number) > Date.now());
+  const signature = due.map((t) => `${t.id}@${t.at}`).join('|');
+  if (localStorage.getItem('daybook4:reminders') === signature) return;
+  for (const t of due) await scheduleReminder(t.id, t.at, t.title);
+  localStorage.setItem('daybook4:reminders', signature);
 }
 
 /** Erinnerung für eine Aufgabe setzen oder löschen (at = null). */
