@@ -81,6 +81,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [showAllDevices, setShowAllDevices] = useState(false);
   const [notifyOn, setNotifyOn] = useState(false);
   const refreshDevices = () => {
     void listDevices().then(setDevices).catch(() => setDevices([]));
@@ -810,12 +811,17 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                       </dd>
                     </div>
                   </dl>
+                  <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Gerät oder Person?
+                  </h3>
                   <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
-                    <p className="font-medium">Gerät oder Person?</p>
                     <p className="text-muted-foreground">
                       Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase, dann Kalender per Code dazuholen.
                     </p>
                   </div>
+                  <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Daten
+                  </h3>
                   <div className="flex flex-wrap gap-1">
                     <Button variant="outline" size="sm" onClick={() => void daybook.syncNow()}>Jetzt abgleichen</Button>
                     <Button variant="outline" size="sm" onClick={() => void daybook.refetchAll()}>Alles neu holen</Button>
@@ -846,8 +852,15 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     >
                       Leere Konten aufräumen
                     </Button>
+                  </div>
+                  <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Sicherheit
+                  </h3>
+                  <div className="flex flex-wrap gap-1">
                     <Button variant="outline" size="sm" onClick={onLogout}>Sperren</Button>
-                    <Button variant="ghost" size="sm" onClick={onClearDevice}>Gerät leeren</Button>
+                    <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-300" onClick={onClearDevice}>
+                      Gerät leeren
+                    </Button>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
                     „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät. „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
@@ -911,7 +924,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                     Geräte in dieser Liste entsperren ohne Passphrase. Ein verlorenes Gerät hier entfernen.
                   </p>
                   <ul className="space-y-1">
-                    {devices.map((device) => (
+                    {devices.slice(0, showAllDevices ? devices.length : 4).map((device) => (
                       <li key={device.id} className="flex items-center justify-between gap-2 text-xs">
                         <span>
                           {device.name}
@@ -935,6 +948,15 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                       <li className="text-xs text-muted-foreground">Keine hinterlegt.</li>
                     ) : null}
                   </ul>
+                  {devices.length > 4 ? (
+                    <button
+                      type="button"
+                      className="text-[11px] text-muted-foreground underline decoration-dotted"
+                      onClick={() => setShowAllDevices((v) => !v)}
+                    >
+                      {showAllDevices ? 'weniger anzeigen' : `alle anzeigen (${devices.length})`}
+                    </button>
+                  ) : null}
                 </section>
               </div>
             </div>
