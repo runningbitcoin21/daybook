@@ -102,6 +102,7 @@ export function useDaybookState(identity: Identity | null) {
     }, 30_000);
     // Einmal je Start: Erinnerungen für kommende Aufgaben nachziehen.
     void resync(rowsRef.current.filter((r) => r.kind === 'tasks').map((r) => r.data as { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean })).catch(() => undefined);
+    let firstTick = true;
     const tick = async () => {
       if (!alive) return;
       // Wächter: hängt eine Runde, darf sie den Takt nach 40 s nicht mehr sperren.
@@ -115,8 +116,12 @@ export function useDaybookState(identity: Identity | null) {
         const joined = await sync.joinedShares().catch(() => []);
         let foreign = 0;
         if (joined.length) foreign = await sync.pullForeign(identity, joined);
-        // Nur neu zeichnen, wenn sich wirklich etwas geändert hat.
-        if (res.pulled || res.pushed || foreign) await refresh();
+        // Nur neu zeichnen, wenn sich wirklich etwas geändert hat — der erste
+        // Lauf zeichnet immer, sonst bliebe die Ansicht nach dem Start leer.
+        if (firstTick || res.pulled || res.pushed || foreign) {
+          firstTick = false;
+          await refresh();
+        }
         setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Fehler';
