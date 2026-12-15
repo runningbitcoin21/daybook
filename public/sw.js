@@ -1,7 +1,7 @@
 // Service Worker: App-Hülle offline verfügbar halten.
 // Regeln: Sync-API immer ans Netz (frische Daten bzw. Fehler), Hülle aus dem
 // Cache, sobald das Netz fehlt. HTML network-first, damit neue Builds ankommen.
-const SHELL = 'daybook-shell-v1';
+const SHELL = 'daybook-shell-v2';
 const SHELL_FILES = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -67,6 +67,7 @@ self.addEventListener('fetch', (e) => {
 
 // Erinnerungen: Push zeigt eine Meldung, Tippen öffnet die App.
 self.addEventListener('push', (event) => {
+  void caches.open('push-log').then((c) => c.put('/push-hit', new Response(String(Date.now()))));
   let data = { title: 'Aufgabe fällig', body: '' };
   try {
     data = event.data ? event.data.json() : data;

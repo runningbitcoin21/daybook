@@ -84,6 +84,22 @@ export function useDaybookState(identity: Identity | null) {
   useEffect(() => {
     if (!identity) return;
     let alive = true;
+    // Rückfall: solange die App offen ist, fällige Aufgaben selbst melden.
+    const seen = new Set<string>();
+    const localTimer = window.setInterval(() => {
+      for (const row of rowsRef.current) {
+        if (row.kind !== 'tasks') continue;
+        const t = row.data as { title: string; due: string | null; dueTime?: string | null; done: boolean };
+        if (t.done || seen.has(row.id)) continue;
+        const at = dueStamp(t.due, t.dueTime);
+        if (!at || at > Date.now() || Date.now() - at > 120_000) continue;
+        seen.add(row.id);
+        void (async () => {
+          const reg = await navigator.serviceWorker.getRegistration();
+          await reg?.showNotification('Aufgabe fällig', { body: t.title, icon: '/icon-192.png', tag: row.id });
+        })();
+      }
+    }, 30_000);
     // Einmal je Start: Erinnerungen für kommende Aufgaben nachziehen.
     void resync(rowsRef.current.filter((r) => r.kind === 'tasks').map((r) => r.data as { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean })).catch(() => undefined);
     const tick = async () => {
@@ -118,6 +134,7 @@ export function useDaybookState(identity: Identity | null) {
     document.addEventListener('visibilitychange', onVis);
     return () => {
       alive = false;
+      window.clearInterval(localTimer);
       window.clearTimeout(kick);
       window.clearInterval(timer);
       stopWatch();

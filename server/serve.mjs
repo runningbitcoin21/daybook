@@ -201,6 +201,7 @@ export function createApp({ user, pass, secret, dist = DIST }) {
             await webpush.sendNotification(
               { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
               JSON.stringify({ title: 'Aufgabe fällig', body: reminder.title, id: reminder.id }),
+              { TTL: 3600, urgency: 'high' },
             );
             console.log(`daybook: Push raus (${reminder.title})`);
           } catch (err) {
