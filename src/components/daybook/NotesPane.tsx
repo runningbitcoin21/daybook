@@ -1098,7 +1098,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               </Button>
             </div>
           )}
-          <div className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-background/40 p-1" role="toolbar" aria-label="Formatierung">
+          <div className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] md:static md:inset-auto md:z-auto" role="toolbar" aria-label="Formatierung">
             {(
               [
                 { key: 'bold', label: 'Fett', icon: Bold },
