@@ -10,6 +10,7 @@ import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
 import type { RichApi } from './NoteRichEditor';
 import { TagPicker } from './TagPicker';
+import { keyboardCovered } from '@/lib/keyboard';
 
 const NoteRichEditor = lazy(() => import('./NoteRichEditor'));
 
@@ -800,6 +801,8 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [body, setBody] = useState(note.body);
   const [tags, setTags] = useState<string[]>(note.tags);
   const [linkOpen, setLinkOpen] = useState(false);
+  /** Von der Bildschirmtastatur verdeckte Höhe; die Leiste rückt darüber. */
+  const [keyboardInset, setKeyboardInset] = useState(0);
   const [linkUrl, setLinkUrl] = useState('');
   const richApi = useRef<RichApi | null>(null);
   const initialBody = useRef(note.body);
@@ -812,6 +815,22 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [pendingCalendar, setPendingCalendar] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   const first = useRef(true);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      if (window.innerWidth >= 768) return setKeyboardInset(0);
+      setKeyboardInset(keyboardCovered(window.innerHeight, vv));
+    };
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    update();
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, []);
   const latest = useRef({ title, body, tags });
   const updateRef = useRef(onUpdate);
   useEffect(() => {
@@ -1098,7 +1117,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               </Button>
             </div>
           )}
-          <div className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] md:static md:inset-auto md:z-auto" role="toolbar" aria-label="Formatierung">
+          <div className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] md:static md:inset-auto md:z-auto" style={keyboardInset ? { bottom: keyboardInset + 8 } : undefined} role="toolbar" aria-label="Formatierung">
             {(
               [
                 { key: 'bold', label: 'Fett', icon: Bold },
