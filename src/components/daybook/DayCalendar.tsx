@@ -98,12 +98,14 @@ export function DayCalendar({
       >
         <span
           data-testid="week-number"
-          className="flex flex-col items-center gap-1 text-muted-foreground/70"
+          className="flex flex-col items-center gap-1 py-1 text-muted-foreground/70"
         >
-          <span aria-hidden="true" className="flex h-[10px] items-center text-[10px] font-medium leading-none tabular-nums">
+          <span aria-hidden="true" className="text-[10px] font-medium uppercase tracking-wider">
+            KW
+          </span>
+          <span aria-hidden="true" className="flex size-7 items-center justify-center text-[11px] font-medium tabular-nums">
             {isoWeekNumber(weekStart)}
           </span>
-          <span aria-hidden="true" className="size-7" />
           <span aria-hidden="true" className="h-1 w-1 opacity-0" />
           <span className="sr-only">{`Kalenderwoche ${isoWeekNumber(weekStart)}`}</span>
         </span>
