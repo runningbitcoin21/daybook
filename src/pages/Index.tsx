@@ -763,6 +763,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onRemove={daybook.removeNote}
                   onTogglePin={daybook.toggleNotePinned}
                   onToggleCheckbox={daybook.toggleNoteCheckbox}
+                  onRenameTag={daybook.renameTag}
+                  onDeleteTag={daybook.deleteTag}
                 />
               </div>
 

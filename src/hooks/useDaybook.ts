@@ -15,6 +15,7 @@ import { nextDue } from '@/lib/recurrence';
 import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
 import { cleanTags, toggleCheckbox, type Note, type NoteDraft } from '@/lib/notes';
+import { hasTagInBody, replaceTagInBody } from '@/lib/tagOps';
 
 export interface CalendarDraftShape {
   name: string;
@@ -613,6 +614,42 @@ export function useDaybookState(identity: Identity | null) {
     return newId;
   }
 
+  /** Tag überall umbenennen (Tag-Liste + #tag im Text). */
+  async function renameTag(from: string, to: string): Promise<void> {
+    const oldTag = cleanTags([from])[0];
+    const newTag = cleanTags([to])[0];
+    if (!oldTag || !newTag || oldTag === newTag) return;
+    const now = Date.now();
+    for (const row of rows.filter((r) => r.kind === 'notes')) {
+      const tags = cleanTags(Array.isArray(row.data.tags) ? (row.data.tags as string[]) : []);
+      const body = String(row.data.body ?? '');
+      const hasTag = tags.includes(oldTag);
+      if (!hasTag && !hasTagInBody(body, oldTag)) continue;
+      const nextTags = cleanTags(tags.map((t) => (t === oldTag ? newTag : t)).concat(hasTag ? [newTag] : []));
+      const nextBody = replaceTagInBody(body, oldTag, newTag);
+      await db.putRow({ ...row, updatedAt: now, data: { ...row.data, tags: nextTags, body: nextBody } });
+    }
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  /** Tag überall löschen: aus allen Tag-Listen und als #tag im Text entfernen. */
+  async function deleteTag(tag: string): Promise<void> {
+    const target = cleanTags([tag])[0];
+    if (!target) return;
+    const now = Date.now();
+    for (const row of rows.filter((r) => r.kind === 'notes')) {
+      const tags = cleanTags(Array.isArray(row.data.tags) ? (row.data.tags as string[]) : []);
+      const body = String(row.data.body ?? '');
+      if (!tags.includes(target) && !hasTagInBody(body, target)) continue;
+      const nextTags = tags.filter((t) => t !== target);
+      const nextBody = replaceTagInBody(body, target, null);
+      await db.putRow({ ...row, updatedAt: now, data: { ...row.data, tags: nextTags, body: nextBody } });
+    }
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
   async function removeNote(idOrNote: string | Note) {
     haptic(12);
     const id = typeof idOrNote === 'string' ? idOrNote : idOrNote.id;
@@ -853,6 +890,8 @@ export function useDaybookState(identity: Identity | null) {
     addNote,
     updateNote,
     moveNote,
+    renameTag,
+    deleteTag,
     removeNote,
     toggleNotePinned,
     toggleNoteCheckbox,

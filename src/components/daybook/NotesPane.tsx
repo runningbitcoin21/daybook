@@ -1,7 +1,7 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Check, ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
+import { Archive, Bookmark, Check, ChevronDown, ChevronLeft, Download, Eye, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
@@ -35,7 +35,7 @@ interface SavedView {
   query: string;
   tags: string[];
   calFilter: string;
-  period: 'any' | 'today' | '7' | '30';
+  period: 'any' | '7' | '30';
   untagged: boolean;
   pinnedOnly: boolean;
   sort: SortKey;
@@ -69,6 +69,8 @@ export interface NotesPaneProps {
   onRemove: (note: Note) => Promise<void>;
   onTogglePin: (id: string) => Promise<void>;
   onToggleCheckbox: (id: string, index: number) => Promise<void>;
+  onRenameTag?: (from: string, to: string) => Promise<void>;
+  onDeleteTag?: (tag: string) => Promise<void>;
 }
 
 /** Vorschau: erste Textzeilen ohne Markdown-Zeichen. */
@@ -86,14 +88,29 @@ function shortDate(ms: number): string {
   return new Date(ms).toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], onRestore, onPurge, onAdd, onUpdate, onMoveNote, onRemove, onTogglePin, onToggleCheckbox }: NotesPaneProps) {
+export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], onRestore, onPurge, onAdd, onUpdate, onMoveNote, onRemove, onTogglePin, onToggleCheckbox, onRenameTag, onDeleteTag }: NotesPaneProps) {
   const [query, setQuery] = useState('');
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [sort, setSort] = useState<SortKey>(() => {
     const saved = localStorage.getItem(SORT_KEY) as SortKey | null;
     return saved && SORTS.some((x) => x.key === saved) ? saved : 'updated-desc';
   });
-  const [period, setPeriod] = useState<'any' | 'today' | '7' | '30'>('any');
+  const [period, setPeriod] = useState<'any' | '7' | '30'>('any');
+  const [openMenu, setOpenMenu] = useState<'tags' | 'period' | 'cal' | 'more' | null>(null);
+  const menuAreaRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      if (menuAreaRef.current && !menuAreaRef.current.contains(e.target as Node)) setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
+  }, [openMenu]);
   const [untagged, setUntagged] = useState(false);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -145,16 +162,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       for (const tag of allTags(note.tags, note.body)) map.set(tag, (map.get(tag) ?? 0) + 1);
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [notes]);
-
-  // Kalender, in denen Notizen liegen (für Label und Filter).
-  const calCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const note of notes) {
-      const key = note.calendarId ?? '';
-      map.set(key, (map.get(key) ?? 0) + 1);
-    }
-    return map;
   }, [notes]);
 
   const parsed = useMemo(() => parseSearch(query), [query]);
@@ -299,7 +306,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     setQuery(v.query);
     setActiveTags(v.tags);
     setCalFilter(v.calFilter);
-    setPeriod(v.period);
+    setPeriod(v.period === '7' || v.period === '30' ? v.period : 'any');
     setUntagged(v.untagged);
     setPinnedOnly(v.pinnedOnly);
     changeSort(v.sort);
@@ -313,6 +320,23 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
   }
 
+  function renameTagPrompt(tag: string) {
+    const next = window.prompt(`Tag #${tag} umbenennen in:`, tag);
+    if (next === null) return;
+    const target = cleanTag(next);
+    if (!target || target === tag) return;
+    void onRenameTag?.(tag, target);
+    setActiveTags((prev) => prev.map((t) => (t === tag ? target : t)));
+    setOpenMenu(null);
+  }
+
+  function deleteTagPrompt(tag: string) {
+    if (!window.confirm(`Tag #${tag} überall löschen? Er wird von allen Notizen entfernt.`)) return;
+    void onDeleteTag?.(tag);
+    setActiveTags((prev) => prev.filter((t) => t !== tag));
+    setOpenMenu(null);
+  }
+
   function deleteView(id: string) {
     const next = views.filter((v) => v.id !== id);
     setViews(next);
@@ -320,22 +344,20 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" ref={menuAreaRef}>
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold tracking-tight">Notizen</h2>
-        <div className="flex items-center gap-1">
-          <select
-            value={sort}
-            onChange={(e) => changeSort(e.target.value as SortKey)}
-            aria-label="Notizen sortieren"
-            className="h-8 rounded-lg border border-border/60 bg-background px-1.5 text-xs text-muted-foreground"
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'more' ? null : 'more')}
+            aria-label="Menü"
+            aria-haspopup="menu"
+            aria-expanded={openMenu === 'more'}
+            className="inline-flex size-9 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            {SORTS.map((o) => (
-              <option key={o.key} value={o.key}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            <MoreHorizontal className="size-4" aria-hidden="true" />
+          </button>
           <input
             ref={fileRef}
             type="file"
@@ -344,21 +366,98 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
             className="hidden"
             onChange={(e) => void importFiles(e.target.files)}
           />
-          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => fileRef.current?.click()} disabled={busy} aria-label="Notizen importieren">
-            <Upload className="size-4" aria-hidden="true" />
-            Import
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2 text-xs"
-            onClick={() => void exportNotes(hasFilter ? filtered : notes, hasFilter ? 'notizen-auswahl' : 'notizen')}
-            disabled={busy || (hasFilter ? filtered.length === 0 : notes.length === 0)}
-            aria-label="Notizen exportieren"
-          >
-            <Download className="size-4" aria-hidden="true" />
-            Export
-          </Button>
+          {openMenu === 'more' && (
+            <div
+              role="menu"
+              aria-label="Notizen-Menü"
+              className="absolute right-0 top-full z-40 mt-1 w-64 rounded-xl border border-border bg-popover p-1 shadow-lg"
+            >
+              <p className="px-2 pb-1 pt-1.5 text-[10px] uppercase tracking-wider text-muted-foreground/70">Sortieren</p>
+              {SORTS.map((o) => (
+                <button
+                  key={o.key}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={sort === o.key}
+                  onClick={() => changeSort(o.key)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Check className={'size-3.5 ' + (sort === o.key ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
+                  {o.label}
+                </button>
+              ))}
+              <div className="my-1 border-t border-border/60" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenu(null);
+                  fileRef.current?.click();
+                }}
+                disabled={busy}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:opacity-50"
+              >
+                <Upload className="size-3.5" aria-hidden="true" />
+                Importieren
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenu(null);
+                  void exportNotes(hasFilter ? filtered : notes, hasFilter ? 'notizen-auswahl' : 'notizen');
+                }}
+                disabled={busy || (hasFilter ? filtered.length === 0 : notes.length === 0)}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:opacity-50"
+              >
+                <Download className="size-3.5" aria-hidden="true" />
+                Exportieren{hasFilter ? ' (Auswahl)' : ''}
+              </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={showArchived}
+                onClick={() => {
+                  setShowArchived((v) => !v);
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+              >
+                <Archive className="size-3.5" aria-hidden="true" />
+                Archiv anzeigen{archivedCount ? ` (${archivedCount})` : ''}
+              </button>
+              {hasFilter && (
+                <>
+                  <div className="my-1 border-t border-border/60" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      saveView();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-primary hover:bg-muted"
+                  >
+                    <Bookmark className="size-3.5" aria-hidden="true" />
+                    Als Ansicht speichern
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      resetFilters();
+                      setShowArchived(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-muted-foreground hover:bg-muted"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                    Filter zurücksetzen
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -373,170 +472,212 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
         />
       </div>
 
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Weitere Filter">
-        {(['any', 'today', '7', '30'] as const).map((v) => (
+      <div className="flex items-center gap-1.5">
+        <div className="relative">
           <button
-            key={v}
             type="button"
-            onClick={() => setPeriod(v)}
-            aria-pressed={period === v}
+            onClick={() => setOpenMenu(openMenu === 'tags' ? null : 'tags')}
+            aria-haspopup="true"
+            aria-expanded={openMenu === 'tags'}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-border/60 px-2.5 text-xs text-muted-foreground hover:bg-muted"
+          >
+            Tags
+            <ChevronDown className="size-3.5" aria-hidden="true" />
+          </button>
+          {openMenu === 'tags' && (
+            <div className="absolute left-0 top-full z-40 mt-1 w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
+              <ul className="max-h-64 overflow-y-auto" aria-label="Nach Tag filtern">
+                {tagCounts.length === 0 && <li className="px-2 py-2 text-xs text-muted-foreground">Noch keine Tags.</li>}
+                {tagCounts.map(([tag]) => {
+                  const on = activeTags.includes(tag);
+                  return (
+                    <li key={tag} className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={on}
+                        onClick={() => toggleTag(tag)}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                      >
+                        <span aria-hidden="true" className={'flex size-4 shrink-0 items-center justify-center rounded border ' + (on ? 'border-primary bg-primary text-primary-foreground' : 'border-border')}>
+                          {on && <Check className="size-3" />}
+                        </span>
+                        <span className="truncate">#{tag}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => renameTagPrompt(tag)}
+                        aria-label={`Tag ${tag} umbenennen`}
+                        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <Pencil className="size-3" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteTagPrompt(tag)}
+                        aria-label={`Tag ${tag} löschen`}
+                        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                      >
+                        <Trash2 className="size-3" aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="my-1 border-t border-border/60" />
+              <button
+                type="button"
+                role="option"
+                aria-selected={untagged}
+                onClick={() => setUntagged((v) => !v)}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+              >
+                <span aria-hidden="true" className={'flex size-4 shrink-0 items-center justify-center rounded border ' + (untagged ? 'border-primary bg-primary text-primary-foreground' : 'border-border')}>
+                  {untagged && <Check className="size-3" />}
+                </span>
+                Ohne Tag
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'period' ? null : 'period')}
+            aria-haspopup="true"
+            aria-expanded={openMenu === 'period'}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-border/60 px-2.5 text-xs text-muted-foreground hover:bg-muted"
+          >
+            Zeitraum
+            <ChevronDown className="size-3.5" aria-hidden="true" />
+          </button>
+          {openMenu === 'period' && (
+            <div className="absolute left-0 top-full z-40 mt-1 w-44 rounded-xl border border-border bg-popover p-1 shadow-lg" role="menu" aria-label="Zeitraum">
+              {(['any', '7', '30'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={period === v}
+                  onClick={() => {
+                    setPeriod(v);
+                    setOpenMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Check className={'size-3.5 ' + (period === v ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
+                  {v === 'any' ? 'Beliebig' : v === '7' ? '7 Tage' : '30 Tage'}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'cal' ? null : 'cal')}
+            aria-haspopup="true"
+            aria-expanded={openMenu === 'cal'}
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-border/60 px-2.5 text-xs text-muted-foreground hover:bg-muted"
+          >
+            Kalender
+            <ChevronDown className="size-3.5" aria-hidden="true" />
+          </button>
+          {openMenu === 'cal' && (
+            <div className="absolute left-0 top-full z-40 mt-1 w-48 rounded-xl border border-border bg-popover p-1 shadow-lg" role="menu" aria-label="Kalender">
+              {[{ id: 'all', label: 'Alle' }, { id: '', label: 'Nur ich' }, ...calendars.map((c) => ({ id: c.id, label: c.name }))].map(
+                (o) => (
+                  <button
+                    key={o.id || 'private'}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={calFilter === o.id}
+                    onClick={() => {
+                      setCalFilter(o.id);
+                      setOpenMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                  >
+                    <Check className={'size-3.5 ' + (calFilter === o.id ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
+                    <span className="truncate">{o.label}</span>
+                  </button>
+                ),
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPinnedOnly((v) => !v)}
+            aria-pressed={pinnedOnly}
+            aria-label="Nur angeheftet"
+            title="Nur angeheftet"
             className={
-              'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
-              (period === v ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+              'inline-flex size-9 items-center justify-center rounded-lg border transition-colors ' +
+              (pinnedOnly ? 'border-primary/50 bg-primary/10 text-primary' : 'border-transparent text-muted-foreground/70 hover:bg-muted hover:text-foreground')
             }
           >
-            {v === 'any' ? 'Beliebig' : v === 'today' ? 'Heute geändert' : v === '7' ? '7 Tage' : '30 Tage'}
+            <Pin className="size-4" aria-hidden="true" />
           </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setUntagged((v) => !v)}
-          aria-pressed={untagged}
-          className={
-            'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
-            (untagged ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
-          }
-        >
-          Ohne Tag
-        </button>
-        <button
-          type="button"
-          onClick={() => setPinnedOnly((v) => !v)}
-          aria-pressed={pinnedOnly}
-          className={
-            'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
-            (pinnedOnly ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
-          }
-        >
-          Nur angeheftet
-        </button>
-        {(archivedCount > 0 || showArchived) && (
           <button
             type="button"
             onClick={() => setShowArchived((v) => !v)}
             aria-pressed={showArchived}
+            aria-label="Archiv anzeigen"
+            title="Archiv anzeigen"
             className={
-              'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
-              (showArchived ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+              'inline-flex size-9 items-center justify-center rounded-lg border transition-colors ' +
+              (showArchived ? 'border-primary/50 bg-primary/10 text-primary' : 'border-transparent text-muted-foreground/70 hover:bg-muted hover:text-foreground')
             }
           >
-            Archiv
-            <span className="text-[10px] opacity-70">{archivedCount}</span>
+            <Archive className="size-4" aria-hidden="true" />
           </button>
-        )}
-        {(hasFilter || showArchived) && (
-          <button
-            type="button"
-            onClick={() => {
-              resetFilters();
-              setShowArchived(false);
-            }}
-            className="inline-flex h-8 items-center rounded-full px-2 text-xs text-muted-foreground underline"
-          >
-            Zurücksetzen
-          </button>
-        )}
-        {hasFilter && (
-          <button
-            type="button"
-            onClick={saveView}
-            className="inline-flex h-8 items-center rounded-full px-2 text-xs text-primary underline"
-            aria-label="Filter als Ansicht speichern"
-          >
-            Als Ansicht speichern
-          </button>
-        )}
+        </div>
       </div>
+
+      {(period !== 'any' || activeTags.length > 0 || calFilter !== 'all' || untagged || pinnedOnly || showArchived) && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Aktive Filter">
+          {period !== 'any' && (
+            <ActiveChip label={period === '7' ? '7 Tage' : '30 Tage'} onRemove={() => setPeriod('any')} />
+          )}
+          {activeTags.map((tag) => (
+            <ActiveChip key={tag} label={`#${tag}`} onRemove={() => toggleTag(tag)} />
+          ))}
+          {calFilter !== 'all' && (
+            <ActiveChip label={calFilter === '' ? 'Nur ich' : calName(calFilter) || 'Kalender'} onRemove={() => setCalFilter('all')} />
+          )}
+          {untagged && <ActiveChip label="Ohne Tag" onRemove={() => setUntagged(false)} />}
+          {pinnedOnly && <ActiveChip label="Nur angeheftet" onRemove={() => setPinnedOnly(false)} />}
+          {showArchived && <ActiveChip label="Archiv" onRemove={() => setShowArchived(false)} />}
+        </div>
+      )}
 
       {views.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Gespeicherte Ansichten">
           {views.map((v) => (
             <span key={v.id} className="inline-flex items-center rounded-full border border-border/60 bg-muted/40">
-              <button type="button" onClick={() => applyView(v)} className="inline-flex h-8 items-center px-2.5 text-xs hover:text-foreground" aria-label={`Ansicht ${v.name} anwenden`}>
+              <button
+                type="button"
+                onClick={() => applyView(v)}
+                className="inline-flex h-8 items-center px-2.5 text-xs hover:text-foreground"
+                aria-label={`Ansicht ${v.name} anwenden`}
+              >
                 {v.name}
               </button>
-              <button type="button" onClick={() => deleteView(v.id)} aria-label={`Ansicht ${v.name} löschen`} className="pr-2 text-muted-foreground hover:text-foreground">
+              <button
+                type="button"
+                onClick={() => deleteView(v.id)}
+                aria-label={`Ansicht ${v.name} löschen`}
+                className="pr-2 text-muted-foreground hover:text-foreground"
+              >
                 ×
               </button>
             </span>
           ))}
-        </div>
-      )}
-
-      {tagCounts.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tags">
-          {tagCounts.map(([tag, count]) => {
-            const on = activeTags.includes(tag);
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => toggleTag(tag)}
-                aria-pressed={on}
-                className={
-                  'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
-                  (on
-                    ? 'border-primary/60 bg-primary/15 text-primary'
-                    : 'border-border/60 text-muted-foreground hover:bg-muted')
-                }
-              >
-                #{tag}
-                <span className="text-[10px] opacity-70">{count}</span>
-              </button>
-            );
-          })}
-          {activeTags.length > 0 && (
-            <button type="button" onClick={() => setActiveTags([])} className="inline-flex h-8 items-center rounded-full px-2 text-xs text-muted-foreground underline">
-              Filter weg
-            </button>
-          )}
-        </div>
-      )}
-
-      {(calCounts.size > 0 && (calCounts.has('') || calCounts.size > 1 || !calCounts.has(''))) && calendars.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Kalender-Filter">
-          <button
-            type="button"
-            onClick={() => setCalFilter('all')}
-            aria-pressed={calFilter === 'all'}
-            className={
-              'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
-              (calFilter === 'all' ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
-            }
-          >
-            Alle
-          </button>
-          {calCounts.has('') && (
-            <button
-              type="button"
-              onClick={() => setCalFilter('')}
-              aria-pressed={calFilter === ''}
-              className={
-                'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
-                (calFilter === '' ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
-              }
-            >
-              Nur ich
-              <span className="text-[10px] opacity-70">{calCounts.get('')}</span>
-            </button>
-          )}
-          {[...calCounts.entries()]
-            .filter(([id]) => id !== '')
-            .map(([id, count]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setCalFilter(id)}
-                aria-pressed={calFilter === id}
-                className={
-                  'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
-                  (calFilter === id ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
-                }
-              >
-                {calName(id) || 'Kalender'}
-                <span className="text-[10px] opacity-70">{count}</span>
-              </button>
-            ))}
         </div>
       )}
 
@@ -1070,5 +1211,16 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
         </>
       )}
     </section>
+  );
+}
+
+function ActiveChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="inline-flex h-7 items-center gap-1 rounded-full bg-primary/10 pl-2.5 pr-1 text-xs text-primary">
+      {label}
+      <button type="button" onClick={onRemove} aria-label={`Filter ${label} entfernen`} className="rounded-full p-0.5 hover:bg-primary/20">
+        <X className="size-3" aria-hidden="true" />
+      </button>
+    </span>
   );
 }
