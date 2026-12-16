@@ -1,7 +1,7 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
+import { Archive, Check, ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
@@ -657,8 +657,10 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [title, setTitle] = useState(note.title);
   const [body, setBody] = useState(note.body);
   const [tags, setTags] = useState<string[]>(note.tags);
-  const [tagInput, setTagInput] = useState('');
-  const [tagFocus, setTagFocus] = useState(false);
+  const [tagOpen, setTagOpen] = useState(false);
+  const [newTagMode, setNewTagMode] = useState(false);
+  const [newTagText, setNewTagText] = useState('');
+  const tagMenuRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [html, setHtml] = useState('');
   const [saved, setSaved] = useState<'idle' | 'dirty' | 'saved'>('idle');
@@ -722,29 +724,31 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     onClose();
   }
 
-  function addTag(raw: string) {
-    const tag = cleanTag(raw);
+  function createNewTag() {
+    const tag = cleanTag(newTagText);
     if (!tag) return;
     setTags((prev) => cleanTags([...prev, tag]));
-    setTagInput('');
+    setNewTagText('');
+    setNewTagMode(false);
+    setTagOpen(false);
   }
 
-  function onTagKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Enter' || e.key === ',' || e.key === ' ') {
-      if (tagInput.trim()) {
-        e.preventDefault();
-        addTag(tagInput);
+  // Dropdown schließen, wenn außerhalb geklickt wird.
+  useEffect(() => {
+    if (!tagOpen) return;
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      if (tagMenuRef.current && !tagMenuRef.current.contains(e.target as Node)) {
+        setTagOpen(false);
+        setNewTagMode(false);
       }
-    } else if (e.key === 'Backspace' && !tagInput && tags.length) {
-      setTags(tags.slice(0, -1));
-    }
-  }
-
-  const typedTag = cleanTag(tagInput);
-  const availableTags = allTags
-    .filter((t) => !tags.includes(t) && (!typedTag || t.includes(typedTag)))
-    .slice(0, 20);
-  const isNewTag = Boolean(typedTag) && !allTags.includes(typedTag) && !tags.includes(typedTag);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
+  }, [tagOpen]);
 
   const canDelete = !note.createdBy || !accountId || note.createdBy === accountId;
 
@@ -916,54 +920,113 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               Sichtbar für alle, die „{calendars.find((c) => c.id === calendarId)?.name}" sehen.
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {tags.map((tag) => (
-              <span key={tag} className="inline-flex h-7 items-center gap-1 rounded-full bg-muted px-2 text-xs text-muted-foreground">
-                #{tag}
-                <button type="button" onClick={() => setTags(tags.filter((t) => t !== tag))} aria-label={`Tag ${tag} entfernen`} className="ml-0.5 rounded-full hover:text-foreground">
-                  <X className="size-3" aria-hidden="true" />
-                </button>
-              </span>
-            ))}
-            <input
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={onTagKey}
-              onFocus={() => setTagFocus(true)}
-              onBlur={() => window.setTimeout(() => setTagFocus(false), 150)}
-              placeholder="+ Tag"
-              aria-label="Tag hinzufügen"
-              className="h-7 w-28 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-            />
-          </div>
-          {(tagFocus || tagInput.trim()) && (availableTags.length > 0 || isNewTag) && (
-            <div className="space-y-1.5 rounded-xl border border-border/60 bg-background/40 p-2">
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">Tags wählen oder neu anlegen</p>
-              <div className="flex flex-wrap gap-1.5">
-                {availableTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => addTag(tag)}
-                    className="inline-flex h-7 items-center rounded-full border border-border/60 px-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
-                  >
-                    #{tag}
-                  </button>
-                ))}
-                {isNewTag && (
+          <div className="relative" ref={tagMenuRef}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {tags.map((tag) => (
+                <span key={tag} className="inline-flex h-7 items-center gap-1 rounded-full bg-muted px-2 text-xs text-muted-foreground">
+                  #{tag}
                   <button
                     type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => addTag(tagInput)}
-                    className="inline-flex h-7 items-center rounded-full border border-dashed border-primary/60 px-2.5 text-xs text-primary"
+                    onClick={() => setTags(tags.filter((t) => t !== tag))}
+                    aria-label={`Tag ${tag} entfernen`}
+                    className="ml-0.5 rounded-full hover:text-foreground"
                   >
-                    + „{typedTag}" neu
+                    <X className="size-3" aria-hidden="true" />
                   </button>
-                )}
-              </div>
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={() => setTagOpen((v) => !v)}
+                aria-haspopup="listbox"
+                aria-expanded={tagOpen}
+                aria-label="Tags auswählen"
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-border/70 px-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
+              >
+                <Plus className="size-3" aria-hidden="true" />
+                Tags
+              </button>
             </div>
-          )}
+            {tagOpen && (
+              <div
+                role="listbox"
+                aria-multiselectable="true"
+                aria-label="Tags"
+                className="absolute left-0 z-40 mt-1 w-full max-w-sm rounded-xl border border-border bg-popover p-1 shadow-lg"
+              >
+                <div className="border-b border-border/60 p-1">
+                  {!newTagMode ? (
+                    <button
+                      type="button"
+                      onClick={() => setNewTagMode(true)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs font-semibold text-primary hover:bg-muted"
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      NEUER TAG
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        autoFocus
+                        value={newTagText}
+                        onChange={(e) => setNewTagText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            createNewTag();
+                          }
+                          if (e.key === 'Escape') setNewTagMode(false);
+                        }}
+                        placeholder="Name des neuen Tags"
+                        aria-label="Name des neuen Tags"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-border/60 bg-background px-2 text-xs outline-none"
+                      />
+                      <Button type="button" size="sm" className="h-8 px-2.5 text-xs" onClick={createNewTag} disabled={!cleanTag(newTagText)}>
+                        Anlegen
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                <ul className="max-h-56 overflow-y-auto">
+                  {allTags.length === 0 && <li className="px-2 py-2 text-xs text-muted-foreground">Noch keine Tags vorhanden.</li>}
+                  {allTags.map((tag) => {
+                    const on = tags.includes(tag);
+                    return (
+                      <li key={tag}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={on}
+                          onClick={() => setTags((prev) => (on ? prev.filter((t) => t !== tag) : cleanTags([...prev, tag])))}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={
+                              'flex size-4 shrink-0 items-center justify-center rounded border ' +
+                              (on ? 'border-primary bg-primary text-primary-foreground' : 'border-border')
+                            }
+                          >
+                            {on && <Check className="size-3" />}
+                          </span>
+                          #{tag}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="border-t border-border/60 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTagOpen(false)}
+                    className="w-full rounded-lg px-2 py-1.5 text-right text-xs text-muted-foreground hover:bg-muted"
+                  >
+                    Fertig
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           <textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
