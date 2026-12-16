@@ -1039,9 +1039,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
       {activePane === 'calendar' || activePane === 'tasks' ? (
         <div className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex flex-col items-end gap-2 md:hidden">
-          {fabOpen ? (
+          {fabOpen && activePane === 'calendar' ? (
             <>
-              {activePane === 'calendar' ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1053,14 +1052,13 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               >
                 Termin
               </Button>
-              ) : null}
               <Button
                 size="sm"
                 variant="secondary"
                 className="shadow-lg"
                 onClick={() => {
                   setFabOpen(false);
-                  openNew(activePane === 'tasks' ? null : selectedDay);
+                  openNew(selectedDay);
                 }}
               >
                 Aufgabe
@@ -1069,9 +1067,17 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           ) : null}
           <button
             type="button"
-            onClick={() => setFabOpen((v) => !v)}
+            onClick={() => {
+              // Aufgaben-Tab: ein Tipp öffnet direkt die Aufgabe, keine Zwischenauswahl.
+              if (activePane === 'tasks') {
+                setFabOpen(false);
+                openNew(null);
+                return;
+              }
+              setFabOpen((v) => !v);
+            }}
             aria-label={fabOpen ? 'Auswahl schließen' : 'Neu anlegen'}
-            aria-expanded={fabOpen}
+            aria-expanded={activePane === 'calendar' ? fabOpen : undefined}
             className="flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground transition-transform active:scale-95"
           >
             <Plus className={cn('size-5 transition-transform', fabOpen && 'rotate-45')} aria-hidden="true" />
