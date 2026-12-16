@@ -1,10 +1,10 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
+import { Archive, ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { allTags, cleanTag, cleanTags, inlineTags, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { allTags, checkboxState, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
 
@@ -14,6 +14,41 @@ export interface TrashItem {
   body: string;
   tags: string[];
   deletedAt: number;
+}
+
+
+type SortKey = 'updated-desc' | 'updated-asc' | 'created-desc' | 'created-asc' | 'title-asc' | 'title-desc';
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'updated-desc', label: 'Geändert – neueste' },
+  { key: 'updated-asc', label: 'Geändert – älteste' },
+  { key: 'created-desc', label: 'Erstellt – neueste' },
+  { key: 'created-asc', label: 'Erstellt – älteste' },
+  { key: 'title-asc', label: 'Titel A–Z' },
+  { key: 'title-desc', label: 'Titel Z–A' },
+];
+const SORT_KEY = 'daybook4:notesSort';
+const VIEWS_KEY = 'daybook4:notesViews';
+
+interface SavedView {
+  id: string;
+  name: string;
+  query: string;
+  tags: string[];
+  calFilter: string;
+  status: 'all' | 'open' | 'done';
+  period: 'any' | 'today' | '7' | '30';
+  untagged: boolean;
+  pinnedOnly: boolean;
+  sort: SortKey;
+}
+
+function loadViews(): SavedView[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VIEWS_KEY) ?? '[]') as SavedView[];
+    return Array.isArray(raw) ? raw.filter((v) => v && typeof v.name === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export interface NoteCalendar {
@@ -30,7 +65,7 @@ export interface NotesPaneProps {
   onRestore?: (id: string) => Promise<void>;
   onPurge?: (id: string) => Promise<void>;
   onAdd: (draft: { title: string; body: string; tags: string[]; pinned?: boolean }) => Promise<string>;
-  onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[]; pinned?: boolean }) => Promise<void>;
+  onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[]; pinned?: boolean; archived?: boolean }) => Promise<void>;
   onMoveNote: (id: string, calendarId: string | null) => Promise<string>;
   onRemove: (note: Note) => Promise<void>;
   onTogglePin: (id: string) => Promise<void>;
@@ -55,6 +90,22 @@ function shortDate(ms: number): string {
 export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], onRestore, onPurge, onAdd, onUpdate, onMoveNote, onRemove, onTogglePin, onToggleCheckbox }: NotesPaneProps) {
   const [query, setQuery] = useState('');
   const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortKey>(() => {
+    const saved = localStorage.getItem(SORT_KEY) as SortKey | null;
+    return saved && SORTS.some((x) => x.key === saved) ? saved : 'updated-desc';
+  });
+  const [status, setStatus] = useState<'all' | 'open' | 'done'>('all');
+  const [period, setPeriod] = useState<'any' | 'today' | '7' | '30'>('any');
+  const [untagged, setUntagged] = useState(false);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [views, setViews] = useState<SavedView[]>(() => loadViews());
+  const [nowTs, setNowTs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTs(Date.now()), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
   /** Kalender-Filter: 'all' = alle, '' = nur private, sonst Kalender-id. */
   const [calFilter, setCalFilter] = useState<string>('all');
   /** Kalender, die tatsächlich Mitglieder haben (auch die selbst geteilten). */
@@ -108,18 +159,42 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     return map;
   }, [notes]);
 
+  const parsed = useMemo(() => parseSearch(query), [query]);
+
+  const archivedCount = useMemo(() => notes.filter((n) => n.archived).length, [notes]);
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return notes.filter((note) => {
+    const cutoff = periodCutoff(period, nowTs);
+    const terms = parsed.terms;
+    const list = notes.filter((note) => {
+      // Archiv: standardmäßig aus, eigener Filter zeigt nur Archiviertes.
+      if (showArchived ? !note.archived : Boolean(note.archived)) return false;
       if (calFilter !== 'all' && (note.calendarId ?? '') !== calFilter) return false;
-      if (q && !`${note.title}\n${note.body}`.toLowerCase().includes(q)) return false;
-      if (activeTags.length) {
-        const tags = allTags(note.tags, note.body);
-        if (!activeTags.every((t) => tags.includes(t))) return false;
-      }
+      const tags = allTags(note.tags, note.body);
+      if (activeTags.length && !activeTags.every((t) => tags.includes(t))) return false;
+      if (parsed.tags.length && !parsed.tags.every((t) => tags.includes(t))) return false;
+      if (parsed.notTags.length && parsed.notTags.some((t) => tags.includes(t))) return false;
+      if (untagged && tags.length > 0) return false;
+      if (pinnedOnly && !note.pinned) return false;
+      if (status !== 'all' && checkboxState(note.body) !== status) return false;
+      if (cutoff && note.updatedAt < cutoff) return false;
+      const hay = `${note.title}\n${note.body}`.toLowerCase();
+      if (parsed.exclude.some((w) => hay.includes(w))) return false;
+      if (terms.some((t) => !hay.includes(t))) return false;
       return true;
     });
-  }, [notes, query, activeTags, calFilter]);
+    const byTitle = (a: Note, b: Note) => (a.title || 'Ohne Titel').localeCompare(b.title || 'Ohne Titel', 'de');
+    const sorted = [...list].sort((a, b) => {
+      if (sort === 'updated-asc') return a.updatedAt - b.updatedAt;
+      if (sort === 'created-desc') return b.createdAt - a.createdAt;
+      if (sort === 'created-asc') return a.createdAt - b.createdAt;
+      if (sort === 'title-asc') return byTitle(a, b);
+      if (sort === 'title-desc') return byTitle(b, a);
+      return b.updatedAt - a.updatedAt;
+    });
+    // Angeheftet bleibt immer vorn (außer bei reiner Titelsortierung? nein: auch dort).
+    return sorted.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  }, [notes, parsed, activeTags, calFilter, status, period, untagged, pinnedOnly, showArchived, sort, nowTs]);
 
   const open = notes.find((n) => n.id === openId) ?? null;
   const calName = (id: string | null) => calendars.find((c) => c.id === id)?.name ?? '';
@@ -187,13 +262,87 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     );
   }
 
-  const hasFilter = query.trim() || activeTags.length > 0;
+  const hasFilter =
+    Boolean(query.trim()) ||
+    activeTags.length > 0 ||
+    calFilter !== 'all' ||
+    status !== 'all' ||
+    period !== 'any' ||
+    untagged ||
+    pinnedOnly;
+
+  function resetFilters() {
+    setQuery('');
+    setActiveTags([]);
+    setCalFilter('all');
+    setStatus('all');
+    setPeriod('any');
+    setUntagged(false);
+    setPinnedOnly(false);
+  }
+
+  function changeSort(value: SortKey) {
+    setSort(value);
+    localStorage.setItem(SORT_KEY, value);
+  }
+
+  function currentView(): SavedView {
+    return {
+      id: crypto.randomUUID(),
+      name: '',
+      query,
+      tags: activeTags,
+      calFilter,
+      status,
+      period,
+      untagged,
+      pinnedOnly,
+      sort,
+    };
+  }
+
+  function applyView(v: SavedView) {
+    setQuery(v.query);
+    setActiveTags(v.tags);
+    setCalFilter(v.calFilter);
+    setStatus(v.status);
+    setPeriod(v.period);
+    setUntagged(v.untagged);
+    setPinnedOnly(v.pinnedOnly);
+    changeSort(v.sort);
+  }
+
+  function saveView() {
+    const name = window.prompt('Name der Ansicht', '');
+    if (!name?.trim()) return;
+    const next = [...views, { ...currentView(), name: name.trim().slice(0, 30) }].slice(0, 8);
+    setViews(next);
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
+  }
+
+  function deleteView(id: string) {
+    const next = views.filter((v) => v.id !== id);
+    setViews(next);
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
+  }
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold tracking-tight">Notizen</h2>
         <div className="flex items-center gap-1">
+          <select
+            value={sort}
+            onChange={(e) => changeSort(e.target.value as SortKey)}
+            aria-label="Notizen sortieren"
+            className="h-8 rounded-lg border border-border/60 bg-background px-1.5 text-xs text-muted-foreground"
+          >
+            {SORTS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
           <input
             ref={fileRef}
             type="file"
@@ -225,11 +374,115 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Notizen durchsuchen"
+          placeholder="Suchen: tag:projekt · -wort · &quot;Phrase&quot;"
           aria-label="Notizen durchsuchen"
           className="pl-9"
         />
       </div>
+
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Weitere Filter">
+        {(['all', 'open', 'done'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => setStatus(v)}
+            aria-pressed={status === v}
+            className={
+              'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
+              (status === v ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+            }
+          >
+            {v === 'all' ? 'Alle Haken' : v === 'open' ? 'Mit offenen Haken' : 'Alles erledigt'}
+          </button>
+        ))}
+        {(['any', 'today', '7', '30'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => setPeriod(v)}
+            aria-pressed={period === v}
+            className={
+              'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
+              (period === v ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+            }
+          >
+            {v === 'any' ? 'Beliebig' : v === 'today' ? 'Heute geändert' : v === '7' ? '7 Tage' : '30 Tage'}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setUntagged((v) => !v)}
+          aria-pressed={untagged}
+          className={
+            'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
+            (untagged ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+          }
+        >
+          Ohne Tag
+        </button>
+        <button
+          type="button"
+          onClick={() => setPinnedOnly((v) => !v)}
+          aria-pressed={pinnedOnly}
+          className={
+            'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
+            (pinnedOnly ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+          }
+        >
+          Nur angeheftet
+        </button>
+        {(archivedCount > 0 || showArchived) && (
+          <button
+            type="button"
+            onClick={() => setShowArchived((v) => !v)}
+            aria-pressed={showArchived}
+            className={
+              'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
+              (showArchived ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+            }
+          >
+            Archiv
+            <span className="text-[10px] opacity-70">{archivedCount}</span>
+          </button>
+        )}
+        {(hasFilter || showArchived) && (
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setShowArchived(false);
+            }}
+            className="inline-flex h-8 items-center rounded-full px-2 text-xs text-muted-foreground underline"
+          >
+            Zurücksetzen
+          </button>
+        )}
+        {hasFilter && (
+          <button
+            type="button"
+            onClick={saveView}
+            className="inline-flex h-8 items-center rounded-full px-2 text-xs text-primary underline"
+            aria-label="Filter als Ansicht speichern"
+          >
+            Als Ansicht speichern
+          </button>
+        )}
+      </div>
+
+      {views.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Gespeicherte Ansichten">
+          {views.map((v) => (
+            <span key={v.id} className="inline-flex items-center rounded-full border border-border/60 bg-muted/40">
+              <button type="button" onClick={() => applyView(v)} className="inline-flex h-8 items-center px-2.5 text-xs hover:text-foreground" aria-label={`Ansicht ${v.name} anwenden`}>
+                {v.name}
+              </button>
+              <button type="button" onClick={() => deleteView(v.id)} aria-label={`Ansicht ${v.name} löschen`} className="pr-2 text-muted-foreground hover:text-foreground">
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       {tagCounts.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tags">
@@ -347,6 +600,11 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
                           {calName(note.calendarId) || 'Geteilt'}
                         </span>
                       )}
+                      {note.archived && (
+                        <span className="rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          Archiviert
+                        </span>
+                      )}
                       {tags.slice(0, 4).map((tag) => (
                         <span key={tag} className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                           #{tag}
@@ -407,7 +665,7 @@ interface EditorProps {
   calendars: NoteCalendar[];
   accountId: string;
   onClose: () => void;
-  onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[] }) => Promise<void>;
+  onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[]; archived?: boolean }) => Promise<void>;
   onMoveNote: (id: string, calendarId: string | null) => Promise<string>;
   onReplaced: (id: string) => void;
   onRemove: (note: Note) => Promise<void>;
@@ -577,6 +835,16 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           {shareMsg || (saved === 'saved' ? 'gespeichert' : saved === 'dirty' ? 'speichert …' : '')}
         </span>
         <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            onClick={() => void onUpdate(note.id, { archived: !note.archived })}
+            aria-label={note.archived ? 'Aus dem Archiv holen' : 'Archivieren'}
+            aria-pressed={Boolean(note.archived)}
+          >
+            <Archive className="size-4" aria-hidden="true" />
+          </Button>
           <Button
             variant="ghost"
             size="icon"

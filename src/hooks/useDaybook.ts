@@ -261,6 +261,7 @@ export function useDaybookState(identity: Identity | null) {
           updatedAt: r.updatedAt,
           calendarId: (r.data.calendarId as string | null) ?? (r.ref || null),
           createdBy: String(r.data.createdBy ?? ''),
+          archived: Boolean(r.data.archived),
         }))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
     [rows],
@@ -548,6 +549,7 @@ export function useDaybookState(identity: Identity | null) {
         tags: cleanTags(draft.tags),
         pinned: Boolean(draft.pinned),
         createdAt: now,
+        archived: Boolean(draft.archived),
         calendarId,
         createdBy: identity?.accountId ?? '',
       },
@@ -566,6 +568,7 @@ export function useDaybookState(identity: Identity | null) {
       ...(patch.body !== undefined ? { body: patch.body } : {}),
       ...(patch.tags !== undefined ? { tags: cleanTags(patch.tags) } : {}),
       ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+      ...(patch.archived !== undefined ? { archived: Boolean(patch.archived) } : {}),
       ...(patch.calendarId !== undefined ? { calendarId: patch.calendarId || null } : {}),
     };
     const ref = patch.calendarId !== undefined ? (patch.calendarId || '') : row.ref;

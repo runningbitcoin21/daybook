@@ -13,6 +13,7 @@ export interface Note {
   calendarId: string | null;
   /** Konto, das die Notiz angelegt hat (nur der Ersteller darf löschen). */
   createdBy: string;
+  archived?: boolean;
 }
 
 export interface NoteDraft {
@@ -20,6 +21,7 @@ export interface NoteDraft {
   body: string;
   tags: string[];
   pinned?: boolean;
+  archived?: boolean;
   /** null/'' = privat (nur ich). */
   calendarId?: string | null;
 }
@@ -222,4 +224,69 @@ export function parseStandardNotes(
     });
   }
   return out;
+}
+
+/** Zustand der Checkboxen: offen = mindestens ein `- [ ]`, fertig = nur `[x]`/`[X]`. */
+export function checkboxState(body: string): 'none' | 'open' | 'done' {
+  let open = 0;
+  let done = 0;
+  for (const line of body.split('\n')) {
+    const m = CHECK_RE.exec(line);
+    if (!m) continue;
+    if (m[2] === ' ') open += 1;
+    else done += 1;
+  }
+  if (open > 0) return 'open';
+  if (done > 0) return 'done';
+  return 'none';
+}
+
+/** Suchausdruck mit kleinen Operatoren: tag:x, -tag:x, -ausschluss, "genaue Phrase". */
+export function parseSearch(raw: string): { tags: string[]; notTags: string[]; exclude: string[]; terms: string[] } {
+  const tags: string[] = [];
+  const notTags: string[] = [];
+  const exclude: string[] = [];
+  const terms: string[] = [];
+  const tokens: string[] = [];
+  let cur = '';
+  let quote = false;
+  for (const ch of raw) {
+    if (ch === '"') {
+      quote = !quote;
+      continue;
+    }
+    if (!quote && /\s/.test(ch)) {
+      if (cur) tokens.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) tokens.push(cur);
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    if (lower.startsWith('-tag:')) {
+      const tag = cleanTag(token.slice(5));
+      if (tag) notTags.push(tag);
+    } else if (lower.startsWith('tag:')) {
+      const tag = cleanTag(token.slice(4));
+      if (tag) tags.push(tag);
+    } else if (token.startsWith('-') && token.length > 1) {
+      exclude.push(lower.slice(1));
+    } else {
+      terms.push(lower);
+    }
+  }
+  return { tags, notTags, exclude, terms };
+}
+
+/** Zeitpunkt, ab dem eine Notiz für den Zeitraum-Filter als „aktuell" gilt (0 = ohne Grenze). */
+export function periodCutoff(period: 'any' | 'today' | '7' | '30', now: number): number {
+  if (period === 'any') return 0;
+  if (period === 'today') {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return start.getTime();
+  }
+  return now - (period === '7' ? 7 : 30) * 86_400_000;
 }
