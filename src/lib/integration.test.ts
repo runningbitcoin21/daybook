@@ -408,3 +408,38 @@ describe('Aufgaben in geteilten Kalendern', () => {
     expect((await db.allRows('tasks')).find((t) => t.id === taskId)?.data.done).toBe(true);
   });
 });
+
+describe('Notizen', () => {
+  it('Notiz reist zum zweiten Gerät und Löschung bleibt', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount('notizen passwort lang');
+    const noteId = crypto.randomUUID();
+    await db.putRow({
+      kind: 'notes',
+      id: noteId,
+      ref: '',
+      updatedAt: Date.now(),
+      data: { title: 'Einkaufsliste', body: '- [ ] Milch #haushalt', tags: ['haushalt'], pinned: true, createdAt: Date.now() },
+    });
+    await sync.round(a);
+
+    device();
+    const b = await deriveIdentity('notizen passwort lang', a.salt);
+    await sync.login(b);
+    await sync.round(b);
+    const rows = await db.allRows('notes');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].data).toMatchObject({ title: 'Einkaufsliste', pinned: true });
+    expect(rows[0].data.body).toContain('Milch');
+
+    await sync.queueTombstone('notes', noteId, '');
+    await db.deleteRow('notes', noteId);
+    await sync.round(a);
+
+    device();
+    const c = await deriveIdentity('notizen passwort lang', a.salt);
+    await sync.login(c);
+    await sync.round(c);
+    expect(await db.allRows('notes')).toHaveLength(0);
+  });
+});

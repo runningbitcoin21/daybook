@@ -1,0 +1,219 @@
+// Notizen (v4): Markdown-Notizen mit Tags. Rein privat, verschlüsselt mit
+// dem Masterschlüssel; Tags stecken im verschlüsselten Inhalt.
+
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NoteDraft {
+  title: string;
+  body: string;
+  tags: string[];
+  pinned?: boolean;
+}
+
+/** Tag säubern: kein führendes #, keine Leerzeichen, klein geschrieben. */
+export function cleanTag(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/\s+/g, '-')
+    .toLowerCase()
+    .slice(0, 40);
+}
+
+/** Liste von Tags säubern, doppelte weg, Reihenfolge erhalten. */
+export function cleanTags(list: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    for (const part of String(item).split(',')) {
+      const tag = cleanTag(part);
+      if (!tag || seen.has(tag)) continue;
+      seen.add(tag);
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
+/** #tags aus dem Text, ohne Codeblöcke und Inline-Code. */
+export function inlineTags(body: string): string[] {
+  const withoutCode = body
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ');
+  const found: string[] = [];
+  const re = /(^|[\s([{])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(withoutCode))) {
+    // Nur Tags, die wie Worte aussehen — kein "#1" als Nummerierung.
+    if (/^\d+$/.test(m[2])) continue;
+    found.push(m[2]);
+  }
+  return cleanTags(found);
+}
+
+/** Alle Tags einer Notiz: gespeicherte plus die im Text. */
+export function allTags(tags: string[], body: string): string[] {
+  return cleanTags([...tags, ...inlineTags(body)]);
+}
+
+const CHECK_RE = /^(\s*(?:[-*+]|\d+\.)\s+)\[([ xX])\]/;
+
+/** n-te Checkbox (0-basiert) im Text umschalten. Unverändert, wenn es sie nicht gibt. */
+export function toggleCheckbox(body: string, index: number): string {
+  const lines = body.split('\n');
+  let seen = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = CHECK_RE.exec(lines[i]);
+    if (!m) continue;
+    if (seen === index) {
+      const done = m[2] !== ' ';
+      lines[i] = lines[i].replace(CHECK_RE, `$1[${done ? ' ' : 'x'}]`);
+      return lines.join('\n');
+    }
+    seen += 1;
+  }
+  return body;
+}
+
+/** Dateiname für Export: Titel, säuberlich, mit .md. */
+export function noteFileName(note: Pick<Note, 'title' | 'id'>): string {
+  const base = note.title
+    .trim()
+    .replace(/[\\/:*?"<>|#^[\]\n\r\t]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || 'Notiz';
+  return `${base}.md`;
+}
+
+function yamlScalar(value: string): string {
+  if (/^[\wäöüßÄÖÜ .-]+$/.test(value) && !/^\s|\s$/.test(value)) return value;
+  return JSON.stringify(value);
+}
+
+/** Alle Notizen als Markdown-Dateien-Inhalt mit Frontmatter (Obsidian-kompatibel). */
+export function toMarkdown(note: Pick<Note, 'title' | 'body' | 'tags' | 'updatedAt'>): string {
+  const lines = ['---', `title: ${yamlScalar(note.title)}`];
+  if (note.tags.length) lines.push(`tags: [${note.tags.map(yamlScalar).join(', ')}]`);
+  lines.push(`updated: ${new Date(note.updatedAt).toISOString()}`);
+  lines.push('---', '', note.body);
+  return lines.join('\n');
+}
+
+function splitFrontmatter(text: string): { meta: Record<string, string>; body: string } {
+  const normalized = text.replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) return { meta: {}, body: normalized };
+  const end = normalized.indexOf('\n---', 4);
+  if (end < 0) return { meta: {}, body: normalized };
+  const head = normalized.slice(4, end);
+  const rest = normalized.slice(end + 4).replace(/^\n+/, '');
+  const meta: Record<string, string> = {};
+  let key = '';
+  for (const line of head.split('\n')) {
+    const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (m) {
+      key = m[1].toLowerCase();
+      meta[key] = m[2].trim();
+    } else if (key && /^\s*-\s+/.test(line)) {
+      // Mehrzeilige Liste (Obsidian: tags:\n  - eins\n  - zwei)
+      const item = line.replace(/^\s*-\s+/, '').trim();
+      meta[key] = meta[key] ? `${meta[key]}, ${item}` : item;
+    }
+  }
+  return { meta, body: rest };
+}
+
+function parseScalarList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (!inner) return [];
+    return inner
+      .split(',')
+      .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+      .filter(Boolean);
+  }
+  return trimmed
+    .split(',')
+    .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+    .filter(Boolean);
+}
+
+/** Eine importierte .md-Datei (Obsidian oder Export von hier) lesen. */
+export function parseMarkdownFile(
+  text: string,
+  fileName = '',
+): { title: string; body: string; tags: string[] } {
+  const { meta, body } = splitFrontmatter(text);
+  const heading = /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
+  const fileTitle = fileName.replace(/\.md$/i, '').replace(/^.*\//, '').trim();
+  const title = (meta.title ? meta.title.replace(/^["']|["']$/g, '') : heading || fileTitle || 'Notiz').slice(0, 200);
+  const metaTags = parseScalarList(meta.tags ?? meta.tag);
+  const cleanedBody = heading && heading === title ? body.replace(/^#\s+.*\n+/, '') : body;
+  return { title, body: cleanedBody.replace(/\s+$/, ''), tags: cleanTags(metaTags) };
+}
+
+interface SnItem {
+  content_type?: string;
+  content?: { title?: string; text?: string };
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** Standard-Notes-Klartext-Export (.txt mit JSON) oder JSON-Datei lesen. */
+export function parseStandardNotes(
+  text: string,
+): { title: string; body: string; tags: string[]; createdAt?: number }[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const items: SnItem[] = Array.isArray(data)
+    ? (data as SnItem[])
+    : Array.isArray((data as { items?: SnItem[] })?.items)
+      ? ((data as { items: SnItem[] }).items)
+      : [];
+  const out: { title: string; body: string; tags: string[]; createdAt?: number }[] = [];
+  for (const item of items) {
+    const content = item?.content;
+    if (!content || typeof content !== 'object') continue;
+    const type = String(item.content_type ?? '');
+    const rawTitle = String(content.title ?? '').trim();
+    let body = String(content.text ?? '');
+    const tags: string[] = ['standard-notes'];
+    let title = rawTitle || 'Notiz';
+    if (type === 'Note') {
+      // SN v005: eigentliche Markdown Notiz in content.note.text
+      const inner = (content as unknown as { note?: { title?: string; text?: string } }).note;
+      if (inner) {
+        title = String(inner.title ?? '').trim() || title;
+        body = String(inner.text ?? '');
+      }
+    } else if (type === 'Note.title') {
+      title = rawTitle || title;
+      body = '';
+    } else if (type !== '' && type !== 'Note.note') {
+      tags.push(`sn-${type.toLowerCase()}`);
+    }
+    const created = item.created_at ? Date.parse(item.created_at) : NaN;
+    out.push({
+      title,
+      body,
+      tags: cleanTags(tags),
+      ...(Number.isFinite(created) ? { createdAt: created } : {}),
+    });
+  }
+  return out;
+}

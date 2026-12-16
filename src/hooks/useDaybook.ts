@@ -14,6 +14,7 @@ import { todayISO } from '@/lib/date';
 import { nextDue } from '@/lib/recurrence';
 import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
+import { cleanTags, toggleCheckbox, type Note, type NoteDraft } from '@/lib/notes';
 
 export interface CalendarDraftShape {
   name: string;
@@ -224,6 +225,23 @@ export function useDaybookState(identity: Identity | null) {
           position: Number(r.data.position ?? 0),
         }))
         .sort((a, b) => a.position - b.position),
+    [rows],
+  );
+
+  const notes: Note[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'notes')
+        .map((r) => ({
+          id: r.id,
+          title: String(r.data.title ?? ''),
+          body: String(r.data.body ?? ''),
+          tags: cleanTags(Array.isArray(r.data.tags) ? (r.data.tags as string[]) : []),
+          pinned: Boolean(r.data.pinned),
+          createdAt: Number(r.data.createdAt ?? r.updatedAt),
+          updatedAt: r.updatedAt,
+        }))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
     [rows],
   );
 
@@ -491,6 +509,83 @@ export function useDaybookState(identity: Identity | null) {
     else await scheduleReminder(id, null, title);
   }
 
+
+  // --- Notizen -------------------------------------------------------------
+
+  async function addNote(draft: NoteDraft): Promise<string> {
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    await db.putRow({
+      kind: 'notes',
+      id,
+      ref: '',
+      updatedAt: now,
+      data: {
+        title: draft.title,
+        body: draft.body,
+        tags: cleanTags(draft.tags),
+        pinned: Boolean(draft.pinned),
+        createdAt: now,
+      },
+    });
+    await refresh();
+    if (identity) void sync.round(identity);
+    return id;
+  }
+
+  async function updateNote(id: string, patch: Partial<NoteDraft>) {
+    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    if (!row) return;
+    const next = {
+      ...row.data,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.body !== undefined ? { body: patch.body } : {}),
+      ...(patch.tags !== undefined ? { tags: cleanTags(patch.tags) } : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+    };
+    await db.putRow({ ...row, updatedAt: Date.now(), data: next });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  async function removeNote(idOrNote: string | Note) {
+    haptic(12);
+    const id = typeof idOrNote === 'string' ? idOrNote : idOrNote.id;
+    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    if (row) {
+      setLastDeleted({
+        kind: 'notes',
+        id,
+        data: row.data,
+        ref: row.ref,
+        label: String((row.data as { title?: string }).title || 'Notiz'),
+      });
+    }
+    await sync.queueTombstone('notes', id, '');
+    await db.deleteRow('notes', id);
+    await refresh();
+  }
+
+  async function toggleNotePinned(id: string) {
+    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    if (!row) return;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, pinned: !row.data.pinned } });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  /** Checkbox im Notiztext (n-te) umschalten. */
+  async function toggleNoteCheckbox(id: string, index: number) {
+    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    if (!row) return;
+    const body = String(row.data.body ?? '');
+    const next = toggleCheckbox(body, index);
+    if (next === body) return;
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, body: next } });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
   async function addTask(draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; recurrence?: Recurrence; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null }) {
     const id = crypto.randomUUID();
     await db.putRow({
@@ -656,6 +751,12 @@ export function useDaybookState(identity: Identity | null) {
     calendar,
     tasks,
     contacts,
+    notes,
+    addNote,
+    updateNote,
+    removeNote,
+    toggleNotePinned,
+    toggleNoteCheckbox,
     syncNow,
     refetchAll,
     lastDeleted,

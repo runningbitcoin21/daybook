@@ -291,7 +291,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
       lastRev = change.rev ?? lastRev;
       continue;
     }
-    const key = change.stream === 'contacts' || (change.stream === 'tasks' && !change.ref)
+    const key = change.stream === 'contacts' || change.stream === 'notes' || (change.stream === 'tasks' && !change.ref)
       ? identity.master
       : await getKey(identity, change.ref || change.id).catch(() => null);
     if (!key) {
@@ -344,6 +344,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
     // in einem Kalender liegen — sonst könnten Mitleser sie nicht öffnen.
     const withCalendarKey =
       row.kind === 'events' || row.kind === 'calendars' || (row.kind === 'tasks' && Boolean(row.ref));
+    // Notizen sind privat: immer mit dem Masterschlüssel.
     const key = withCalendarKey
       ? await getKey(identity, row.kind === 'calendars' ? row.id : row.ref)
       : identity.master;

@@ -1,7 +1,7 @@
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import { useEffect, useState } from 'react';
-import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X } from 'lucide-react';
+import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -19,6 +19,7 @@ import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { ContactsPanel } from '@/components/daybook/ContactsPane';
+import { NotesPanel } from '@/components/daybook/NotesPane';
 import { SearchResults } from '@/components/daybook/SearchResults';
 import { StorageHint } from '@/components/daybook/StorageHint';
 import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
@@ -50,12 +51,13 @@ interface DialogDraft {
 }
 
 /** The real areas of the app — sidebar nav and mobile tabs switch between them. */
-type Pane = 'calendar' | 'tasks' | 'contacts' | 'settings';
+type Pane = 'calendar' | 'tasks' | 'notes' | 'contacts' | 'settings';
 type CalendarView = 'week' | 'month';
 
 const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'calendar', label: 'Kalender', icon: CalendarDays },
   { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
+  { key: 'notes', label: 'Notizen', icon: StickyNote },
   { key: 'contacts', label: 'Kontakte', icon: Users },
   { key: 'settings', label: 'Einstellungen', icon: Settings },
 ];
@@ -741,6 +743,20 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onUpdateSubtasks={handleUpdateSubtasks}
                   onMove={daybook.moveTask}
                   onReorder={daybook.reorderTasks}
+                />
+              </div>
+
+              <div
+                id="pane-notes"
+                className={cn('min-w-0 space-y-4', activePane === 'notes' ? 'block' : 'hidden')}
+              >
+                <NotesPanel
+                  notes={daybook.notes}
+                  onAdd={daybook.addNote}
+                  onUpdate={daybook.updateNote}
+                  onRemove={daybook.removeNote}
+                  onTogglePin={daybook.toggleNotePinned}
+                  onToggleCheckbox={daybook.toggleNoteCheckbox}
                 />
               </div>
 

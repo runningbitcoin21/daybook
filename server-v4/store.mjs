@@ -3,7 +3,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-export const STREAMS = ['calendars', 'events', 'tasks', 'keys', 'contacts'];
+export const STREAMS = ['calendars', 'events', 'tasks', 'keys', 'contacts', 'notes'];
 const MAX_RECORD = 300_000;
 const QUOTA = 80 * 1024 * 1024;
 const TOKEN_TTL = 30 * 24 * 3600 * 1000;
