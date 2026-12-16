@@ -206,7 +206,7 @@ export function DayCalendar({
         ))}
       </div>
 
-      <div className="mt-6 space-y-4 border-t border-border/60 pt-4">
+      <div className="mt-6 space-y-4 rounded-2xl border border-border/60 bg-card/40 p-3 sm:p-4">
         <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
       <OverdueTasksBlock
         today={today}

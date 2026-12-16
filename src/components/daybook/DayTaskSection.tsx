@@ -47,7 +47,11 @@ export function DayTaskSection({
   return (
     <section
       aria-label={label}
-      className={withBlockHeading ? 'mt-6 space-y-2 border-t border-border/60 pt-4' : 'space-y-2'}
+      className={
+        withBlockHeading
+          ? 'mt-6 space-y-2 rounded-2xl border border-border/60 bg-card/40 p-3 sm:p-4'
+          : 'space-y-2'
+      }
     >
       {withBlockHeading ? (
         <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
