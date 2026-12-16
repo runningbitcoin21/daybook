@@ -2,7 +2,7 @@
 // ‹ › month navigation plus "Heute", and the selected day's agenda right
 // below the grid (time column, dot, title, category label).
 import { useMemo } from 'react';
-import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, taskOccurrences, tasksDueOn } from '@/lib/calendar';
 import {
@@ -65,7 +65,7 @@ export function MonthView({
   onMoveTask,
   onAddTaskForDay,
   onReorderTasks,
-  onAddEventForDay,
+  onAddEventForDay: _onAddEventForDay,
   onEditEvent,
   onRemoveEvent,
 }: MonthViewProps) {
@@ -125,6 +125,7 @@ export function MonthView({
   };
 
   return (
+    <>
     <section aria-label="Monatsansicht" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
       <div className="mb-3 flex items-center gap-2">
         <h2 className="text-base font-semibold tracking-tight">{formatMonthLong(monthIso)}</h2>
@@ -220,24 +221,10 @@ export function MonthView({
             <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Termine · <span className="tabular-nums">{dayEvents.length}</span>
             </h4>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-xs"
-              onClick={() => onAddEventForDay(selectedDay)}
-              aria-label={`Termin am ${formatDateLong(selectedDay)} anlegen`}
-            >
-              <CalendarPlus className="size-4" aria-hidden="true" />
-              Neuer Termin
-            </Button>
           </div>
           {dayEvents.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm text-muted-foreground">
-              <span>Keine Termine an diesem Tag.</span>
-              <Button size="sm" variant="outline" className="h-10" onClick={() => onAddEventForDay(selectedDay)}>
-                <CalendarPlus className="size-4" aria-hidden="true" />
-                Termin anlegen
-              </Button>
+            <div className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
+              Keine Termine
             </div>
           ) : (
             <ul className="space-y-1.5">
@@ -253,17 +240,33 @@ export function MonthView({
             </ul>
           )}
         </section>
-        <OverdueTasksBlock
-          today={today}
-          tasks={overdue}
-          onToggle={onToggleTask}
-          onEdit={onEditTask}
-          onRemove={onRemoveTask}
-          onUpdateSubtasks={onUpdateSubtasks}
-          onMove={onMoveTask}
-        />
       </section>
 
+      <Button
+        variant="ghost"
+        size="sm"
+        className="mt-4 w-full justify-start text-xs text-muted-foreground"
+        onClick={() => onSelectDay(addDays(selectedDay, 1))}
+      >
+        Nächster Tag
+        <ChevronRight className="h-3.5 w-3.5" />
+      </Button>
+    </section>
+
+    <section
+      aria-label="Aufgaben"
+      className="mt-3 space-y-4 rounded-2xl border border-border/70 bg-card p-3 sm:p-5"
+    >
+      <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
+      <OverdueTasksBlock
+        today={today}
+        tasks={overdue}
+        onToggle={onToggleTask}
+        onEdit={onEditTask}
+        onRemove={onRemoveTask}
+        onUpdateSubtasks={onUpdateSubtasks}
+        onMove={onMoveTask}
+      />
       <DayTaskSection
         label={selectedDay === today ? 'Heute fällig' : 'An diesem Tag fällig'}
         day={selectedDay}
@@ -276,17 +279,9 @@ export function MonthView({
         onMove={onMoveTask}
         onAddTaskForDay={onAddTaskForDay}
         onReorder={onReorderTasks}
+        withBlockHeading={false}
       />
-
-      <Button
-        variant="ghost"
-        size="sm"
-        className="mt-4 w-full justify-start text-xs text-muted-foreground"
-        onClick={() => onSelectDay(addDays(selectedDay, 1))}
-      >
-        Nächster Tag
-        <ChevronRight className="h-3.5 w-3.5" />
-      </Button>
     </section>
+    </>
   );
 }

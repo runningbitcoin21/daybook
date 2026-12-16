@@ -1,4 +1,4 @@
-import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, tasksDueOn } from '@/lib/calendar';
@@ -59,7 +59,7 @@ export function DayCalendar({
   onMoveTask,
   onAddTaskForDay,
   onReorderTasks,
-  onAddEventForDay,
+  onAddEventForDay: _onAddEventForDay,
   onEditEvent,
   onRemoveEvent,
 }: DayCalendarProps) {
@@ -86,6 +86,7 @@ export function DayCalendar({
   const weekdayHeads = (weekStartsOn ?? 1) === 0 ? ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'] : ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
   return (
+    <>
     <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
       <div className="mb-3">
         <h2 className="text-base font-semibold tracking-tight">Kalender</h2>
@@ -171,19 +172,7 @@ export function DayCalendar({
               <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {section.label} · <span className="tabular-nums">{section.list.length}</span>
               </h4>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2 text-xs"
-                  onClick={() => onAddEventForDay(section.iso)}
-                  aria-label={`Termin am ${formatDateShort(section.iso)} anlegen`}
-                >
-                  <CalendarPlus className="size-4" aria-hidden="true" />
-                  Neuer Termin
-                </Button>
-              </div>
+              <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
             </div>
             {section.list.length === 0 ? (
               <div className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
@@ -206,7 +195,12 @@ export function DayCalendar({
         ))}
       </div>
 
-      <div className="mt-6 space-y-4 rounded-2xl border border-border/60 bg-card/40 p-3 sm:p-4">
+    </section>
+
+    <section
+      aria-label="Aufgaben"
+      className="mt-3 space-y-4 rounded-2xl border border-border/70 bg-card p-3 sm:p-5"
+    >
         <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
       <OverdueTasksBlock
         today={today}
@@ -233,7 +227,7 @@ export function DayCalendar({
         onReorder={onReorderTasks}
         withBlockHeading={false}
       />
-      </div>
     </section>
+    </>
   );
 }

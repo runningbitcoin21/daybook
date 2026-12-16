@@ -1,9 +1,6 @@
 // Day-scoped task list, shared by the week (day) view and the month agenda:
 // heading with counter, "Anlegen" action, empty state, task cards — reorderable
 // via drag handle / up-down buttons.
-import { CalendarPlus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { formatDateShort } from '@/lib/date';
 import { orderForList } from '@/lib/tasks';
 import type { Bucket, Subtask, Task } from '@/lib/types';
 import { SortableList } from './SortableList';
@@ -30,7 +27,7 @@ export interface DayTaskSectionProps {
 
 export function DayTaskSection({
   label,
-  day,
+  day: _day,
   today,
   tasks,
   onToggle,
@@ -38,7 +35,7 @@ export function DayTaskSection({
   onRemove,
   onUpdateSubtasks,
   onMove,
-  onAddTaskForDay,
+  onAddTaskForDay: _onAddTaskForDay,
   onReorder,
   withBlockHeading = true,
 }: DayTaskSectionProps) {
@@ -49,7 +46,7 @@ export function DayTaskSection({
       aria-label={label}
       className={
         withBlockHeading
-          ? 'mt-6 space-y-2 rounded-2xl border border-border/60 bg-card/40 p-3 sm:p-4'
+          ? 'mt-3 space-y-2 rounded-2xl border border-border/70 bg-card p-3 sm:p-5'
           : 'space-y-2'
       }
     >
@@ -63,15 +60,6 @@ export function DayTaskSection({
             <span className="ml-1.5 tracking-normal tabular-nums">{ordered.length}</span>
           ) : null}
         </h4>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => onAddTaskForDay(day)}
-          aria-label={`Aufgabe für ${formatDateShort(day)} anlegen`}
-        >
-          <CalendarPlus className="h-4 w-4" />
-          Anlegen
-        </Button>
       </div>
       {ordered.length === 0 ? (
         <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
