@@ -47,13 +47,11 @@ export default function App() {
             await db.setMeta(META_VERIFIER, viaDevice.verifier);
             await db.setMeta(META_KEY, viaDevice);
             const viaId = await importMaster(viaDevice.raw, viaDevice.accountId, viaDevice.verifier, viaDevice.salt);
-            try {
-              await sync.login(viaId);
-            } catch {
-              await sync.register(viaId);
-            }
-            setIdentity(viaId);
-            setPhase('ready');
+            queueMicrotask(() => {
+              setIdentity(viaId);
+              setPhase('ready');
+            });
+            sync.deferAuth(sync.login(viaId).catch(() => sync.register(viaId)));
             return;
           }
         }
@@ -63,14 +61,15 @@ export default function App() {
         }
         const id = await importMaster(saved.raw, saved.accountId, saved.verifier, saved.salt);
         if (!localStorage.getItem('daybook4:device') && !readDeviceCookie()) void rememberDevice(saved);
-        // Token erneuern; kennt der Server das Konto nicht, einmal registrieren.
-        try {
-          await sync.login(id);
-        } catch {
-          await sync.register(id);
-        }
-        setIdentity(id);
-        setPhase('ready');
+        // Sofort anzeigen; Token im Hintergrund erneuern (kennt der Server das
+        // Konto nicht, einmal registrieren). Anfragen warten still darauf.
+        queueMicrotask(() => {
+          setIdentity(id);
+          setPhase('ready');
+        });
+        sync.deferAuth(
+          sync.login(id).catch(() => sync.register(id)),
+        );
       } catch {
         setPhase('unlock');
       }
@@ -84,7 +83,6 @@ export default function App() {
   async function finish(id: Identity) {
     await db.setMeta(META_ID, id.accountId);
     await db.setMeta(META_VERIFIER, id.verifier);
-    await sync.register(id);
     const meta = { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt };
     await db.setMeta(META_KEY, meta);
     void rememberDevice(meta);
@@ -93,6 +91,7 @@ export default function App() {
     localStorage.removeItem('daybook4:locked');
     setIdentity(id);
     setPhase('ready');
+    sync.deferAuth(sync.register(id));
   }
 
   async function unlock() {

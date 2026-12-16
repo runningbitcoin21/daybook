@@ -96,7 +96,20 @@ export function forgetToken(): void {
   localStorage.removeItem('daybook4:token');
 }
 
+/** Ein im Hintergrund laufender Anmelde-/Registrier-Schritt, auf den jede
+ *  Anfrage still wartet (Start soll nicht auf das Netz warten). */
+let authPending: Promise<void> | null = null;
+
+export function deferAuth(p: Promise<unknown>): void {
+  const wait = p.then(
+    () => undefined,
+    () => undefined,
+  );
+  authPending = authPending ? Promise.all([authPending, wait]).then(() => undefined) : wait;
+}
+
 export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  if (authPending) await authPending;
   const raw = body === undefined ? '' : JSON.stringify(body);
   const url = new URL(`${BASE}${path}`, location.href);
   url.username = '';

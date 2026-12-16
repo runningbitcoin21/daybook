@@ -85,6 +85,8 @@ export function useDaybookState(identity: Identity | null) {
   useEffect(() => {
     if (!identity) return;
     let alive = true;
+    // Erst die lokalen Zeilen zeigen, dann mit dem Server abgleichen.
+    const early = window.setTimeout(() => void refresh(), 0);
     // Rückfall: solange die App offen ist, fällige Aufgaben selbst melden.
     const seen = new Set<string>();
     const localTimer = window.setInterval(() => {
@@ -144,6 +146,7 @@ export function useDaybookState(identity: Identity | null) {
     document.addEventListener('visibilitychange', onVis);
     return () => {
       alive = false;
+      window.clearTimeout(early);
       window.clearInterval(localTimer);
       window.clearTimeout(kick);
       window.clearInterval(timer);
