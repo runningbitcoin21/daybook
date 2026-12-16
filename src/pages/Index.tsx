@@ -27,7 +27,7 @@ import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { Skeleton } from '@/components/ui/skeleton';
-import { dueForBucket, type DaybookState } from '@/hooks/useDaybook';
+import type { DaybookState } from '@/hooks/useDaybook';
 import * as sync from '@/lib/sync';
 import { useToast } from '@/hooks/useToast';
 import { baseEventCounts } from '@/lib/base-events';
@@ -739,9 +739,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 <TaskPanel
                   tasks={visibleTasks}
                   today={today}
-                  onQuickAdd={(title, bucket) =>
-                    daybook.addTask({ title, due: dueForBucket(bucket, today) })
-                  }
                   onToggle={daybook.toggleTaskDone}
                   onEdit={openEdit}
                   onRemove={daybook.removeTask}

@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Check, ChevronDown, Pencil, Trash2, X } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { bucketsForTask } from '@/lib/calendar';
 import { localIsoOf } from '@/lib/date';
@@ -20,7 +18,6 @@ const TABS: { value: Bucket; label: string }[] = [
 export interface TaskPanelProps {
   tasks: Task[];
   today: string;
-  onQuickAdd: (title: string, bucket: Bucket) => void;
   onToggle: (task: Task) => void;
   onEdit: (task: Task) => void;
   onRemove: (id: string) => void;
@@ -60,7 +57,6 @@ function loadFilters(): TaskFilters {
 export function TaskPanel({
   tasks,
   today,
-  onQuickAdd,
   onToggle,
   onEdit,
   onRemove,
@@ -72,7 +68,6 @@ export function TaskPanel({
   onDeleteTag,
 }: TaskPanelProps) {
   const [active, setActive] = useState<Bucket>('today');
-  const [draft, setDraft] = useState('');
   const [filters, setFilters] = useState<TaskFilters>(() => loadFilters());
   const [tagMenu, setTagMenu] = useState(false);
   const tagMenuRef = useRef<HTMLDivElement>(null);
@@ -151,13 +146,6 @@ export function TaskPanel({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleTasks, today]);
-
-  const submitDraft = () => {
-    const title = draft.trim();
-    if (!title) return;
-    onQuickAdd(title, active);
-    setDraft('');
-  };
 
   const emptyHint: Record<Bucket, string> = {
     today: 'Nichts fällig — genieße den Tag.',
@@ -369,26 +357,6 @@ export function TaskPanel({
           )}
         </div>
       )}
-      <div className="mb-3 flex gap-2">
-        <Input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              submitDraft();
-            }
-          }}
-          placeholder={active === 'someday' ? 'Neue Idee ohne Datum…' : `Neue Aufgabe für ${active === 'today' ? 'heute' : 'morgen'}…`}
-          aria-label="Neue Aufgabe"
-          className="h-9"
-        />
-        <Button onClick={submitDraft} disabled={!draft.trim()} aria-label="Aufgabe hinzufügen" className="h-9">
-          <Plus className="h-4 w-4" />
-          Hinzufügen
-        </Button>
-      </div>
-
       <p className="px-1 text-[11px] text-muted-foreground" data-testid="task-summary">
         {(() => {
           const open = (list: Task[]) => list.filter((t) => !t.done).length;
