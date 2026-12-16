@@ -43,6 +43,7 @@ export function DayTaskSection({
 
   return (
     <section aria-label={label} className="mt-4 space-y-2">
+      <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
       <div className="flex items-center justify-between">
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {label}
@@ -62,7 +63,7 @@ export function DayTaskSection({
       </div>
       {ordered.length === 0 ? (
         <div className="rounded-xl border border-dashed px-4 py-4 text-center text-sm text-muted-foreground sm:py-6">
-          Keine Aufgaben mit Fälligkeit an diesem Tag.
+          Keine Aufgaben fällig
         </div>
       ) : (
         <SortableList

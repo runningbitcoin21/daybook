@@ -161,6 +161,7 @@ export function DayCalendar({
       </div>
 
       <div className="space-y-4">
+        <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Termine</h4>
         {[
           { label: dayLabel, iso: selectedDay, list: dayEvents },
           { label: nextLabel, iso: nextDay, list: nextEvents },
@@ -185,12 +186,8 @@ export function DayCalendar({
               </div>
             </div>
             {section.list.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-4 text-sm text-muted-foreground">
-                <span>Keine Termine.</span>
-                <Button size="sm" variant="outline" className="h-10" onClick={() => onAddEventForDay(section.iso ?? today)}>
-                  <CalendarPlus className="size-4" aria-hidden="true" />
-                  Termin anlegen
-                </Button>
+              <div className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
+                Keine Termine
               </div>
             ) : (
               <ul className="space-y-1.5">
@@ -221,7 +218,7 @@ export function DayCalendar({
       />
 
       <DayTaskSection
-        label="Fällig an diesem Tag"
+        label={selectedDay === today ? 'Heute fällig' : 'An diesem Tag fällig'}
         day={selectedDay}
         today={today}
         tasks={dayTasks}

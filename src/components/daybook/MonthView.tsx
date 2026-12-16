@@ -265,7 +265,7 @@ export function MonthView({
       </section>
 
       <DayTaskSection
-        label="Fällig an diesem Tag"
+        label={selectedDay === today ? 'Heute fällig' : 'An diesem Tag fällig'}
         day={selectedDay}
         today={today}
         tasks={dayTasks}
