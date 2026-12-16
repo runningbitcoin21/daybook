@@ -91,7 +91,18 @@ export function DayCalendar({
         <h2 className="text-base font-semibold tracking-tight">Kalender</h2>
       </div>
 
-      <div className="mb-3 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
+      <div
+        className="mb-3 grid grid-cols-[1.25rem_repeat(7,minmax(0,1fr))] items-center gap-1"
+        role="group"
+        aria-label="Woche"
+      >
+        <span
+          data-testid="week-number"
+          className="flex items-center justify-center text-[9px] font-medium tabular-nums text-muted-foreground/70"
+        >
+          <span aria-hidden="true">{isoWeekNumber(weekStart)}</span>
+          <span className="sr-only">{`Kalenderwoche ${isoWeekNumber(weekStart)}`}</span>
+        </span>
         {weekDays.map((iso, i) => {
           const dayTaskList = tasksDueOn(tasks, iso);
           // Konsistenzregel: rot = überfällig (offen, Fälligkeit vor heute).
@@ -143,13 +154,6 @@ export function DayCalendar({
       <div className="mb-3">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span
-            data-testid="week-number"
-            aria-label={`Kalenderwoche ${isoWeekNumber(weekStart)}`}
-            className="inline-flex h-5 min-w-5 items-center justify-center rounded-[6px] border border-border/60 bg-transparent px-1 text-[11px] font-medium tabular-nums text-muted-foreground"
-          >
-            {isoWeekNumber(weekStart)}
-          </span>
           <h3 className="truncate text-sm font-semibold tracking-tight sm:text-lg">
             <span className="sm:hidden">{formatDateShort(selectedDay)}</span>
             <span className="hidden sm:inline">{formatDateLong(selectedDay)}</span>
