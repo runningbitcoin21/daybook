@@ -491,7 +491,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Suchen: tag:projekt · -wort · &quot;Phrase&quot;"
           aria-label="Notizen durchsuchen"
           className="pl-9"
         />
