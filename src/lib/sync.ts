@@ -476,10 +476,16 @@ export async function recoverKey(identity: Identity, stream: string): Promise<bo
     let raw: string | null = null;
     const { deriveCodeKey } = await import('./crypto');
     if (res.code) {
-      // Altverpackung: mit dem Code geöffnet.
+      // Altverpackung: mit dem Code geöffnet — und gleich auf die
+      // Master-Verpackung umgestellt, damit der Code beim Server verschwindet.
       raw = await unwrapKey(await deriveCodeKey(res.code), { ct: res.wrap_ct, nonce: res.wrap_nonce });
       if (!raw) return false;
-      await setMeta(`code:${stream}`, res.code);
+      try {
+        const wrapped = await seal(identity.master, { contentKey: raw }, rowAad('member', res.owner, stream));
+        await call('PUT', '/shares/members/key', { owner: res.owner, stream, wrapCt: wrapped.ct, wrapNonce: wrapped.nonce });
+      } catch {
+        await setMeta(`code:${stream}`, res.code);
+      }
     } else {
       // Neue Verpackung: mit dem eigenen Master geöffnet (Server kann nichts davon ableiten).
       const payload = await open<{ contentKey: string }>(identity.master, { ct: res.wrap_ct, nonce: res.wrap_nonce }, rowAad('member', res.owner, stream));
