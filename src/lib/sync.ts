@@ -1,7 +1,7 @@
 // Netz + Runde (v4). Eine Runde: Pull seit Cursor → anwenden → Cursor →
 // alle unbestätigten Zeilen pushen → nur Bestätigtes als gesendet merken.
 // Der Server sieht nur Chiffrat; Zeitstempel sind Client-Sache (LWW).
-import { open, seal, unwrapKey, wrapKey, type Identity, type Sealed } from './crypto';
+import { open, seal, rowAad, unwrapKey, wrapKey, type Identity, type Sealed } from './crypto';
 import { allRows, deleteRow, deleteRows, getMeta, putRows, setMeta, type Kind, type Row } from './db';
 
 const BASE = '/sync/v4';
@@ -70,22 +70,49 @@ function token(): string {
   return localStorage.getItem('daybook4:token') ?? '';
 }
 
-/** Ereigniskanal: ruft `onPing`, sobald ein anderes Gerät schreibt. */
+/** Ereigniskanal: ruft `onPing`, sobald ein anderes Gerät schreibt.
+ *  Der Token steht nicht in der URL — jede Verbindung holt sich eine
+ *  Einmal-Karte (60 s gültig); bei Abbruch wird neu verbunden. */
 export function watch(onPing: () => void): () => void {
   if (!token() || typeof EventSource === 'undefined') return () => undefined;
-  const url = new URL(`${BASE}/events`, location.href);
-  url.username = '';
-  url.password = '';
-  url.searchParams.set('token', token());
-  const src = new EventSource(url.toString());
-  let last = 0;
-  src.onmessage = () => {
-    const now = Date.now();
-    if (now - last < 300) return;
-    last = now;
-    onPing();
+  let closed = false;
+  let src: EventSource | null = null;
+  let retry: number | null = null;
+
+  const connect = () => {
+    void call<{ ticket: string }>('POST', '/events/ticket')
+      .then(({ ticket }) => {
+        if (closed) return;
+        const url = new URL(`${BASE}/events`, location.href);
+        url.username = '';
+        url.password = '';
+        url.searchParams.set('ticket', ticket);
+        const es = new EventSource(url.toString());
+        src = es;
+        let last = 0;
+        es.onmessage = () => {
+          const now = Date.now();
+          if (now - last < 300) return;
+          last = now;
+          onPing();
+        };
+        es.onerror = () => {
+          es.close();
+          if (closed) return;
+          retry = window.setTimeout(connect, 3000);
+        };
+      })
+      .catch(() => {
+        if (!closed) retry = window.setTimeout(connect, 5000);
+      });
   };
-  return () => src.close();
+  connect();
+
+  return () => {
+    closed = true;
+    if (retry !== null) window.clearTimeout(retry);
+    src?.close();
+  };
 }
 
 export function saveToken(value: string): void {
@@ -276,7 +303,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
       continue;
     }
     if (change.stream === 'keys') {
-      const payload = await open<{ sealed: Sealed }>(identity.master, { ct: change.ct ?? '', nonce: change.nonce ?? '' }).catch(() => null);
+      const payload = await open<{ sealed: Sealed }>(identity.master, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref)).catch(() => null);
       if (!payload?.sealed) {
         // Eine unlesbare Zeile darf die Runde NICHT abbrechen — sonst hängt
         // der Cursor für immer an ihr und nichts danach kommt je an.
@@ -295,7 +322,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
       lastRev = change.rev ?? lastRev;
       continue;
     }
-    const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }).catch(() => null);
+    const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref)).catch(() => null);
     if (!row) {
       lastRev = change.rev ?? lastRev;
       continue;
@@ -349,7 +376,8 @@ export async function round(identity: Identity): Promise<RoundResult> {
       ? await getKey(identity, row.kind === 'calendars' ? row.id : row.ref)
       : identity.master;
     if (!key) continue;
-    const sealed = await seal(key, row.data);
+    const rowRef = row.kind === 'calendars' ? row.id : row.ref;
+    const sealed = await seal(key, row.data, rowAad(row.kind, row.id, rowRef));
     (changes[row.kind] ??= []).push({
       stream: row.kind,
       id: row.id,
@@ -417,8 +445,18 @@ export async function redeemInvite(identity: Identity, code: string): Promise<Jo
   // Für dieses Gerät mit dem MASTER neu verpacken (der Code ist danach egal).
   await setMeta(keySlot(res.stream), await wrapKey(identity.master, raw));
   await setMeta(`role:${res.stream}`, res.role);
-  // Code merken: fehlt der Schlüssel später, lässt er sich neu holen.
-  await setMeta(`code:${res.stream}`, code);
+  // Auch beim Server die Code-Verpackung durch eine Master-Verpackung
+  // ersetzen: danach liegt dort kein (Code + Wrap)-Paar mehr herum.
+  let rewrapped = false;
+  try {
+    const wrapped = await seal(identity.master, { contentKey: raw }, rowAad('member', res.owner, res.stream));
+    await call('PUT', '/shares/members/key', { owner: res.owner, stream: res.stream, wrapCt: wrapped.ct, wrapNonce: wrapped.nonce });
+    rewrapped = true;
+  } catch {
+    /* alter Server: dann bleibt der Code als Rückfall gemerkt */
+  }
+  // Code nur merken, wenn er noch gebraucht wird (Altverpackung).
+  if (!rewrapped) await setMeta(`code:${res.stream}`, code);
   // Ohne Schlüssel wurde früher nichts angewendet — von vorne ziehen.
   await setMeta(`cursor:${res.owner}:${res.stream}`, 0);
   return { owner: res.owner, stream: res.stream, role: res.role };
@@ -430,16 +468,25 @@ export async function redeemInvite(identity: Identity, code: string): Promise<Jo
  */
 export async function recoverKey(identity: Identity, stream: string): Promise<boolean> {
   try {
-    const res = await call<{ wrap_ct: string; wrap_nonce: string; code: string }>(
+    const res = await call<{ owner: string; wrap_ct: string; wrap_nonce: string; code: string | null }>(
       'GET',
       `/shares/key?stream=${encodeURIComponent(stream)}`,
     );
     if (!res.wrap_ct) return false;
+    let raw: string | null = null;
     const { deriveCodeKey } = await import('./crypto');
-    const raw = await unwrapKey(await deriveCodeKey(res.code), { ct: res.wrap_ct, nonce: res.wrap_nonce });
-    if (!raw) return false;
+    if (res.code) {
+      // Altverpackung: mit dem Code geöffnet.
+      raw = await unwrapKey(await deriveCodeKey(res.code), { ct: res.wrap_ct, nonce: res.wrap_nonce });
+      if (!raw) return false;
+      await setMeta(`code:${stream}`, res.code);
+    } else {
+      // Neue Verpackung: mit dem eigenen Master geöffnet (Server kann nichts davon ableiten).
+      const payload = await open<{ contentKey: string }>(identity.master, { ct: res.wrap_ct, nonce: res.wrap_nonce }, rowAad('member', res.owner, stream));
+      if (!payload?.contentKey) return false;
+      raw = payload.contentKey;
+    }
     await setMeta(keySlot(stream), await wrapKey(identity.master, raw));
-    await setMeta(`code:${stream}`, res.code);
     return true;
   } catch {
     return false;
@@ -520,7 +567,7 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
         continue;
       }
       const key = await getKey(identity, change.ref);
-      const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
+      const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref));
       if (!row) continue;
       if (local && !(await foreignIds())[change.id]) {
         // Eigene Kopie eines fremden Kalenders: als fremd merken und dann

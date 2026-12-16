@@ -35,6 +35,8 @@ export interface NoteTrashItem {
   createdAt: number;
   updatedAt: number;
   deletedAt: number;
+  calendarId?: string | null;
+  createdBy?: string;
 }
 
 /** Dateiname als Kalendername: Hash-Präfix und Endung weg. */
@@ -558,7 +560,7 @@ export function useDaybookState(identity: Identity | null) {
 
   // --- Notizen -------------------------------------------------------------
 
-  async function addNote(draft: NoteDraft): Promise<string> {
+  async function addNote(draft: NoteDraft & { createdBy?: string }): Promise<string> {
     const id = crypto.randomUUID();
     const now = Date.now();
     const calendarId = draft.calendarId || null;
@@ -575,7 +577,7 @@ export function useDaybookState(identity: Identity | null) {
         createdAt: now,
         archived: Boolean(draft.archived),
         calendarId,
-        createdBy: identity?.accountId ?? '',
+        createdBy: draft.createdBy || identity?.accountId || '',
       },
     });
     await refresh();
@@ -719,12 +721,16 @@ export function useDaybookState(identity: Identity | null) {
         createdAt: Number(row.data.createdAt ?? row.updatedAt),
         updatedAt: row.updatedAt,
         deletedAt: Date.now(),
+        calendarId: (row.data.calendarId as string | null | undefined) ?? null,
+        createdBy: String(row.data.createdBy ?? ''),
       };
       await db.setMeta(TRASH_KEY, [item, ...trash.filter((t) => t.id !== id)].slice(0, 50));
     }
-    await sync.queueTombstone('notes', id, '');
+    // Grabstein mit der Ref der Zeile: sonst sehen Mitglieder die Löschung nie.
+    await sync.queueTombstone('notes', id, row?.ref ?? '');
     await db.deleteRow('notes', id);
     await refresh();
+    if (identity) void sync.round(identity);
   }
 
   /** Notiz aus dem Papierkorb zurückholen (als neue Zeile mit neuem id). */
@@ -733,7 +739,15 @@ export function useDaybookState(identity: Identity | null) {
     const item = trash.find((t) => t.id === id);
     if (!item) return;
     await db.setMeta(TRASH_KEY, trash.filter((t) => t.id !== id));
-    await addNote({ title: item.title, body: item.body, tags: item.tags, pinned: item.pinned });
+    // Kalender und Urheber erhalten: eine geteilte Notiz bleibt geteilt.
+    await addNote({
+      title: item.title,
+      body: item.body,
+      tags: item.tags,
+      pinned: item.pinned,
+      calendarId: item.calendarId ?? null,
+      createdBy: item.createdBy || undefined,
+    });
     await refresh();
   }
 
@@ -780,8 +794,22 @@ export function useDaybookState(identity: Identity | null) {
   async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null; tags?: string[] }) {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, tags: draft.tags !== undefined ? cleanTags([...draft.tags, ...inlineTags(draft.notes ?? '')]) : row.data.tags }, ref: draft.calendarId !== undefined ? (draft.calendarId ?? '') : row.ref });
-    void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
+    const oldRef = row.ref || '';
+    const target = draft.calendarId !== undefined ? (draft.calendarId ?? '') : oldRef;
+    const data = { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, tags: draft.tags !== undefined ? cleanTags([...draft.tags, ...inlineTags(draft.notes ?? '')]) : row.data.tags };
+    if (oldRef && target !== oldRef) {
+      // Kalenderwechsel: neue Zeile + Grabstein unter der alten Ref, sonst
+      // behalten die Mitglieder des alten Kalenders ihre Kopie für immer.
+      const newId = crypto.randomUUID();
+      await db.putRow({ kind: 'tasks', id: newId, ref: target, updatedAt: Date.now(), data });
+      await sync.queueTombstone('tasks', id, oldRef);
+      await db.deleteRow('tasks', id);
+      if (oldRef !== '') void scheduleReminder(id, null, '');
+      void setReminderFor(newId, draft.due, draft.dueTime ?? null, draft.title);
+    } else {
+      await db.putRow({ ...row, updatedAt: Date.now(), data, ref: target });
+      void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
+    }
     await refresh();
     if (identity) void sync.round(identity);
   }

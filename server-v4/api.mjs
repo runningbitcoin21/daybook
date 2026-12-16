@@ -1,7 +1,29 @@
 // v4-HTTP-Schicht. Bearer-Token, JSON, enge Grenzen.
 import { ApiError } from './store.mjs';
+import { randomBytes } from 'node:crypto';
 
 const MAX_BODY = 16 * 1024 * 1024;
+
+// Einfache Drossel gegen Passwort-/Code-Raten: Zähler je (IP, Route).
+const buckets = new Map();
+const THROTTLE_OFF = process.env.NODE_ENV === 'test' || process.env.DAYBOOK_NO_THROTTLE === '1';
+function throttle(req, route, max, windowMs = 60_000) {
+  if (THROTTLE_OFF) return;
+  const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+  const key = `${route}:${ip}`;
+  const t = Date.now();
+  const b = buckets.get(key);
+  if (!b || b.reset < t) {
+    if (buckets.size > 5000) buckets.clear();
+    buckets.set(key, { n: 1, reset: t + windowMs });
+    return;
+  }
+  b.n += 1;
+  if (b.n > max) throw new ApiError(429, 'too many requests');
+}
+
+// Einmal-Karten für den Ereigniskanal (Token nicht mehr in der URL).
+const tickets = new Map();
 
 // Offene Ereigniskanäle (SSE) je Konto — für sofortiges Wecken des anderen
 // Geräts. Rein im Speicher; bei Neustart baut der Client neu auf.
@@ -24,13 +46,13 @@ const json = (res, status, payload) => {
   res.end(body);
 };
 
-export function readBody(req) {
+export function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > max) {
         reject(new ApiError(413, 'body too large'));
         req.destroy();
         return;
@@ -49,8 +71,8 @@ const bearer = (req) => {
 
 export async function handle(req, res, pathname, query, store) {
   try {
-    const body = async () => {
-      const raw = await readBody(req);
+    const body = async (max) => {
+      const raw = await readBody(req, max);
       if (!raw) return {};
       try {
         return JSON.parse(raw);
@@ -60,22 +82,42 @@ export async function handle(req, res, pathname, query, store) {
     };
 
     if (req.method === 'POST' && pathname === '/api/v1/register') {
-      const data = await body();
+      throttle(req, 'register', 20);
+      const data = await body(8192);
       store.register(data.accountId, data.verifier);
       json(res, 200, { ok: true, token: store.login(data.accountId, data.verifier).token });
       return true;
     }
 
     if (req.method === 'POST' && pathname === '/api/v1/login') {
-      const data = await body();
+      throttle(req, 'login', 20);
+      const data = await body(8192);
       json(res, 200, store.login(data.accountId, data.verifier));
       return true;
     }
 
     // Ereigniskanal: meldet neue Revisionen, sobald jemand schreibt.
+    if (req.method === 'POST' && pathname === '/api/v1/events/ticket') {
+      const account = store.accountOf(bearer(req));
+      const ticket = randomBytes(16).toString('hex');
+      const t = Date.now();
+      for (const [k, v] of tickets) if (v.exp < t) tickets.delete(k);
+      tickets.set(ticket, { account, exp: t + 60_000 });
+      json(res, 201, { ticket });
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/events') {
-      const token = query.get('token') ?? bearer(req);
-      const account = store.accountOf(token);
+      let account;
+      const ticket = query.get('ticket');
+      if (ticket) {
+        const hit = tickets.get(ticket);
+        tickets.delete(ticket);
+        if (!hit || hit.exp < Date.now()) throw new ApiError(401, 'ticket invalid');
+        account = hit.account;
+      } else {
+        account = store.accountOf(query.get('token') ?? bearer(req));
+      }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -104,7 +146,8 @@ export async function handle(req, res, pathname, query, store) {
 
     // Client-Telemetrie: auch hinter dem Proxy, der POST auf /debug-log schluckt.
     if (req.method === 'POST' && pathname === '/api/v1/debug') {
-      const data = await body();
+      throttle(req, 'debug', 30);
+      const data = await body(8192);
       const logPath = process.env.DAYBOOK_DEBUG_LOG || '/opt/data/logs/daybook-debug.log';
       try {
         const { appendFile, stat, rename } = await import('node:fs/promises');
@@ -130,14 +173,15 @@ export async function handle(req, res, pathname, query, store) {
 
     if (req.method === 'POST' && pathname === '/api/v1/push/sub') {
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(4096);
       store.addPush(account, String(data.endpoint), String(data.p256dh), String(data.auth));
       json(res, 201, { ok: true });
       return true;
     }
 
     if (req.method === 'DELETE' && pathname === '/api/v1/push/sub') {
-      store.dropPush(String(query.get('endpoint') ?? ''));
+      const account = store.accountOf(bearer(req));
+      store.dropPush(account, String(query.get('endpoint') ?? ''));
       json(res, 200, { ok: true });
       return true;
     }
@@ -145,7 +189,7 @@ export async function handle(req, res, pathname, query, store) {
     if (req.method === 'POST' && pathname === '/api/v1/reminders') {
       const account = store.accountOf(bearer(req));
       const data = await body();
-      if (data.at === null) store.clearReminder(String(data.id));
+      if (data.at === null) store.clearReminder(String(data.id), account);
       else store.setReminder(String(data.id), account, Number(data.at), String(data.title || 'Aufgabe'));
       json(res, 200, { ok: true });
       return true;
@@ -153,7 +197,8 @@ export async function handle(req, res, pathname, query, store) {
 
     // Vertrauenswürdige Geräte: ohne Passphrase entsperren.
     if (req.method === 'POST' && pathname === '/api/v1/devices/unlock') {
-      const data = await body();
+      throttle(req, 'unlock', 20);
+      const data = await body(4096);
       const hit = store.deviceUnlock(String(data.id), String(data.hash));
       if (!hit) throw new ApiError(401, 'Gerät unbekannt');
       json(res, 200, hit);
@@ -228,15 +273,16 @@ export async function handle(req, res, pathname, query, store) {
 
     const wrapMatch = pathname.match(/^\/api\/v1\/shares\/([A-F0-9]{6,})$/);
     if (req.method === 'PUT' && wrapMatch) {
-      store.accountOf(bearer(req));
+      const account = store.accountOf(bearer(req));
       const data = await body();
-      json(res, 200, store.setWrap(wrapMatch[1], data.wrapCt, data.wrapNonce));
+      json(res, 200, store.setWrap(wrapMatch[1], data.wrapCt, data.wrapNonce, account));
       return true;
     }
 
     if (req.method === 'POST' && pathname === '/api/v1/shares/redeem') {
+      throttle(req, 'redeem', 20);
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(4096);
       json(res, 200, store.redeem(String(data.code ?? '').toUpperCase(), account));
       return true;
     }
@@ -253,6 +299,13 @@ export async function handle(req, res, pathname, query, store) {
       const hit = store.memberKey(account, stream);
       if (!hit || !hit.wrap_ct) throw new ApiError(404, 'kein Schlüssel');
       json(res, 200, hit);
+      return true;
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/v1/shares/members/key') {
+      const account = store.accountOf(bearer(req));
+      const data = await body(8192);
+      json(res, 200, store.setMemberWrap(account, String(data.owner), String(data.stream), String(data.wrapCt), String(data.wrapNonce)));
       return true;
     }
 

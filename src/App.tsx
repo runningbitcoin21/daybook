@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } from '@/lib/crypto';
 import * as db from '@/lib/db';
-import { deviceUnlock, readDeviceCookie, rememberDevice } from '@/lib/devices';
+import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
 import { useDaybookState } from '@/hooks/useDaybook';
 import Index from '@/pages/Index';
@@ -81,6 +81,18 @@ export default function App() {
   }, [identity]);
 
   async function finish(id: Identity) {
+    // Anderes Konto als zuvor? Dann alte Zeilen (mit dem alten Master
+    // verschlüsselt) und Cursor wegwerfen, sonst wandern sie ins neue Konto.
+    const prev = await db.getMeta<string>(META_ID);
+    if (prev && prev !== id.accountId) {
+      try {
+        await db.clearAll();
+      } catch {
+        /* egal */
+      }
+      sync.forgetToken();
+      localStorage.removeItem('daybook4:locked');
+    }
     await db.setMeta(META_ID, id.accountId);
     await db.setMeta(META_VERIFIER, id.verifier);
     const meta = { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt };
@@ -107,8 +119,12 @@ export default function App() {
       try {
         await sync.login(id);
         await finish(id);
-      } catch {
-        setPending(id);
+      } catch (err) {
+        // Nur „Konto unbekannt" heißt neu anlegen. 401 = falsche Passphrase,
+        // 0/5xx = Netz oder Server — dann nicht zum Anlegen verleiten.
+        if (err instanceof sync.ApiError && err.status === 404) setPending(id);
+        else if (err instanceof sync.ApiError && err.status === 401) setError('Passphrase passt nicht zu diesem Konto.');
+        else setError('Keine Verbindung zum Server — bitte später erneut versuchen.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
@@ -118,6 +134,18 @@ export default function App() {
   }
 
   async function clearDevice() {
+    // Auch das vertrauenswürdige Gerät vergessen (lokal + Server), sonst
+    // entsperrt der nächste Ladevorgang ohne Passphrase wieder.
+    const dev = loadDevice();
+    if (dev) {
+      try {
+        await sync.call('DELETE', `/devices/${encodeURIComponent(dev.id)}`);
+      } catch {
+        /* Server nicht erreichbar — lokal trotzdem vergessen */
+      }
+      forgetDevice();
+    }
+    localStorage.removeItem('daybook4:locked');
     try {
       await db.clearAll();
     } catch {

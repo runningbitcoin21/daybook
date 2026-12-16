@@ -87,21 +87,30 @@ export interface Sealed {
   nonce: string;
 }
 
-export async function seal(key: CryptoKey, value: unknown): Promise<Sealed> {
-  const nonce = randomBytes(12);
-  const data = enc.encode(JSON.stringify(value));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce as unknown as BufferSource }, key, data);
-  return { ct: toB64(new Uint8Array(ct)), nonce: toB64(nonce) };
+/** Bindet eine Zeile an ihren Platz (Stream, Id, Kalender-Ref): Ändert der
+ *  Server ref/id/stream auf der Leitung, schlägt das Öffnen fehl. */
+export function rowAad(stream: string, id: string, ref: string): string {
+  return `${stream}\u0000${id}\u0000${ref}`;
 }
 
-export async function open<T>(key: CryptoKey | undefined, sealed: Sealed): Promise<T | null> {
+export async function seal(key: CryptoKey, value: unknown, aad?: string): Promise<Sealed> {
+  const nonce = randomBytes(12);
+  const data = enc.encode(JSON.stringify(value));
+  const params: AesGcmParams = { name: 'AES-GCM', iv: nonce as unknown as BufferSource };
+  if (aad !== undefined) params.additionalData = enc.encode(aad);
+  const ct = await crypto.subtle.encrypt(params, key, data);
+  // "v2." markiert: mit AAD versiegelt (alte Zeilen bleiben ohne Bindeglied lesbar).
+  return { ct: (aad !== undefined ? 'v2.' : '') + toB64(new Uint8Array(ct)), nonce: toB64(nonce) };
+}
+
+export async function open<T>(key: CryptoKey | undefined, sealed: Sealed, aad?: string): Promise<T | null> {
   if (!key) return null;
+  const tagged = sealed.ct.startsWith('v2.');
+  const ctB64 = tagged ? sealed.ct.slice(3) : sealed.ct;
   try {
-    const data = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromB64(sealed.nonce) as unknown as BufferSource },
-      key,
-      fromB64(sealed.ct) as unknown as BufferSource,
-    );
+    const params: AesGcmParams = { name: 'AES-GCM', iv: fromB64(sealed.nonce) as unknown as BufferSource };
+    if (tagged) params.additionalData = enc.encode(aad ?? '');
+    const data = await crypto.subtle.decrypt(params, key, fromB64(ctB64) as unknown as BufferSource);
     return JSON.parse(dec.decode(data)) as T;
   } catch {
     return null;

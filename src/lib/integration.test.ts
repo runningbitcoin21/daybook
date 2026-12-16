@@ -498,3 +498,60 @@ describe('Notizen', () => {
     expect(rows[0].data.notes).toBe('mit #inline');
   });
 });
+
+describe('Härtung: Teilen ohne Code-Wrap, Grabstein-Ref', () => {
+  it('neues Gerät holt den Kalenderschlüssel über die Master-Verpackung (Code beim Server gelöscht)', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount('owner teilen passwort');
+    const calId = await addCalendar(owner);
+    await addEvent(calId, 'Familientermin');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'read');
+
+    device();
+    const guest = await newAccount('guest teilen passwort');
+    await sync.redeemInvite(guest, code);
+    // Der Server hat jetzt nur noch die Master-Verpackung des Gasts.
+    const key = await fetch(`${base}/api/v1/shares/key?stream=${calId}`, { headers: { Authorization: `Bearer ${localStorage.getItem('daybook4:token')}` } }).then((r) => r.json());
+    expect(key.code).toBeNull();
+    expect(key.wrap_ct.startsWith('v2.')).toBe(true);
+
+    // Frisches Gerät desselben Gasts: kein lokaler Schlüssel, kein Code.
+    device();
+    const guest2 = await deriveIdentity('guest teilen passwort', guest.salt);
+    await sync.login(guest2);
+    expect(await sync.recoverKey(guest2, calId)).toBe(true);
+    await sync.pullForeign(guest2, await sync.joinedShares());
+    expect((await db.allRows('events')).map((e) => e.data.title)).toEqual(['Familientermin']);
+  });
+
+  it('Gast sieht die Löschung einer geteilten Notiz (Grabstein trägt die Kalender-Ref)', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount('owner loeschen passwort');
+    const calId = await addCalendar(owner);
+    const noteId = crypto.randomUUID();
+    await db.putRow({ kind: 'notes', id: noteId, ref: calId, updatedAt: Date.now(), data: { title: 'Rezept', body: 'x', tags: [], calendarId: calId, createdBy: owner.accountId } });
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('guest loeschen passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    expect((await db.allRows('notes')).map((r) => r.data.title)).toEqual(['Rezept']);
+
+    device();
+    const owner2 = await deriveIdentity('owner loeschen passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.queueTombstone('notes', noteId, calId);
+    await db.deleteRow('notes', noteId);
+    await sync.round(owner2);
+
+    device();
+    const guest2 = await deriveIdentity('guest loeschen passwort', guest.salt);
+    await sync.login(guest2);
+    await sync.round(guest2);
+    await sync.pullForeign(guest2, await sync.joinedShares());
+    expect(await db.allRows('notes')).toEqual([]);
+  });
+});

@@ -155,6 +155,8 @@ export function createStore(path, { now = () => Date.now() } = {}) {
     },
 
     addPush(account, endpoint, p256dh, auth) {
+      const row = db.prepare('SELECT account FROM pushes WHERE endpoint=?').get(endpoint);
+      if (row && row.account !== account) throw new ApiError(409, 'endpoint in use');
       db.prepare('INSERT OR REPLACE INTO pushes (endpoint, account, p256dh, auth) VALUES (?,?,?,?)').run(
         endpoint,
         account,
@@ -167,12 +169,14 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       return db.prepare('SELECT endpoint, p256dh, auth FROM pushes WHERE account=?').all(account);
     },
 
-    dropPush(endpoint) {
-      db.prepare('DELETE FROM pushes WHERE endpoint=?').run(endpoint);
+    dropPush(account, endpoint) {
+      db.prepare('DELETE FROM pushes WHERE endpoint=? AND account=?').run(endpoint, account);
     },
 
     /** Erinnerung setzen (überschreibt dieselbe Aufgabe). */
     setReminder(id, account, at, title) {
+      const row = db.prepare('SELECT account FROM reminders WHERE id=?').get(id);
+      if (row && row.account !== account) throw new ApiError(403, 'fremde Erinnerung');
       db.prepare('INSERT OR REPLACE INTO reminders (id, account, at, title, sent) VALUES (?,?,?,?,0)').run(
         id,
         account,
@@ -181,8 +185,8 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       );
     },
 
-    clearReminder(id) {
-      db.prepare('DELETE FROM reminders WHERE id=?').run(id);
+    clearReminder(id, account) {
+      db.prepare('DELETE FROM reminders WHERE id=? AND account=?').run(id, account);
     },
 
     /** Fällige Erinnerungen aller Konten holen. */
@@ -256,7 +260,7 @@ export function createStore(path, { now = () => Date.now() } = {}) {
           for (const rec of list) {
             if (
               !rec || !ID_RE.test(rec.id ?? '') || typeof rec.ct !== 'string' || typeof rec.nonce !== 'string' ||
-              !Number.isFinite(rec.updatedAt) || rec.ct.length > MAX_RECORD || (rec.ct === '' && rec.deleted !== true)
+              !Number.isFinite(rec.updatedAt) || rec.updatedAt > now() + 5 * 60_000 || rec.ct.length > MAX_RECORD || (rec.ct === '' && rec.deleted !== true)
             ) continue;
             const existing = db
               .prepare('SELECT updated_at, ct FROM records WHERE account=? AND stream=? AND id=?')
@@ -328,9 +332,10 @@ export function createStore(path, { now = () => Date.now() } = {}) {
     },
 
     /** Verpackten Schlüssel zu einem Code nachtragen. */
-    setWrap(code, wrapCt, wrapNonce) {
-      const share = db.prepare('SELECT code FROM shares WHERE code=?').get(code);
+    setWrap(code, wrapCt, wrapNonce, account) {
+      const share = db.prepare('SELECT code, owner FROM shares WHERE code=?').get(code);
       if (!share) throw new ApiError(404, 'unknown code');
+      if (account !== undefined && share.owner !== account) throw new ApiError(403, 'not owner');
       db.prepare('UPDATE shares SET wrap_ct=?, wrap_nonce=? WHERE code=?').run(wrapCt, wrapNonce, code);
       return { ok: true };
     },
@@ -362,6 +367,22 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       return db
         .prepare('SELECT owner, wrap_ct, wrap_nonce, code FROM members WHERE account=? AND stream=?')
         .get(guest, stream);
+    },
+
+    /** Mitglied packt den Kalender-Schlüssel mit seinem eigenen Master neu:
+     *  ab jetzt hält der Server nur noch diese Verpackung, nicht mehr Code+Wrap. */
+    setMemberWrap(guest, owner, stream, wrapCt, wrapNonce) {
+      const row = db.prepare('SELECT code FROM members WHERE account=? AND owner=? AND stream=?').get(guest, owner, stream);
+      if (!row) throw new ApiError(404, 'not a member');
+      db.prepare('UPDATE members SET wrap_ct=?, wrap_nonce=?, code=NULL WHERE account=? AND owner=? AND stream=?').run(
+        wrapCt,
+        wrapNonce,
+        guest,
+        owner,
+        stream,
+      );
+      if (row.code) db.prepare("UPDATE shares SET wrap_ct='', wrap_nonce='' WHERE code=?").run(row.code);
+      return { ok: true };
     },
 
     sharesOf(owner) {

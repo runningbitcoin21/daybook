@@ -230,3 +230,66 @@ describe('Schlüssel-Nachschlag', () => {
     expect((await req('GET', '/api/v1/shares/key?stream=cal-2', null, guest.token)).status).toBe(404);
   });
 });
+
+describe('Härtung (Scope, Clamp, Member-Wrap)', () => {
+  it('fremde Erinnerung: nicht überschreibbar, nicht löschbar', async () => {
+    const a = await account();
+    const b = await account();
+    const at = Date.now() + 60_000;
+    await req('POST', '/api/v1/reminders', { id: 'task-1', at, title: 'Müll' }, a.token);
+    const steal = await req('POST', '/api/v1/reminders', { id: 'task-1', at, title: 'Spam' }, b.token);
+    expect(steal.status).toBe(403);
+    await req('POST', '/api/v1/reminders', { id: 'task-1', at: null, title: 'Müll' }, b.token);
+    expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).toContain('task-1');
+    await req('POST', '/api/v1/reminders', { id: 'task-1', at: null, title: 'Müll' }, a.token);
+    expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).not.toContain('task-1');
+  });
+
+  it('Push-Abo: Löschen nur mit eigenem Token, Endpoint wechselt nicht den Besitzer', async () => {
+    const a = await account();
+    const b = await account();
+    await req('POST', '/api/v1/push/sub', { endpoint: 'https://push/1', p256dh: 'p', auth: 'a' }, a.token);
+    expect((await req('DELETE', '/api/v1/push/sub?endpoint=https://push/1')).status).toBe(401);
+    await req('DELETE', '/api/v1/push/sub?endpoint=https://push/1', null, b.token);
+    expect(store.pushes(a.id).length).toBe(1);
+    expect((await req('POST', '/api/v1/push/sub', { endpoint: 'https://push/1', p256dh: 'p', auth: 'a' }, b.token)).status).toBe(409);
+    await req('DELETE', '/api/v1/push/sub?endpoint=https://push/1', null, a.token);
+    expect(store.pushes(a.id).length).toBe(0);
+  });
+
+  it('Wrap setzen darf nur der Besitzer des Codes', async () => {
+    const owner = await account();
+    const stranger = await account();
+    const created = await req('POST', '/api/v1/shares', { stream: 'cal-x', role: 'read' }, owner.token);
+    const bad = await req('PUT', `/api/v1/shares/${created.body.code}`, { wrapCt: 'boese', wrapNonce: 'n' }, stranger.token);
+    expect(bad.status).toBe(403);
+    expect((await req('PUT', `/api/v1/shares/${created.body.code}`, { wrapCt: 'ct', wrapNonce: 'n' }, owner.token)).status).toBe(200);
+  });
+
+  it('updatedAt in der Zukunft wird abgelehnt', async () => {
+    const a = await account();
+    const future = Date.now() + 10 * 24 * 3600_000;
+    const res = await req('POST', '/api/v1/push', { changes: { notes: [{ stream: 'notes', ...rec('n1', 'ct1', future) }] } }, a.token);
+    expect(res.body.applied).toEqual([]);
+    expect((await req('GET', '/api/v1/pull?cursor=0', null, a.token)).body.changes.length).toBe(0);
+  });
+
+  it('Mitglied verpackt neu: Schlüssel-Endpunkt liefert Master-Verpackung ohne Code', async () => {
+    const owner = await account();
+    const guest = await account();
+    const created = await req('POST', '/api/v1/shares', { stream: 'cal-m', role: 'read' }, owner.token);
+    await req('PUT', `/api/v1/shares/${created.body.code}`, { wrapCt: 'ct', wrapNonce: 'n' }, owner.token);
+    await req('POST', '/api/v1/shares/redeem', { code: created.body.code }, guest.token);
+    const stranger = await account();
+    const bad = await req('PUT', '/api/v1/shares/members/key', { owner: owner.id, stream: 'cal-m', wrapCt: 'x', wrapNonce: 'y' }, stranger.token);
+    expect(bad.status).toBe(404);
+    const ok = await req('PUT', '/api/v1/shares/members/key', { owner: owner.id, stream: 'cal-m', wrapCt: 'v2.wrap', wrapNonce: 'n2' }, guest.token);
+    expect(ok.status).toBe(200);
+    const hit = await req('GET', '/api/v1/shares/key?stream=cal-m', null, guest.token);
+    expect(hit.body.wrap_ct).toBe('v2.wrap');
+    expect(hit.body.code).toBeNull();
+    // Die Code-Verpackung im shares-Eintrag ist auch weg.
+    const again = await req('POST', '/api/v1/shares/redeem', { code: created.body.code }, (await account()).token);
+    expect(again.body.wrapCt).toBe('');
+  });
+});

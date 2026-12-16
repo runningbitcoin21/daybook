@@ -1,6 +1,6 @@
 // Krypto v4: Ableitung, Ver-/Entschlüsseln, Manipulationserkennung, Code-Schlüssel.
 import { describe, it, expect } from 'vitest';
-import { deriveIdentity, seal, open, newContentKey, exportKey, importKey, wrapKey, unwrapKey, deriveCodeKey, randomHex } from './crypto';
+import { deriveIdentity, seal, open, newContentKey, exportKey, importKey, wrapKey, unwrapKey, deriveCodeKey, randomHex, rowAad } from './crypto';
 
 describe('Identität', () => {
   it('gleiche Passphrase + Salz = gleiche Identität', async () => {
@@ -74,5 +74,22 @@ describe('Inhalt', () => {
 
   it('randomHex liefert verschiedenes', () => {
     expect(randomHex(4)).not.toBe(randomHex(4));
+  });
+});
+
+describe('Zeilen-Bindung (AAD)', () => {
+  it('gleiche ref öffnet, andere ref nicht', async () => {
+    const id = await deriveIdentity('aad-test-passphrase');
+    const sealed = await seal(id.master, { text: 'geheim' }, rowAad('notes', 'n1', 'cal-a'));
+    expect(sealed.ct.startsWith('v2.')).toBe(true);
+    expect(await open(id.master, sealed, rowAad('notes', 'n1', 'cal-a'))).toEqual({ text: 'geheim' });
+    expect(await open(id.master, sealed, rowAad('notes', 'n1', 'cal-b'))).toBeNull();
+    expect(await open(id.master, sealed)).toBeNull();
+  });
+  it('alte Zeilen ohne Marke bleiben lesbar', async () => {
+    const id = await deriveIdentity('aad-test-passphrase');
+    const sealed = await seal(id.master, { x: 1 });
+    expect(sealed.ct.startsWith('v2.')).toBe(false);
+    expect(await open(id.master, sealed, rowAad('notes', 'n1', ''))).toEqual({ x: 1 });
   });
 });
