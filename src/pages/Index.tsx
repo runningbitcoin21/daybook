@@ -509,47 +509,51 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   </span>
                 )}
 
-                <Sheet open={calendarSheetOpen} onOpenChange={setCalendarSheetOpen}>
-                  <SheetTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-10 w-10 md:hidden"
-                      aria-label="Kalender, Import und Export"
-                    >
-                      <Layers className="size-4" aria-hidden="true" />
-                    </Button>
-                  </SheetTrigger>
-                  <SheetContent side="left" className="w-[85vw] max-w-xs px-4">
-                    <SheetHeader className="px-0">
-                      <SheetTitle>Kalender</SheetTitle>
-                    </SheetHeader>
-                    <div className="space-y-4 pb-6">
-                      {calendarList}
-                      <div className="border-t border-border/60 pt-3">
-                        <IcsControls
-                          sources={daybook.sources}
-                          taskCount={daybook.tasks.length}
-                          ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
-                          onImport={handleImport}
-                          onRemoveSource={daybook.removeSource}
-                          onExport={handleExport}
-                        />
+                {(activePane === 'calendar' || activePane === 'tasks') && (
+                  <>
+                  <Sheet open={calendarSheetOpen} onOpenChange={setCalendarSheetOpen}>
+                    <SheetTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-10 w-10 md:hidden"
+                        aria-label="Kalender, Import und Export"
+                      >
+                        <Layers className="size-4" aria-hidden="true" />
+                      </Button>
+                    </SheetTrigger>
+                    <SheetContent side="left" className="w-[85vw] max-w-xs px-4">
+                      <SheetHeader className="px-0">
+                        <SheetTitle>Kalender</SheetTitle>
+                      </SheetHeader>
+                      <div className="space-y-4 pb-6">
+                        {calendarList}
+                        <div className="border-t border-border/60 pt-3">
+                          <IcsControls
+                            sources={daybook.sources}
+                            taskCount={daybook.tasks.length}
+                            ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
+                            onImport={handleImport}
+                            onRemoveSource={daybook.removeSource}
+                            onExport={handleExport}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  </SheetContent>
-                </Sheet>
+                    </SheetContent>
+                  </Sheet>
 
-                <div className="hidden md:block">
-                  <IcsControls
-                    sources={daybook.sources}
-                    taskCount={daybook.tasks.length}
-                    ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
-                    onImport={handleImport}
-                    onRemoveSource={daybook.removeSource}
-                    onExport={handleExport}
-                  />
-                </div>
+                  <div className="hidden md:block">
+                    <IcsControls
+                      sources={daybook.sources}
+                      taskCount={daybook.tasks.length}
+                      ownCalendars={daybook.calendars.filter((c) => !c.sharedFrom)}
+                      onImport={handleImport}
+                      onRemoveSource={daybook.removeSource}
+                      onExport={handleExport}
+                    />
+                  </div>
+                  </>
+                )}
 
                 <Button
                   variant="ghost"

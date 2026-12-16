@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Download, Eye, Heading1, Heading2, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, Strikethrough, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
@@ -66,7 +67,7 @@ export interface NotesPaneProps {
   trash?: TrashItem[];
   onRestore?: (id: string) => Promise<void>;
   onPurge?: (id: string) => Promise<void>;
-  onAdd: (draft: { title: string; body: string; tags: string[]; pinned?: boolean }) => Promise<string>;
+  onAdd: (draft: { title: string; body: string; tags: string[]; pinned?: boolean; calendarId?: string | null }) => Promise<string>;
   onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[]; pinned?: boolean; archived?: boolean }) => Promise<void>;
   onMoveNote: (id: string, calendarId: string | null) => Promise<string>;
   onRemove: (note: Note) => Promise<void>;
@@ -155,6 +156,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     [calendars, sharedIds],
   );
   const [openId, setOpenId] = useState<string | null>(null);
+  const [importQueue, setImportQueue] = useState<{ items: { title: string; body: string; tags: string[] }[]; fileName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -224,19 +226,37 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     if (!fileList || fileList.length === 0) return;
     setBusy(true);
     setMessage('');
+    const files = [...fileList];
+    const fileName = files.map((f) => f.name).join(', ');
     try {
-      const items = await readImportFiles([...fileList]);
-      let count = 0;
-      for (const item of items) {
-        await onAdd({ title: item.title, body: item.body, tags: item.tags });
-        count += 1;
+      const items = await readImportFiles(files);
+      if (fileRef.current) fileRef.current.value = '';
+      if (items.length === 0) {
+        setMessage('Keine Notizen in der Datei gefunden.');
+        return;
       }
-      setMessage(`${count} ${count === 1 ? 'Notiz' : 'Notizen'} importiert.`);
+      // Ziel fragen: privat (nur ich) oder ein Kalender.
+      setImportQueue({ items, fileName });
     } catch {
       setMessage('Import hat nicht geklappt — Datei prüfen.');
     } finally {
       setBusy(false);
-      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function importInto(calendarId: string | null) {
+    const queue = importQueue;
+    setImportQueue(null);
+    if (!queue) return;
+    setBusy(true);
+    try {
+      for (const item of queue.items) {
+        await onAdd({ title: item.title, body: item.body, tags: item.tags, calendarId });
+      }
+      const count = queue.items.length;
+      setMessage(`${count} ${count === 1 ? 'Notiz' : 'Notizen'} importiert${calendarId ? ` in „${calName(calendarId)}"` : ' (nur ich)'}.`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -769,6 +789,37 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
           </ul>
         </details>
       )}
+
+      <Dialog open={importQueue !== null} onOpenChange={(o) => { if (!o) setImportQueue(null); }}>
+        <DialogContent className="sm:max-w-sm" data-testid="notes-import-target-dialog">
+          <DialogHeader>
+            <DialogTitle>Wohin importieren?</DialogTitle>
+            <DialogDescription>
+              „{importQueue?.fileName ?? ''}" — {importQueue?.items.length ?? 0} {importQueue?.items.length === 1 ? 'Notiz' : 'Notizen'}:
+              privat (nur ich) oder in einen Kalender?
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Button variant="outline" className="justify-start" data-testid="notes-import-target-private" onClick={() => void importInto(null)}>
+              Nur ich (privat)
+            </Button>
+            {calList.map((calendar) => (
+              <Button
+                key={calendar.id}
+                variant="ghost"
+                className="justify-start"
+                data-testid={`notes-import-target-${calendar.id}`}
+                onClick={() => void importInto(calendar.id)}
+              >
+                In „{calendar.name}" importieren{calendar.shared ? ' (geteilt)' : ''}
+              </Button>
+            ))}
+            <Button variant="ghost" className="justify-start text-muted-foreground" onClick={() => setImportQueue(null)}>
+              Abbrechen
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Button
         type="button"
