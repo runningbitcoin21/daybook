@@ -1,13 +1,15 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Download, Eye, Heading1, Heading2, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, Strikethrough, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
-import { clearFormatting, continueListOnEnter, insertCode, insertLink, toggleLinePrefix, wrapSelection, type LineKind } from '@/lib/noteFormat';
+import type { RichApi } from './NoteRichEditor';
+
+const NoteRichEditor = lazy(() => import('./NoteRichEditor'));
 
 export interface TrashItem {
   id: string;
@@ -802,8 +804,8 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [tagOpen, setTagOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-  const linkSel = useRef({ start: 0, end: 0 });
+  const richApi = useRef<RichApi | null>(null);
+  const initialBody = useRef(note.body);
   const [newTagMode, setNewTagMode] = useState(false);
   const [newTagText, setNewTagText] = useState('');
   const tagMenuRef = useRef<HTMLDivElement>(null);
@@ -870,33 +872,23 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     onClose();
   }
 
-  function applyEdit(next: { text: string; start: number; end: number }) {
-    setBody(next.text);
-    requestAnimationFrame(() => {
-      const ta = areaRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.setSelectionRange(next.start, next.end);
-    });
-  }
-
-  function currentSel(): { start: number; end: number } {
-    const ta = areaRef.current;
-    return { start: ta?.selectionStart ?? body.length, end: ta?.selectionEnd ?? body.length };
-  }
-
-  function fmt(kind: 'bold' | 'italic' | 'strike' | 'code' | 'clear' | LineKind) {
-    const { start, end } = currentSel();
-    if (kind === 'bold') return applyEdit(wrapSelection(body, start, end, '**'));
-    if (kind === 'italic') return applyEdit(wrapSelection(body, start, end, '*'));
-    if (kind === 'strike') return applyEdit(wrapSelection(body, start, end, '~~'));
-    if (kind === 'code') return applyEdit(insertCode(body, start, end));
-    if (kind === 'clear') return applyEdit(clearFormatting(body, start, end));
-    return applyEdit(toggleLinePrefix(body, start, end, kind));
+  function doFormat(kind: 'bold' | 'italic' | 'strike' | 'h1' | 'h2' | 'ul' | 'ol' | 'task' | 'quote' | 'code' | 'clear') {
+    const api = richApi.current;
+    if (!api) return;
+    if (kind === 'bold') api.bold();
+    else if (kind === 'italic') api.italic();
+    else if (kind === 'strike') api.strike();
+    else if (kind === 'h1') api.heading(1);
+    else if (kind === 'h2') api.heading(2);
+    else if (kind === 'ul') api.list('ul');
+    else if (kind === 'ol') api.list('ol');
+    else if (kind === 'task') api.list('check');
+    else if (kind === 'quote') api.quote();
+    else if (kind === 'code') api.codeBlock();
+    else api.clear();
   }
 
   function openLink() {
-    linkSel.current = currentSel();
     setLinkUrl('');
     setLinkOpen(true);
   }
@@ -904,33 +896,9 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   function confirmLink() {
     const url = linkUrl.trim();
     if (!url) return;
-    applyEdit(insertLink(body, linkSel.current.start, linkSel.current.end, url));
+    richApi.current?.link(url);
     setLinkUrl('');
     setLinkOpen(false);
-  }
-
-  function onAreaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      const k = e.key.toLowerCase();
-      if (k === 'b') {
-        e.preventDefault();
-        fmt('bold');
-        return;
-      }
-      if (k === 'i') {
-        e.preventDefault();
-        fmt('italic');
-        return;
-      }
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      const ta = e.currentTarget;
-      const res = continueListOnEnter(body, ta.selectionStart);
-      if (res) {
-        e.preventDefault();
-        applyEdit({ text: res.text, start: res.caret, end: res.caret });
-      }
-    }
   }
 
   function createNewTag() {
@@ -1236,16 +1204,13 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               </div>
             )}
           </div>
-          <textarea
-            ref={areaRef}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            onKeyDown={onAreaKeyDown}
-            placeholder="Schreib etwas in Markdown …  #tag setzt einen Tag"
-            aria-label="Notiztext"
-            rows={16}
-            className="min-h-[50dvh] w-full resize-y rounded-xl border border-border/60 bg-background/60 p-3 text-sm leading-relaxed outline-none focus:border-primary/60"
-          />
+          <div className="relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60">
+            <Suspense
+              fallback={<div className="min-h-[50dvh] p-3 text-sm text-muted-foreground">Editor lädt …</div>}
+            >
+              <NoteRichEditor initialValue={initialBody.current} onChange={setBody} apiRef={richApi} />
+            </Suspense>
+          </div>
           {linkOpen && (
             <div className="flex items-center gap-1.5 rounded-xl border border-border/60 bg-background/60 p-2">
               <input
@@ -1292,7 +1257,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
                 aria-label={b.label}
                 title={b.label}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => fmt(b.key)}
+                onClick={() => doFormat(b.key)}
                 className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <b.icon className="size-4" aria-hidden="true" />
@@ -1313,7 +1278,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               aria-label="Formatierung entfernen"
               title="Formatierung entfernen"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => fmt('clear')}
+              onClick={() => doFormat('clear')}
               className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <RemoveFormatting className="size-4" aria-hidden="true" />
