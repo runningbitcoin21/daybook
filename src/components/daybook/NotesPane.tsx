@@ -1,12 +1,13 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Bookmark, Check, ChevronDown, ChevronLeft, Download, Eye, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
+import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Download, Eye, Heading1, Heading2, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, Strikethrough, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
+import { clearFormatting, continueListOnEnter, insertCode, insertLink, toggleLinePrefix, wrapSelection, type LineKind } from '@/lib/noteFormat';
 
 export interface TrashItem {
   id: string;
@@ -799,6 +800,10 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [body, setBody] = useState(note.body);
   const [tags, setTags] = useState<string[]>(note.tags);
   const [tagOpen, setTagOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const linkSel = useRef({ start: 0, end: 0 });
   const [newTagMode, setNewTagMode] = useState(false);
   const [newTagText, setNewTagText] = useState('');
   const tagMenuRef = useRef<HTMLDivElement>(null);
@@ -863,6 +868,69 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
       await onUpdate(note.id, { title: current.title, body: current.body, tags: merged });
     }
     onClose();
+  }
+
+  function applyEdit(next: { text: string; start: number; end: number }) {
+    setBody(next.text);
+    requestAnimationFrame(() => {
+      const ta = areaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(next.start, next.end);
+    });
+  }
+
+  function currentSel(): { start: number; end: number } {
+    const ta = areaRef.current;
+    return { start: ta?.selectionStart ?? body.length, end: ta?.selectionEnd ?? body.length };
+  }
+
+  function fmt(kind: 'bold' | 'italic' | 'strike' | 'code' | 'clear' | LineKind) {
+    const { start, end } = currentSel();
+    if (kind === 'bold') return applyEdit(wrapSelection(body, start, end, '**'));
+    if (kind === 'italic') return applyEdit(wrapSelection(body, start, end, '*'));
+    if (kind === 'strike') return applyEdit(wrapSelection(body, start, end, '~~'));
+    if (kind === 'code') return applyEdit(insertCode(body, start, end));
+    if (kind === 'clear') return applyEdit(clearFormatting(body, start, end));
+    return applyEdit(toggleLinePrefix(body, start, end, kind));
+  }
+
+  function openLink() {
+    linkSel.current = currentSel();
+    setLinkUrl('');
+    setLinkOpen(true);
+  }
+
+  function confirmLink() {
+    const url = linkUrl.trim();
+    if (!url) return;
+    applyEdit(insertLink(body, linkSel.current.start, linkSel.current.end, url));
+    setLinkUrl('');
+    setLinkOpen(false);
+  }
+
+  function onAreaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'b') {
+        e.preventDefault();
+        fmt('bold');
+        return;
+      }
+      if (k === 'i') {
+        e.preventDefault();
+        fmt('italic');
+        return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      const ta = e.currentTarget;
+      const res = continueListOnEnter(body, ta.selectionStart);
+      if (res) {
+        e.preventDefault();
+        applyEdit({ text: res.text, start: res.caret, end: res.caret });
+      }
+    }
   }
 
   function createNewTag() {
@@ -1169,13 +1237,88 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             )}
           </div>
           <textarea
+            ref={areaRef}
             value={body}
             onChange={(e) => setBody(e.target.value)}
+            onKeyDown={onAreaKeyDown}
             placeholder="Schreib etwas in Markdown …  #tag setzt einen Tag"
             aria-label="Notiztext"
             rows={16}
             className="min-h-[50dvh] w-full resize-y rounded-xl border border-border/60 bg-background/60 p-3 text-sm leading-relaxed outline-none focus:border-primary/60"
           />
+          {linkOpen && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-border/60 bg-background/60 p-2">
+              <input
+                autoFocus
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    confirmLink();
+                  }
+                  if (e.key === 'Escape') setLinkOpen(false);
+                }}
+                placeholder="https://…"
+                aria-label="Link-Adresse"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-border/60 bg-background px-2 text-xs outline-none"
+              />
+              <Button type="button" size="sm" className="h-9 px-2.5 text-xs" onClick={confirmLink} disabled={!linkUrl.trim()}>
+                Einfügen
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-9 px-2 text-xs" onClick={() => setLinkOpen(false)}>
+                Abbrechen
+              </Button>
+            </div>
+          )}
+          <div className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/60 bg-background/40 p-1" role="toolbar" aria-label="Formatierung">
+            {(
+              [
+                { key: 'bold', label: 'Fett', icon: Bold },
+                { key: 'italic', label: 'Kursiv', icon: Italic },
+                { key: 'strike', label: 'Durchgestrichen', icon: Strikethrough },
+                { key: 'h1', label: 'Überschrift 1', icon: Heading1 },
+                { key: 'h2', label: 'Überschrift 2', icon: Heading2 },
+                { key: 'ul', label: 'Aufzählung', icon: List },
+                { key: 'ol', label: 'Nummerierte Liste', icon: ListOrdered },
+                { key: 'task', label: 'Hakenliste', icon: ListChecks },
+                { key: 'quote', label: 'Zitat', icon: Quote },
+                { key: 'code', label: 'Code', icon: Code },
+              ] as const
+            ).map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                aria-label={b.label}
+                title={b.label}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => fmt(b.key)}
+                className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <b.icon className="size-4" aria-hidden="true" />
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-label="Link"
+              title="Link"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={openLink}
+              className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Link2 className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Formatierung entfernen"
+              title="Formatierung entfernen"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => fmt('clear')}
+              className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <RemoveFormatting className="size-4" aria-hidden="true" />
+            </button>
+          </div>
         </>
       ) : (
         <>
