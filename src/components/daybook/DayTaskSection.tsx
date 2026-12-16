@@ -24,6 +24,8 @@ export interface DayTaskSectionProps {
   onAddTaskForDay: (due: string) => void;
   /** New id order of the list after a drop or an up/down move. */
   onReorder: (orderedIds: string[]) => void;
+  /** Blocküberschrift „AUFGABEN" selbst zeichnen (aus, wenn sie außen steht). */
+  withBlockHeading?: boolean;
 }
 
 export function DayTaskSection({
@@ -38,12 +40,18 @@ export function DayTaskSection({
   onMove,
   onAddTaskForDay,
   onReorder,
+  withBlockHeading = true,
 }: DayTaskSectionProps) {
   const ordered = orderForList(tasks);
 
   return (
-    <section aria-label={label} className="mt-4 space-y-2">
-      <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
+    <section
+      aria-label={label}
+      className={withBlockHeading ? 'mt-6 space-y-2 border-t border-border/60 pt-4' : 'space-y-2'}
+    >
+      {withBlockHeading ? (
+        <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
+      ) : null}
       <div className="flex items-center justify-between">
         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {label}

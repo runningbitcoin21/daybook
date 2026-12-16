@@ -206,10 +206,12 @@ export function DayCalendar({
         ))}
       </div>
 
+      <div className="mt-6 space-y-4 border-t border-border/60 pt-4">
+        <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
       <OverdueTasksBlock
         today={today}
         tasks={overdue}
-        className="mt-4"
+        className=""
         onToggle={onToggleTask}
         onEdit={onEditTask}
         onRemove={onRemoveTask}
@@ -229,7 +231,9 @@ export function DayCalendar({
         onMove={onMoveTask}
         onAddTaskForDay={onAddTaskForDay}
         onReorder={onReorderTasks}
+        withBlockHeading={false}
       />
+      </div>
     </section>
   );
 }
