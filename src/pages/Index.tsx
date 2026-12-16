@@ -742,13 +742,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onMove={daybook.moveTask}
                   onReorder={daybook.reorderTasks}
                 />
-                <button
-                  type="button"
-                  onClick={() => openNew(null)}
-                  className="w-full rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
-                >
-                  Neue Aufgabe ohne Datum anlegen
-                </button>
               </div>
 
               <div
@@ -1044,10 +1037,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
         </div>
       </nav>
 
-      {activePane === 'calendar' ? (
+      {activePane === 'calendar' || activePane === 'tasks' ? (
         <div className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex flex-col items-end gap-2 md:hidden">
           {fabOpen ? (
             <>
+              {activePane === 'calendar' ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1059,13 +1053,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               >
                 Termin
               </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="secondary"
                 className="shadow-lg"
                 onClick={() => {
                   setFabOpen(false);
-                  openNew(selectedDay);
+                  openNew(activePane === 'tasks' ? null : selectedDay);
                 }}
               >
                 Aufgabe
