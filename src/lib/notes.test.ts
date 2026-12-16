@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allTags, checkboxState, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, toMarkdown, toggleCheckbox } from './notes';
+import { allTags, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, toMarkdown, toggleCheckbox } from './notes';
 import { renderMarkdown } from './markdown';
 
 describe('Notizen: Tags', () => {
@@ -83,12 +83,6 @@ describe('Notizen: Markdown lesen', () => {
 });
 
 describe('Notizen: Filter und Suche', () => {
-  it('erkennt offene und erledigte Haken', () => {
-    expect(checkboxState('- [ ] eins\n- [x] zwei')).toBe('open');
-    expect(checkboxState('- [x] eins\n- [X] zwei')).toBe('done');
-    expect(checkboxState('nur Text')).toBe('none');
-  });
-
   it('liest Operatoren tag:, -tag:, -wort und "Phrase"', () => {
     const p = parseSearch('tag:Projekt -tag:alt "zwei Wörter" begriff -raus');
     expect(p.tags).toEqual(['projekt']);

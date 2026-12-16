@@ -1,7 +1,7 @@
 // Calendar colours: a fixed palette the user picks from, rendered as a dot
 // next to every event of that calendar. The classes are static so Tailwind's
 // scanner sees the arbitrary-value utilities; the hues live as --cal-N tokens
-// in index.css with a light and a dark variant.
+// in legacy.css with a light and a dark variant.
 //
 // A calendar dot and a category dot can both appear on one row: the calendar
 // colour answers "where from", the category colour answers "what about".

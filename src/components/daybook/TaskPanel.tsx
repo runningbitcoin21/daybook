@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Pencil, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { bucketsForTask } from '@/lib/calendar';
 import { localIsoOf } from '@/lib/date';
@@ -8,6 +8,7 @@ import { allTags, cleanTag } from '@/lib/notes';
 import type { Bucket, Calendar, Subtask, Task } from '@/lib/types';
 import { SortableList } from './SortableList';
 import { TaskCard } from './TaskCard';
+import { TagPicker } from './TagPicker';
 
 const TABS: { value: Bucket; label: string }[] = [
   { value: 'today', label: 'Heute' },
@@ -72,25 +73,10 @@ export function TaskPanel({
 }: TaskPanelProps) {
   const [active, setActive] = useState<Bucket>('today');
   const [filters, setFilters] = useState<TaskFilters>(() => loadFilters());
-  const [tagMenu, setTagMenu] = useState(false);
-  const tagMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
   }, [filters]);
-
-  useEffect(() => {
-    if (!tagMenu) return;
-    const onDown = (e: MouseEvent | TouchEvent) => {
-      if (tagMenuRef.current && !tagMenuRef.current.contains(e.target as Node)) setTagMenu(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('touchstart', onDown);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('touchstart', onDown);
-    };
-  }, [tagMenu]);
 
   const setFiltersPatch = (partial: Partial<TaskFilters>) => setFilters((prev) => ({ ...prev, ...partial }));
   const hasFilter = filters.tags.length > 0 || filters.untagged || filters.important || filters.overdue;
@@ -102,14 +88,12 @@ export function TaskPanel({
     if (!target || target === tag) return;
     void onRenameTag?.(tag, target);
     setFilters((prev) => ({ ...prev, tags: prev.tags.map((t) => (t === tag ? target : t)) }));
-    setTagMenu(false);
   }
 
   function deleteTagPrompt(tag: string) {
     if (!window.confirm(`Tag #${tag} überall löschen? Er wird von allen Notizen und Aufgaben entfernt.`)) return;
     void onDeleteTag?.(tag);
     setFilters((prev) => ({ ...prev, tags: prev.tags.filter((t) => t !== tag) }));
-    setTagMenu(false);
   }
 
   const isOverdue = (task: Task) => task.due !== null && task.due < today && !task.done;
@@ -206,89 +190,20 @@ export function TaskPanel({
     <section aria-label="Aufgaben" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         <h2 className="mr-auto text-base font-semibold tracking-tight">Aufgaben</h2>
-        <div className="relative" ref={tagMenuRef}>
-          <button
-            type="button"
-            onClick={() => setTagMenu((v) => !v)}
-            aria-haspopup="true"
-            aria-expanded={tagMenu}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/60 px-2.5 text-xs text-muted-foreground hover:bg-muted"
-          >
-            Tags
-            <ChevronDown className="size-3.5" aria-hidden="true" />
-          </button>
-          {tagMenu && (
-            <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
-              <ul className="max-h-64 overflow-y-auto" aria-label="Nach Tag filtern (Aufgaben)">
-                {tagPool.length === 0 && <li className="px-2 py-2 text-xs text-muted-foreground">Noch keine Tags.</li>}
-                {tagPool.map(({ tag }) => {
-                  const on = filters.tags.includes(tag);
-                  return (
-                    <li key={tag} className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={on}
-                        onClick={() =>
-                          setFiltersPatch({
-                            tags: on ? filters.tags.filter((t) => t !== tag) : [...filters.tags, tag],
-                          })
-                        }
-                        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={
-                            'flex size-4 shrink-0 items-center justify-center rounded border ' +
-                            (on ? 'border-primary bg-primary text-primary-foreground' : 'border-border')
-                          }
-                        >
-                          {on && <Check className="size-3" />}
-                        </span>
-                        <span className="truncate">#{tag}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => renameTagPrompt(tag)}
-                        aria-label={`Tag ${tag} umbenennen`}
-                        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <Pencil className="size-3" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteTagPrompt(tag)}
-                        aria-label={`Tag ${tag} löschen`}
-                        className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
-                      >
-                        <Trash2 className="size-3" aria-hidden="true" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              <div className="my-1 border-t border-border/60" />
-              <button
-                type="button"
-                role="option"
-                aria-selected={filters.untagged}
-                onClick={() => setFiltersPatch({ untagged: !filters.untagged })}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
-              >
-                <span
-                  aria-hidden="true"
-                  className={
-                    'flex size-4 shrink-0 items-center justify-center rounded border ' +
-                    (filters.untagged ? 'border-primary bg-primary text-primary-foreground' : 'border-border')
-                  }
-                >
-                  {filters.untagged && <Check className="size-3" />}
-                </span>
-                Ohne Tag
-              </button>
-            </div>
-          )}
-        </div>
+        <TagPicker
+          mode="filter"
+          align="right"
+          value={filters.tags}
+          onChange={(tags) => setFiltersPatch({ tags })}
+          options={tagPool.map(({ tag }) => tag)}
+          allowCreate={false}
+          allowUntagged
+          untagged={filters.untagged}
+          onUntaggedChange={(untagged) => setFiltersPatch({ untagged })}
+          onRename={renameTagPrompt}
+          onDelete={deleteTagPrompt}
+          ariaLabel="Tags (Aufgaben)"
+        />
         <button
           type="button"
           onClick={() => setFiltersPatch({ important: !filters.important })}

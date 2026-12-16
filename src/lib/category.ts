@@ -1,7 +1,7 @@
 // Deterministic category colours for calendar events.
 //
 // ICS CATEGORIES names map onto a fixed eight-slot palette (design tokens
-// --cat-1 … --cat-8 in index.css, light and dark variants). The slot is a hash
+// --cat-1 … --cat-8 in legacy.css, light and dark variants). The slot is a hash
 // of the normalized name, so the same category is always the same hue across
 // reloads and devices, and unrelated names spread over the palette. Events
 // without a category get a neutral dot instead.

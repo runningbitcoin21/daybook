@@ -226,21 +226,6 @@ export function parseStandardNotes(
   return out;
 }
 
-/** Zustand der Checkboxen: offen = mindestens ein `- [ ]`, fertig = nur `[x]`/`[X]`. */
-export function checkboxState(body: string): 'none' | 'open' | 'done' {
-  let open = 0;
-  let done = 0;
-  for (const line of body.split('\n')) {
-    const m = CHECK_RE.exec(line);
-    if (!m) continue;
-    if (m[2] === ' ') open += 1;
-    else done += 1;
-  }
-  if (open > 0) return 'open';
-  if (done > 0) return 'done';
-  return 'none';
-}
-
 /** Suchausdruck mit kleinen Operatoren: tag:x, -tag:x, -ausschluss, "genaue Phrase". */
 export function parseSearch(raw: string): { tags: string[]; notTags: string[]; exclude: string[]; terms: string[] } {
   const tags: string[] = [];

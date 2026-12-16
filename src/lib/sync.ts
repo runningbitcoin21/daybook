@@ -210,8 +210,6 @@ export function report(step: string, data: Record<string, unknown> = {}): void {
   }
 }
 
-const log = (m: string) => ((globalThis as unknown as { __syncLog?: string[] }).__syncLog ??= []).push(m);
-
 /** Eine Runde. `identity` liefert den Masterschlüssel zum Ver-/Entschlüsseln. */
 export async function round(identity: Identity): Promise<RoundResult> {
   let pulled = 0;
@@ -262,7 +260,6 @@ export async function round(identity: Identity): Promise<RoundResult> {
   };
 
   for (const change of ordered) {
-    log(`→ ${change.stream} ${change.id.slice(0, 6)}`);
     if (pending.has(`${change.stream}:${change.id}`)) {
       lastRev = change.rev ?? lastRev;
       continue;
@@ -524,7 +521,6 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       }
       const key = await getKey(identity, change.ref);
       const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' });
-      log(`  key=${Boolean(key)} opened=${Boolean(row)}`);
       if (!row) continue;
       if (local && !(await foreignIds())[change.id]) {
         // Eigene Kopie eines fremden Kalenders: als fremd merken und dann

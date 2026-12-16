@@ -174,8 +174,11 @@ export function useDaybookState(identity: Identity | null) {
       stopWatch();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [identity, refresh]);
+  }, [identity, refresh, repairOrphans]);
 
+  // Absichtlich von `rows` abhängig: nach jedem Datenwechsel wird die
+  // Sichtbarkeitswahl neu aus dem Speicher gelesen.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const visible = useMemo(() => JSON.parse(localStorage.getItem(VISIBLE) ?? '{}') as Record<string, boolean>, [rows]);
 
   const calendars: Calendar[] = useMemo(
@@ -990,9 +993,3 @@ void overridesType;
 
 export type DaybookState = ReturnType<typeof useDaybookState>;
 
-/** Fälligkeit für einen Schnell-Bucket. */
-export function dueForBucket(bucket: 'today' | 'tomorrow' | 'someday', today: string): string | null {
-  if (bucket === 'today') return today;
-  if (bucket === 'tomorrow') return new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-  return null;
-}

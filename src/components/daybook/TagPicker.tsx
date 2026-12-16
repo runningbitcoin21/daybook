@@ -2,7 +2,7 @@
 // vorhandene Tags mit Kästchen (Mehrfachauswahl). Wiederverwendet in
 // Aufgabendialog und (als Filter) in Aufgabenliste/Notizen.
 import { useEffect, useRef, useState } from 'react';
-import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { cleanTag, cleanTags } from '@/lib/notes';
 
 export interface TagPickerProps {
@@ -16,6 +16,12 @@ export interface TagPickerProps {
   onDelete?: (tag: string) => void;
   ariaLabel?: string;
   compact?: boolean;
+  /** Darf im Dropdown ein neuer Tag angelegt werden? (Standard: ja) */
+  allowCreate?: boolean;
+  /** 'assign' zeigt gewählte Tags als Chips, 'filter' nur einen Knopf. */
+  mode?: 'assign' | 'filter';
+  /** Aufklapprichtung des Panels. */
+  align?: 'left' | 'right';
 }
 
 export function TagPicker({
@@ -29,6 +35,9 @@ export function TagPicker({
   onDelete,
   ariaLabel = 'Tags',
   compact = false,
+  allowCreate = true,
+  align = 'left',
+  mode = 'assign',
 }: TagPickerProps) {
   const [open, setOpen] = useState(false);
   const [newMode, setNewMode] = useState(false);
@@ -68,48 +77,67 @@ export function TagPicker({
 
   return (
     <div className="relative" ref={boxRef}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {value.map((tag) => (
-          <span
-            key={tag}
+      {mode === 'assign' ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {value.map((tag) => (
+            <span
+              key={tag}
+              className={
+                'inline-flex items-center gap-1 rounded-full bg-muted px-2 text-xs text-muted-foreground ' +
+                (compact ? 'h-6' : 'h-7')
+              }
+            >
+              #{tag}
+              <button
+                type="button"
+                onClick={() => onChange(value.filter((t) => t !== tag))}
+                aria-label={`Tag ${tag} entfernen`}
+                className="ml-0.5 rounded-full hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-label={`${ariaLabel} auswählen`}
             className={
-              'inline-flex items-center gap-1 rounded-full bg-muted px-2 text-xs text-muted-foreground ' +
+              'inline-flex items-center gap-1 rounded-full border border-dashed border-border/70 px-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground ' +
               (compact ? 'h-6' : 'h-7')
             }
           >
-            #{tag}
-            <button
-              type="button"
-              onClick={() => onChange(value.filter((t) => t !== tag))}
-              aria-label={`Tag ${tag} entfernen`}
-              className="ml-0.5 rounded-full hover:text-foreground"
-            >
-              <X className="size-3" aria-hidden="true" />
-            </button>
-          </span>
-        ))}
+            <Plus className="size-3" aria-hidden="true" />
+            Tags
+          </button>
+        </div>
+      ) : (
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-haspopup="listbox"
           aria-expanded={open}
-          aria-label={`${ariaLabel} auswählen`}
-          className={
-            'inline-flex items-center gap-1 rounded-full border border-dashed border-border/70 px-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground ' +
-            (compact ? 'h-6' : 'h-7')
-          }
+          aria-label={`${ariaLabel} filtern`}
+          className="inline-flex h-9 items-center gap-1 rounded-lg border border-border/60 px-2.5 text-xs text-muted-foreground hover:bg-muted"
         >
-          <Plus className="size-3" aria-hidden="true" />
           Tags
+          <ChevronDown className="size-3.5" aria-hidden="true" />
         </button>
-      </div>
+      )}
       {open && (
         <div
           role="listbox"
           aria-multiselectable="true"
           aria-label={ariaLabel}
-          className="absolute left-0 z-50 mt-1 w-full max-w-sm rounded-xl border border-border bg-popover p-1 shadow-lg"
+          className={
+            'absolute z-50 mt-1 rounded-xl border border-border bg-popover p-1 shadow-lg ' +
+            (mode === 'filter' ? 'w-60 max-w-[calc(100vw-2rem)] ' : 'w-full max-w-sm ') +
+            ((align === 'right' && mode === 'assign') ? 'right-0' : 'left-0')
+          }
         >
+          {allowCreate && (
           <div className="border-b border-border/60 p-1">
             {!newMode ? (
               <button
@@ -148,6 +176,7 @@ export function TagPicker({
               </div>
             )}
           </div>
+          )}
           <ul className="max-h-56 overflow-y-auto">
             {list.length === 0 && <li className="px-2 py-2 text-xs text-muted-foreground">Noch keine Tags vorhanden.</li>}
             {list.map((tag) => {
