@@ -48,6 +48,7 @@ interface DialogDraft {
   assignee?: string | null;
   assigneeName?: string | null;
   recurrence: Recurrence;
+  tags?: string[];
 }
 
 /** The real areas of the app — sidebar nav and mobile tabs switch between them. */
@@ -747,6 +748,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onUpdateSubtasks={handleUpdateSubtasks}
                   onMove={daybook.moveTask}
                   onReorder={daybook.reorderTasks}
+                  tagPool={daybook.tagPool}
+                  onRenameTag={daybook.renameTag}
+                  onDeleteTag={daybook.deleteTag}
                 />
               </div>
 
@@ -1116,6 +1120,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       {dialogOpen ? (
         <TaskDialog
           open
+          tagPool={daybook.tagPool.map((t) => t.tag)}
           contacts={daybook.contacts}
           calendars={visibleCalendars}
           defaultCalendarId={defaultCalendarForEntry(visibleCalendars)}

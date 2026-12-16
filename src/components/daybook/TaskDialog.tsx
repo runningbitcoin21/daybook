@@ -20,6 +20,8 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { describeRecurrence } from '@/lib/recurrence';
+import { cleanTags, inlineTags } from '@/lib/notes';
+import { TagPicker } from './TagPicker';
 import type { Calendar, Contact, Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -40,11 +42,12 @@ interface DraftState {
   high: boolean;
   assignee: string;
   calendarId: string;
+  tags: string[];
 }
 
 function toDraft(task: Task | null, defaultDue: string | null, defaultCalendarId?: string): DraftState {
   if (!task) {
-    return { title: '', notes: '', due: defaultDue, dueTime: '', freq: 'none', interval: 1, weekdays: [], high: false, assignee: '', calendarId: defaultCalendarId ?? '' };
+    return { title: '', notes: '', due: defaultDue, dueTime: '', freq: 'none', interval: 1, weekdays: [], high: false, assignee: '', calendarId: defaultCalendarId ?? '', tags: [] };
   }
   const r = task.recurrence;
   const freq: FreqChoice = r.freq;
@@ -52,6 +55,7 @@ function toDraft(task: Task | null, defaultDue: string | null, defaultCalendarId
     high: Boolean(task.high),
     assignee: task.assignee ?? '',
     calendarId: task.calendarId ?? '',
+    tags: [...(task.tags ?? [])],
     title: task.title,
     notes: task.notes,
     dueTime: task.dueTime ?? '',
@@ -93,6 +97,8 @@ export interface TaskDialogProps {
   /** Kalender zur Auswahl (Aufgabe gehört zu einem Kalender). */
   calendars?: Calendar[];
   defaultCalendarId?: string;
+  /** Alle vorhandenen Tags (für Vorschläge im Dropdown). */
+  tagPool?: string[];
   onOpenChange: (open: boolean) => void;
   onSave: (draft: {
     title: string;
@@ -104,6 +110,7 @@ export interface TaskDialogProps {
     assignee: string | null;
     assigneeName: string | null;
     calendarId: string | null;
+    tags: string[];
   }) => void;
   onRemove: (id: string) => void;
 }
@@ -115,6 +122,7 @@ export function TaskDialog({
   contacts = [],
   calendars = [],
   defaultCalendarId,
+  tagPool = [],
   onOpenChange,
   onSave,
   onRemove,
@@ -147,6 +155,7 @@ export function TaskDialog({
       assignee: draft.assignee || null,
       assigneeName: contacts.find((c) => c.id === draft.assignee)?.name ?? null,
       calendarId: draft.calendarId || null,
+      tags: cleanTags([...draft.tags, ...inlineTags(draft.notes)]),
     });
     onOpenChange(false);
   };
@@ -188,6 +197,17 @@ export function TaskDialog({
               }}
               autoFocus
             />
+            <div className="flex items-start gap-2">
+              <span className="pt-1 text-xs text-muted-foreground">Tags</span>
+              <div className="min-w-0 flex-1">
+                <TagPicker
+                  value={draft.tags}
+                  onChange={(tags) => patch({ tags })}
+                  options={tagPool}
+                  ariaLabel="Aufgaben-Tags"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="grid gap-2">

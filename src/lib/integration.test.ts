@@ -477,4 +477,24 @@ describe('Notizen', () => {
     await sync.pullForeign(owner2, await sync.joinedShares());
     expect((await db.allRows('notes')).map((r) => r.data.title).sort()).toEqual(['Gast-Notiz', 'Rezept']);
   });
+
+  it('Aufgaben-Tags reisen mit (auch #tag aus dem Notiztext)', { timeout: 30_000 }, async () => {
+    device();
+    const a = await newAccount('tags aufgaben passwort');
+    const taskId = crypto.randomUUID();
+    await db.putRow({
+      kind: 'tasks', id: taskId, ref: '', updatedAt: Date.now(),
+      data: { title: 'Tag-Aufgabe', notes: 'mit #inline', due: null, done: false, tags: ['haushalt'], recurrence: { freq: 'none' }, position: 0 },
+    });
+    await sync.round(a);
+
+    device();
+    const b = await deriveIdentity('tags aufgaben passwort', a.salt);
+    await sync.login(b);
+    await sync.round(b);
+    const rows = await db.allRows('tasks');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].data.tags).toEqual(['haushalt']);
+    expect(rows[0].data.notes).toBe('mit #inline');
+  });
 });

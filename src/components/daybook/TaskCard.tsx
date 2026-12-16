@@ -12,6 +12,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { addDays, formatDateShort } from '@/lib/date';
 import { describeRecurrence } from '@/lib/recurrence';
+import { allTags } from '@/lib/notes';
 import { newId, type Bucket, type Subtask, type Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -49,6 +50,7 @@ export function TaskCard({
   const [dx, setDx] = useState(0);
   const drag = useRef<{ x: number; y: number; active: boolean } | null>(null);
   const openSubtasks = task.subtasks.filter((s) => !s.done).length;
+  const tagList = allTags(task.tags ?? [], task.notes ?? '');
   const recurrenceLabel = describeRecurrence(task.recurrence);
 
   const toggleSubtask = (subtaskId: string) => {
@@ -192,7 +194,7 @@ export function TaskCard({
         </div>
       </div>
 
-      {(showDue || overdue || task.recurrence.freq !== 'none' || task.subtasks.length > 0) && (
+      {(showDue || overdue || task.recurrence.freq !== 'none' || task.subtasks.length > 0 || tagList.length > 0) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-8 sm:mt-2">
           {overdue && task.due ? (
             <Badge
@@ -223,6 +225,21 @@ export function TaskCard({
               {task.subtasks.length - openSubtasks}/{task.subtasks.length}
             </Badge>
           ) : null}
+          {tagList.slice(0, 2).map((tag) => (
+            <span
+              key={tag}
+              data-testid="task-tag"
+              className={cn(
+                'rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground',
+                task.done && 'opacity-60',
+              )}
+            >
+              #{tag}
+            </span>
+          ))}
+          {tagList.length > 2 && (
+            <span className={cn('text-[10px] text-muted-foreground', task.done && 'opacity-60')}>+{tagList.length - 2}</span>
+          )}
         </div>
       )}
 

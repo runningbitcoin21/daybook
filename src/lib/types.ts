@@ -35,6 +35,8 @@ export interface Task {
   assigneeName?: string | null;
   /** Hohe Priorität — steht in Listen oben und wird rot markiert. */
   high?: boolean;
+  /** Tags (gemeinsamer Vorrat mit Notizen; #tag im Notiztext zählt mit). */
+  tags?: string[];
   completedAt: number | null;
   createdAt: number;
   updatedAt: number;

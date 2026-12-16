@@ -14,7 +14,7 @@ import { todayISO } from '@/lib/date';
 import { nextDue } from '@/lib/recurrence';
 import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
-import { cleanTags, toggleCheckbox, type Note, type NoteDraft } from '@/lib/notes';
+import { allTags, cleanTags, inlineTags, toggleCheckbox, type Note, type NoteDraft } from '@/lib/notes';
 import { hasTagInBody, replaceTagInBody } from '@/lib/tagOps';
 
 export interface CalendarDraftShape {
@@ -240,6 +240,7 @@ export function useDaybookState(identity: Identity | null) {
           assignee: (r.data.assignee as string | null) ?? null,
           assigneeName: (r.data.assigneeName as string | null) ?? null,
           completedAt: (r.data.completedAt as number | null) ?? null,
+          tags: cleanTags(Array.isArray(r.data.tags) ? (r.data.tags as string[]) : []),
           createdAt: r.updatedAt,
           updatedAt: r.updatedAt,
           position: Number(r.data.position ?? 0),
@@ -267,6 +268,25 @@ export function useDaybookState(identity: Identity | null) {
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
     [rows],
   );
+
+  /** Gemeinsamer Tag-Vorrat (Notizen + Aufgaben) mit Zählern. */
+  const tagPool: { tag: string; count: number }[] = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of rows) {
+      if (r.kind === 'notes') {
+        const body = String(r.data.body ?? '');
+        const tags = cleanTags(Array.isArray(r.data.tags) ? (r.data.tags as string[]) : []);
+        for (const tag of allTags(tags, body)) map.set(tag, (map.get(tag) ?? 0) + 1);
+      } else if (r.kind === 'tasks') {
+        const notes = String(r.data.notes ?? '');
+        const tags = cleanTags(Array.isArray(r.data.tags) ? (r.data.tags as string[]) : []);
+        for (const tag of allTags(tags, notes)) map.set(tag, (map.get(tag) ?? 0) + 1);
+      }
+    }
+    return [...map.entries()]
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [rows]);
 
   const contacts: Contact[] = useMemo(
     () =>
@@ -629,6 +649,18 @@ export function useDaybookState(identity: Identity | null) {
       const nextBody = replaceTagInBody(body, oldTag, newTag);
       await db.putRow({ ...row, updatedAt: now, data: { ...row.data, tags: nextTags, body: nextBody } });
     }
+    for (const row of rows.filter((r) => r.kind === 'tasks')) {
+      const tags = cleanTags(Array.isArray(row.data.tags) ? (row.data.tags as string[]) : []);
+      const notes = String(row.data.notes ?? '');
+      const hasTag = tags.includes(oldTag);
+      if (!hasTag && !hasTagInBody(notes, oldTag)) continue;
+      const nextTags = cleanTags(tags.map((t) => (t === oldTag ? newTag : t)).concat(hasTag ? [newTag] : []));
+      await db.putRow({
+        ...row,
+        updatedAt: now,
+        data: { ...row.data, tags: nextTags, notes: replaceTagInBody(notes, oldTag, newTag) },
+      });
+    }
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -645,6 +677,16 @@ export function useDaybookState(identity: Identity | null) {
       const nextTags = tags.filter((t) => t !== target);
       const nextBody = replaceTagInBody(body, target, null);
       await db.putRow({ ...row, updatedAt: now, data: { ...row.data, tags: nextTags, body: nextBody } });
+    }
+    for (const row of rows.filter((r) => r.kind === 'tasks')) {
+      const tags = cleanTags(Array.isArray(row.data.tags) ? (row.data.tags as string[]) : []);
+      const notes = String(row.data.notes ?? '');
+      if (!tags.includes(target) && !hasTagInBody(notes, target)) continue;
+      await db.putRow({
+        ...row,
+        updatedAt: now,
+        data: { ...row.data, tags: tags.filter((t) => t !== target), notes: replaceTagInBody(notes, target, null) },
+      });
     }
     await refresh();
     if (identity) void sync.round(identity);
@@ -718,24 +760,24 @@ export function useDaybookState(identity: Identity | null) {
     if (identity) void sync.round(identity);
   }
 
-  async function addTask(draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; recurrence?: Recurrence; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null }) {
+  async function addTask(draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; recurrence?: Recurrence; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null; tags?: string[] }) {
     const id = crypto.randomUUID();
     await db.putRow({
       kind: 'tasks',
       id,
       ref: draft.calendarId ?? '',
       updatedAt: Date.now(),
-      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, done: false, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' } },
+      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, done: false, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' }, tags: cleanTags([...(draft.tags ?? []), ...inlineTags(draft.notes ?? '')]) },
     });
     void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
     if (identity) void sync.round(identity);
   }
 
-  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null }) {
+  async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null; tags?: string[] }) {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null }, ref: draft.calendarId ?? row.ref });
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, tags: draft.tags !== undefined ? cleanTags([...draft.tags, ...inlineTags(draft.notes ?? '')]) : row.data.tags }, ref: draft.calendarId ?? row.ref });
     void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
     if (identity) void sync.round(identity);
@@ -884,6 +926,7 @@ export function useDaybookState(identity: Identity | null) {
     tasks,
     contacts,
     notes,
+    tagPool,
     noteTrash,
     restoreTrashedNote,
     purgeTrashedNote,
