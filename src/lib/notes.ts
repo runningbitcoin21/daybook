@@ -9,6 +9,10 @@ export interface Note {
   pinned: boolean;
   createdAt: number;
   updatedAt: number;
+  /** Kalender, mit dem die Notiz geteilt wird (null = nur ich). */
+  calendarId: string | null;
+  /** Konto, das die Notiz angelegt hat (nur der Ersteller darf löschen). */
+  createdBy: string;
 }
 
 export interface NoteDraft {
@@ -16,6 +20,8 @@ export interface NoteDraft {
   body: string;
   tags: string[];
   pinned?: boolean;
+  /** null/'' = privat (nur ich). */
+  calendarId?: string | null;
 }
 
 /** Tag säubern: kein führendes #, keine Leerzeichen, klein geschrieben. */

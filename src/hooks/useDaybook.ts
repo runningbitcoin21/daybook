@@ -259,6 +259,8 @@ export function useDaybookState(identity: Identity | null) {
           pinned: Boolean(r.data.pinned),
           createdAt: Number(r.data.createdAt ?? r.updatedAt),
           updatedAt: r.updatedAt,
+          calendarId: (r.data.calendarId as string | null) ?? (r.ref || null),
+          createdBy: String(r.data.createdBy ?? ''),
         }))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
     [rows],
@@ -534,10 +536,11 @@ export function useDaybookState(identity: Identity | null) {
   async function addNote(draft: NoteDraft): Promise<string> {
     const id = crypto.randomUUID();
     const now = Date.now();
+    const calendarId = draft.calendarId || null;
     await db.putRow({
       kind: 'notes',
       id,
-      ref: '',
+      ref: calendarId ?? '',
       updatedAt: now,
       data: {
         title: draft.title,
@@ -545,6 +548,8 @@ export function useDaybookState(identity: Identity | null) {
         tags: cleanTags(draft.tags),
         pinned: Boolean(draft.pinned),
         createdAt: now,
+        calendarId,
+        createdBy: identity?.accountId ?? '',
       },
     });
     await refresh();
@@ -561,10 +566,48 @@ export function useDaybookState(identity: Identity | null) {
       ...(patch.body !== undefined ? { body: patch.body } : {}),
       ...(patch.tags !== undefined ? { tags: cleanTags(patch.tags) } : {}),
       ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+      ...(patch.calendarId !== undefined ? { calendarId: patch.calendarId || null } : {}),
     };
-    await db.putRow({ ...row, updatedAt: Date.now(), data: next });
+    const ref = patch.calendarId !== undefined ? (patch.calendarId || '') : row.ref;
+    await db.putRow({ ...row, ref, updatedAt: Date.now(), data: next });
     await refresh();
     if (identity) void sync.round(identity);
+  }
+
+  /** Notiz in einen Kalender verschieben oder wieder privat machen.
+   *  Liegt sie bisher in einem Kalender, bekommen die Mitglieder des alten
+   *  Kalenders eine Löschung und die Notiz zieht als neue Zeile um; privat
+   *  → Kalender nutzt dieselbe Zeile weiter. */
+  async function moveNote(id: string, calendarId: string | null): Promise<string> {
+    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    if (!row) return id;
+    const oldRef = row.ref || '';
+    const target = calendarId ?? '';
+    if (target === oldRef) return id;
+    if (!oldRef) {
+      await db.putRow({
+        ...row,
+        ref: target,
+        updatedAt: Date.now(),
+        data: { ...row.data, calendarId: target || null },
+      });
+      await refresh();
+      if (identity) void sync.round(identity);
+      return id;
+    }
+    const data = row.data as { title?: string; body?: string; tags?: string[]; pinned?: boolean };
+    const newId = await addNote({
+      title: String(data.title ?? ''),
+      body: String(data.body ?? ''),
+      tags: Array.isArray(data.tags) ? (data.tags as string[]) : [],
+      pinned: Boolean(data.pinned),
+      calendarId: target || null,
+    });
+    await sync.queueTombstone('notes', id, oldRef);
+    await db.deleteRow('notes', id);
+    await refresh();
+    if (identity) void sync.round(identity);
+    return newId;
   }
 
   async function removeNote(idOrNote: string | Note) {
@@ -806,6 +849,7 @@ export function useDaybookState(identity: Identity | null) {
     purgeTrashedNote,
     addNote,
     updateNote,
+    moveNote,
     removeNote,
     toggleNotePinned,
     toggleNoteCheckbox,

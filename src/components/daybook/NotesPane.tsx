@@ -1,11 +1,12 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { allTags, cleanTag, cleanTags, inlineTags, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
+import * as sync from '@/lib/sync';
 
 export interface TrashItem {
   id: string;
@@ -15,13 +16,22 @@ export interface TrashItem {
   deletedAt: number;
 }
 
+export interface NoteCalendar {
+  id: string;
+  name: string;
+  shared: boolean;
+}
+
 export interface NotesPaneProps {
   notes: Note[];
+  calendars?: NoteCalendar[];
+  accountId?: string;
   trash?: TrashItem[];
   onRestore?: (id: string) => Promise<void>;
   onPurge?: (id: string) => Promise<void>;
   onAdd: (draft: { title: string; body: string; tags: string[]; pinned?: boolean }) => Promise<string>;
   onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[]; pinned?: boolean }) => Promise<void>;
+  onMoveNote: (id: string, calendarId: string | null) => Promise<string>;
   onRemove: (note: Note) => Promise<void>;
   onTogglePin: (id: string) => Promise<void>;
   onToggleCheckbox: (id: string, index: number) => Promise<void>;
@@ -42,9 +52,39 @@ function shortDate(ms: number): string {
   return new Date(ms).toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpdate, onRemove, onTogglePin, onToggleCheckbox }: NotesPaneProps) {
+export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], onRestore, onPurge, onAdd, onUpdate, onMoveNote, onRemove, onTogglePin, onToggleCheckbox }: NotesPaneProps) {
   const [query, setQuery] = useState('');
   const [activeTags, setActiveTags] = useState<string[]>([]);
+  /** Kalender-Filter: 'all' = alle, '' = nur private, sonst Kalender-id. */
+  const [calFilter, setCalFilter] = useState<string>('all');
+  /** Kalender, die tatsächlich Mitglieder haben (auch die selbst geteilten). */
+  const [sharedIds, setSharedIds] = useState<string[]>([]);
+  const calKey = calendars.map((c) => `${c.id}:${c.shared ? 1 : 0}`).join(',');
+
+  useEffect(() => {
+    let alive = true;
+    const known = calendars.filter((c) => c.shared).map((c) => c.id);
+    void Promise.all(
+      calendars.map((c) =>
+        c.shared
+          ? Promise.resolve(c.id)
+          : sync.membersOf(c.id).then((m) => (m.length ? c.id : '')).catch(() => ''),
+      ),
+    )
+      .then((ids) => {
+        if (alive) setSharedIds([...new Set([...known, ...ids.filter(Boolean)])]);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calKey]);
+
+  const calList = useMemo(
+    () => calendars.map((c) => ({ ...c, shared: c.shared || sharedIds.includes(c.id) })),
+    [calendars, sharedIds],
+  );
   const [openId, setOpenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -58,9 +98,20 @@ export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpd
     return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [notes]);
 
+  // Kalender, in denen Notizen liegen (für Label und Filter).
+  const calCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const note of notes) {
+      const key = note.calendarId ?? '';
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return map;
+  }, [notes]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return notes.filter((note) => {
+      if (calFilter !== 'all' && (note.calendarId ?? '') !== calFilter) return false;
       if (q && !`${note.title}\n${note.body}`.toLowerCase().includes(q)) return false;
       if (activeTags.length) {
         const tags = allTags(note.tags, note.body);
@@ -68,9 +119,10 @@ export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpd
       }
       return true;
     });
-  }, [notes, query, activeTags]);
+  }, [notes, query, activeTags, calFilter]);
 
   const open = notes.find((n) => n.id === openId) ?? null;
+  const calName = (id: string | null) => calendars.find((c) => c.id === id)?.name ?? '';
 
   function toggleTag(tag: string) {
     setActiveTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
@@ -123,10 +175,14 @@ export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpd
         note={open}
         onClose={() => setOpenId(null)}
         onUpdate={onUpdate}
+        onMoveNote={onMoveNote}
         onRemove={onRemove}
+        onReplaced={(id) => setOpenId(id)}
         onTogglePin={onTogglePin}
         onToggleCheckbox={onToggleCheckbox}
         allTags={tagCounts.map(([tag]) => tag)}
+        calendars={calList}
+        accountId={accountId}
       />
     );
   }
@@ -205,6 +261,53 @@ export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpd
         </div>
       )}
 
+      {(calCounts.size > 0 && (calCounts.has('') || calCounts.size > 1 || !calCounts.has(''))) && calendars.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Kalender-Filter">
+          <button
+            type="button"
+            onClick={() => setCalFilter('all')}
+            aria-pressed={calFilter === 'all'}
+            className={
+              'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
+              (calFilter === 'all' ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+            }
+          >
+            Alle
+          </button>
+          {calCounts.has('') && (
+            <button
+              type="button"
+              onClick={() => setCalFilter('')}
+              aria-pressed={calFilter === ''}
+              className={
+                'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
+                (calFilter === '' ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+              }
+            >
+              Nur ich
+              <span className="text-[10px] opacity-70">{calCounts.get('')}</span>
+            </button>
+          )}
+          {[...calCounts.entries()]
+            .filter(([id]) => id !== '')
+            .map(([id, count]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setCalFilter(id)}
+                aria-pressed={calFilter === id}
+                className={
+                  'inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ' +
+                  (calFilter === id ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
+                }
+              >
+                {calName(id) || 'Kalender'}
+                <span className="text-[10px] opacity-70">{count}</span>
+              </button>
+            ))}
+        </div>
+      )}
+
       {message && (
         <p className="rounded-lg border border-border/60 bg-card/40 px-3 py-2 text-xs text-muted-foreground" role="status">
           {message}
@@ -239,6 +342,11 @@ export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpd
                       <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{preview(note.body)}</span>
                     )}
                     <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {note.calendarId && (
+                        <span className="rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">
+                          {calName(note.calendarId) || 'Geteilt'}
+                        </span>
+                      )}
                       {tags.slice(0, 4).map((tag) => (
                         <span key={tag} className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                           #{tag}
@@ -296,15 +404,19 @@ export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpd
 
 interface EditorProps {
   note: Note;
+  calendars: NoteCalendar[];
+  accountId: string;
   onClose: () => void;
   onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[] }) => Promise<void>;
+  onMoveNote: (id: string, calendarId: string | null) => Promise<string>;
+  onReplaced: (id: string) => void;
   onRemove: (note: Note) => Promise<void>;
   onTogglePin: (id: string) => Promise<void>;
   onToggleCheckbox: (id: string, index: number) => Promise<void>;
   allTags: string[];
 }
 
-function NoteEditor({ note, onClose, onUpdate, onRemove, onTogglePin, onToggleCheckbox, allTags }: EditorProps) {
+function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote, onReplaced, onRemove, onTogglePin, onToggleCheckbox, allTags }: EditorProps) {
   const [title, setTitle] = useState(note.title);
   const [body, setBody] = useState(note.body);
   const [tags, setTags] = useState<string[]>(note.tags);
@@ -312,6 +424,10 @@ function NoteEditor({ note, onClose, onUpdate, onRemove, onTogglePin, onToggleCh
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [html, setHtml] = useState('');
   const [saved, setSaved] = useState<'idle' | 'dirty' | 'saved'>('idle');
+  const [shareMsg, setShareMsg] = useState('');
+  const [calendarId, setCalendarId] = useState(note.calendarId ?? '');
+  /** Kalender, in den umgestellt werden soll — wartet auf Bestätigung. */
+  const [pendingCalendar, setPendingCalendar] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   const first = useRef(true);
   const latest = useRef({ title, body, tags });
@@ -390,6 +506,66 @@ function NoteEditor({ note, onClose, onUpdate, onRemove, onTogglePin, onToggleCh
     ? allTags.filter((t) => t.includes(cleanTag(tagInput)) && !tags.includes(t)).slice(0, 6)
     : [];
 
+  const canDelete = !note.createdBy || !accountId || note.createdBy === accountId;
+
+  function chooseCalendar(value: string) {
+    if (value === calendarId) return;
+    const target = calendars.find((c) => c.id === value);
+    // Beim Umstellen in einen geteilten Kalender erst fragen — danach sehen
+    // es alle Mitglieder.
+    if (value && target?.shared) {
+      setPendingCalendar(value);
+      return;
+    }
+    void applyCalendar(value);
+  }
+
+  async function applyCalendar(value: string) {
+    setPendingCalendar(null);
+    setCalendarId(value);
+    const nextId = await onMoveNote(note.id, value || null);
+    if (nextId && nextId !== note.id) onReplaced(nextId);
+  }
+
+  async function shareAsText() {
+    const t = title.trim();
+    const text = t ? `${t}\n\n${body}` : body;
+    if (!text.trim()) return;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: t || 'Notiz', text });
+        return;
+      }
+    } catch {
+      // abgebrochen oder nicht erlaubt → kopieren
+      if ((navigator.share as unknown) && document.visibilityState === 'visible') {
+        // Abbruch durch den Nutzer: nichts tun
+        return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setShareMsg('Text kopiert');
+    } catch {
+      // Ältere Browser / kein Clipboard-Recht: klassisch über ein Textfeld.
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        area.remove();
+        setShareMsg(ok ? 'Text kopiert' : 'Text konnte nicht kopiert werden');
+      } catch {
+        setShareMsg('Text konnte nicht kopiert werden');
+      }
+    }
+    window.setTimeout(() => setShareMsg(''), 1800);
+  }
+
   return (
     <section className="space-y-3 rounded-2xl border border-border/70 bg-card p-3 sm:p-5" aria-label="Notiz">
       <div className="flex items-center gap-1">
@@ -398,7 +574,7 @@ function NoteEditor({ note, onClose, onUpdate, onRemove, onTogglePin, onToggleCh
           Zurück
         </Button>
         <span className="text-[11px] text-muted-foreground" aria-live="polite">
-          {saved === 'saved' ? 'gespeichert' : saved === 'dirty' ? 'speichert …' : ''}
+          {shareMsg || (saved === 'saved' ? 'gespeichert' : saved === 'dirty' ? 'speichert …' : '')}
         </span>
         <div className="ml-auto flex items-center gap-1">
           <Button
@@ -415,20 +591,32 @@ function NoteEditor({ note, onClose, onUpdate, onRemove, onTogglePin, onToggleCh
             variant="ghost"
             size="icon"
             className="size-9"
+            onClick={() => void shareAsText()}
+            aria-label="Als Text teilen"
+            title="Als Text teilen"
+          >
+            <Share2 className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
             onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
             aria-label={mode === 'edit' ? 'Lesen' : 'Bearbeiten'}
           >
             {mode === 'edit' ? <Eye className="size-4" aria-hidden="true" /> : <Pencil className="size-4" aria-hidden="true" />}
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-9 text-destructive"
-            onClick={() => void onRemove(note).then(onClose)}
-            aria-label="Notiz löschen"
-          >
-            <Trash2 className="size-4" aria-hidden="true" />
-          </Button>
+          {canDelete && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9 text-destructive"
+              onClick={() => void onRemove(note).then(onClose)}
+              aria-label="Notiz löschen"
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </div>
 
@@ -441,6 +629,43 @@ function NoteEditor({ note, onClose, onUpdate, onRemove, onTogglePin, onToggleCh
             aria-label="Titel"
             className="border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:ring-0"
           />
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="shrink-0">Kalender</span>
+            <select
+              value={calendarId}
+              onChange={(e) => chooseCalendar(e.target.value)}
+              aria-label="Kalender für diese Notiz"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-border/60 bg-background px-2 text-xs text-foreground"
+            >
+              <option value="">Nur ich (privat)</option>
+              {calendars.map((cal) => (
+                <option key={cal.id} value={cal.id}>
+                  {cal.name}{cal.shared ? ' (geteilt)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          {pendingCalendar !== null && (
+            <div className="rounded-xl border border-primary/40 bg-primary/10 p-3 text-xs" role="alert">
+              <p>
+                „{calendars.find((c) => c.id === pendingCalendar)?.name}" ist geteilt — diese Notiz wird für alle
+                sichtbar, die den Kalender sehen.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <Button size="sm" className="h-8 px-3 text-xs" onClick={() => void applyCalendar(pendingCalendar)}>
+                  Umstellen
+                </Button>
+                <Button size="sm" variant="outline" className="h-8 px-3 text-xs" onClick={() => setPendingCalendar(null)}>
+                  Abbrechen
+                </Button>
+              </div>
+            </div>
+          )}
+          {calendarId && calendars.find((c) => c.id === calendarId)?.shared && (
+            <p className="text-[11px] text-muted-foreground">
+              Sichtbar für alle, die „{calendars.find((c) => c.id === calendarId)?.name}" sehen.
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             {tags.map((tag) => (
               <span key={tag} className="inline-flex h-7 items-center gap-1 rounded-full bg-muted px-2 text-xs text-muted-foreground">

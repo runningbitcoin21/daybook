@@ -752,11 +752,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               >
                 <NotesPanel
                   notes={daybook.notes}
+                  calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name, shared: c.shared }))}
+                  accountId={daybook.accountId}
                   trash={daybook.noteTrash}
                   onRestore={daybook.restoreTrashedNote}
                   onPurge={daybook.purgeTrashedNote}
                   onAdd={daybook.addNote}
                   onUpdate={daybook.updateNote}
+                  onMoveNote={daybook.moveNote}
                   onRemove={daybook.removeNote}
                   onTogglePin={daybook.toggleNotePinned}
                   onToggleCheckbox={daybook.toggleNoteCheckbox}

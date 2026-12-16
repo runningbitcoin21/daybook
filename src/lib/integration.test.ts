@@ -442,4 +442,39 @@ describe('Notizen', () => {
     await sync.round(c);
     expect(await db.allRows('notes')).toHaveLength(0);
   });
+
+  it('Notiz in geteiltem Kalender: Gast liest und schreibt mit', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount('notiz teilen passwort');
+    const calId = await addCalendar(owner, 'Familie');
+    const noteId = crypto.randomUUID();
+    await db.putRow({
+      kind: 'notes', id: noteId, ref: calId, updatedAt: Date.now(),
+      data: { title: 'Rezept', body: 'Milch #kueche', tags: [], pinned: false, createdAt: Date.now(), calendarId: calId, createdBy: owner.accountId },
+    });
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('gast notiz passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    const rows = await db.allRows('notes');
+    expect(rows.map((r) => r.data.title)).toEqual(['Rezept']);
+
+    // Gast legt eine eigene Notiz im geteilten Kalender an.
+    await db.putRow({
+      kind: 'notes', id: crypto.randomUUID(), ref: calId, updatedAt: Date.now(),
+      data: { title: 'Gast-Notiz', body: 'hallo', tags: [], pinned: false, createdAt: Date.now(), calendarId: calId, createdBy: guest.accountId },
+    });
+    await sync.round(guest);
+
+    device();
+    const owner2 = await deriveIdentity('notiz teilen passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    expect((await db.allRows('notes')).map((r) => r.data.title).sort()).toEqual(['Gast-Notiz', 'Rezept']);
+  });
 });
