@@ -42,7 +42,7 @@ export function AgendaEventRow({
       data-edited={event.edited ? 'true' : undefined}
       className="flex items-center gap-3 rounded-lg border border-border/60 bg-accent/40 px-3 py-2.5 transition-colors hover:bg-accent/70"
     >
-      <span className="w-16 shrink-0 text-xs tabular-nums text-muted-foreground sm:w-20 sm:text-sm">
+      <span className="w-24 shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:w-28 sm:text-sm">
         {eventTimeLabel(event)}
       </span>
       {/* The one dot: which calendar the entry belongs to. */}

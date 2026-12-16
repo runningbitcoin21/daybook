@@ -140,27 +140,32 @@ export function DayCalendar({
         })}
       </div>
 
-      <div className="mb-3 space-y-2">
+      <div className="mb-3">
         <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
             data-testid="week-number"
             aria-label={`Kalenderwoche ${isoWeekNumber(weekStart)}`}
-            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-foreground px-1.5 text-xs font-semibold tabular-nums text-background shadow-sm"
+            className="inline-flex h-5 min-w-5 items-center justify-center rounded-[6px] border border-border/60 bg-transparent px-1 text-[11px] font-medium tabular-nums text-muted-foreground"
           >
             {isoWeekNumber(weekStart)}
           </span>
-          <h3 className="truncate text-base font-semibold tracking-tight sm:text-lg">{formatDateLong(selectedDay)}</h3>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, -1))} aria-label="Voriger Tag">
+          <h3 className="truncate text-sm font-semibold tracking-tight sm:text-lg">
+            <span className="sm:hidden">{formatDateShort(selectedDay)}</span>
+            <span className="hidden sm:inline">{formatDateLong(selectedDay)}</span>
+          </h3>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+          <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => onSelectDay(addDays(selectedDay, -1))} aria-label="Voriger Tag">
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, 1))} aria-label="Nächster Tag">
+          <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => onSelectDay(addDays(selectedDay, 1))} aria-label="Nächster Tag">
             <ChevronRight className="h-4 w-4" />
           </Button>
-          <Button variant={selectedDay === today ? 'secondary' : 'outline'} size="sm" onClick={() => onSelectDay(todayISO())}>
+          <Button variant={selectedDay === today ? 'secondary' : 'outline'} size="sm" className="h-8 px-2.5 text-xs" onClick={() => onSelectDay(todayISO())}>
             Heute
           </Button>
+          </div>
         </div>
       </div>
 
@@ -175,7 +180,9 @@ export function DayCalendar({
               <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {section.label} · <span className="tabular-nums">{section.list.length}</span>
               </h4>
-              <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
+              {section.iso !== today ? (
+                <span className="text-[11px] text-muted-foreground">{formatDateShort(section.iso)}</span>
+              ) : null}
             </div>
             {section.list.length === 0 ? (
               <div className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
