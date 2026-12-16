@@ -1062,7 +1062,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       </nav>
 
       {activePane === 'calendar' || activePane === 'tasks' ? (
-        <div className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex flex-col items-end gap-2 md:hidden">
+        <div className="absolute right-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-40 flex flex-col items-end gap-2 md:right-6 md:bottom-6">
           {fabOpen && activePane === 'calendar' ? (
             <>
               <Button
