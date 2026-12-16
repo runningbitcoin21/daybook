@@ -22,6 +22,8 @@ export interface TaskCardProps {
   /** Show a due-date badge (used when the list is not already day-scoped). */
   showDue?: boolean;
   overdue?: boolean;
+  /** Name des Kalenders, mit dem die Aufgabe geteilt ist. */
+  calendarName?: string;
   onToggle: (task: Task) => void;
   onEdit: (task: Task) => void;
   onRemove: (id: string) => void;
@@ -40,6 +42,7 @@ export function TaskCard({
   today,
   showDue = false,
   overdue = false,
+  calendarName,
   onToggle,
   onEdit,
   onRemove,
@@ -194,8 +197,19 @@ export function TaskCard({
         </div>
       </div>
 
-      {(showDue || overdue || task.recurrence.freq !== 'none' || task.subtasks.length > 0 || tagList.length > 0) && (
+      {(showDue || overdue || task.recurrence.freq !== 'none' || task.subtasks.length > 0 || tagList.length > 0 || Boolean(calendarName)) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-8 sm:mt-2">
+          {calendarName ? (
+            <span
+              data-testid="task-calendar-label"
+              className={cn(
+                'rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary',
+                task.done && 'opacity-60',
+              )}
+            >
+              {calendarName}
+            </span>
+          ) : null}
           {overdue && task.due ? (
             <Badge
               variant="outline"

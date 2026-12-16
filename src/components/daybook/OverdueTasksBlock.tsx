@@ -1,7 +1,7 @@
 // Red "Überfällig" block — one implementation for both views that show
 // today's backlog (day view + month agenda on the selected today), so the
 // identical red coding and the identical task set appear in both.
-import type { Bucket, Subtask, Task } from '@/lib/types';
+import type { Bucket, Calendar, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { TaskCard } from './TaskCard';
 
@@ -9,6 +9,7 @@ export interface OverdueTasksBlockProps {
   today: string;
   /** Already filtered: open tasks overdue before `today`, due-today ones excluded. */
   tasks: Task[];
+  calendars?: Calendar[];
   className?: string;
   onToggle: (task: Task) => void;
   onEdit: (task: Task) => void;
@@ -20,6 +21,7 @@ export interface OverdueTasksBlockProps {
 export function OverdueTasksBlock({
   today,
   tasks,
+  calendars = [],
   className,
   onToggle,
   onEdit,
@@ -51,6 +53,7 @@ export function OverdueTasksBlock({
             today={today}
             showDue
             overdue
+            calendarName={task.calendarId ? calendars.find((c) => c.id === task.calendarId)?.name : undefined}
             onToggle={onToggle}
             onEdit={onEdit}
             onRemove={onRemove}

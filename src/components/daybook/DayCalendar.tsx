@@ -223,6 +223,7 @@ export function DayCalendar({
     >
         <h4 className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground/70">Aufgaben</h4>
       <OverdueTasksBlock
+        calendars={calendars}
         today={today}
         tasks={overdue}
         className=""
@@ -234,6 +235,7 @@ export function DayCalendar({
       />
 
       <DayTaskSection
+        calendars={calendars}
         label={selectedDay === today ? 'Heute fällig' : 'An diesem Tag fällig'}
         day={selectedDay}
         today={today}

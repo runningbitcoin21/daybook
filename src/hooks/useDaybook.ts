@@ -777,7 +777,7 @@ export function useDaybookState(identity: Identity | null) {
   async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null; tags?: string[] }) {
     const row = rows.find((r) => r.kind === 'tasks' && r.id === id);
     if (!row) return;
-    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, tags: draft.tags !== undefined ? cleanTags([...draft.tags, ...inlineTags(draft.notes ?? '')]) : row.data.tags }, ref: draft.calendarId ?? row.ref });
+    await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, tags: draft.tags !== undefined ? cleanTags([...draft.tags, ...inlineTags(draft.notes ?? '')]) : row.data.tags }, ref: draft.calendarId !== undefined ? (draft.calendarId ?? '') : row.ref });
     void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
     if (identity) void sync.round(identity);

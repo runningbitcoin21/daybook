@@ -745,6 +745,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onUpdateSubtasks={handleUpdateSubtasks}
                   onMove={daybook.moveTask}
                   onReorder={daybook.reorderTasks}
+                  calendars={visibleCalendars}
                   tagPool={daybook.tagPool}
                   onRenameTag={daybook.renameTag}
                   onDeleteTag={daybook.deleteTag}

@@ -5,7 +5,7 @@ import { bucketsForTask } from '@/lib/calendar';
 import { localIsoOf } from '@/lib/date';
 import { orderForList } from '@/lib/tasks';
 import { allTags, cleanTag } from '@/lib/notes';
-import type { Bucket, Subtask, Task } from '@/lib/types';
+import type { Bucket, Calendar, Subtask, Task } from '@/lib/types';
 import { SortableList } from './SortableList';
 import { TaskCard } from './TaskCard';
 
@@ -25,6 +25,8 @@ export interface TaskPanelProps {
   onMove: (id: string, bucket: Bucket) => void;
   /** New id order of one list after a drop or an up/down move. */
   onReorder: (orderedIds: string[]) => void;
+  /** Kalender für die Kennzeichnung geteilter Aufgaben. */
+  calendars?: Calendar[];
   /** Gemeinsamer Tag-Vorrat (Notizen + Aufgaben). */
   tagPool?: { tag: string; count: number }[];
   onRenameTag?: (from: string, to: string) => Promise<void>;
@@ -63,6 +65,7 @@ export function TaskPanel({
   onUpdateSubtasks,
   onMove,
   onReorder,
+  calendars = [],
   tagPool = [],
   onRenameTag,
   onDeleteTag,
@@ -161,6 +164,7 @@ export function TaskPanel({
         today={today}
         showDue
         overdue={overdue}
+        calendarName={task.calendarId ? calendars.find((c) => c.id === task.calendarId)?.name : undefined}
         onToggle={onToggle}
         onEdit={onEdit}
         onRemove={onRemove}
@@ -181,6 +185,7 @@ export function TaskPanel({
           today={today}
           showDue
           overdue={label === 'Heute fällig' && task.due !== null && task.due < today && !task.done}
+          calendarName={task.calendarId ? calendars.find((c) => c.id === task.calendarId)?.name : undefined}
           onToggle={onToggle}
           onEdit={onEdit}
           onRemove={onRemove}

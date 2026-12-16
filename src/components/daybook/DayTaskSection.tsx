@@ -2,7 +2,7 @@
 // heading with counter, "Anlegen" action, empty state, task cards — reorderable
 // via drag handle / up-down buttons.
 import { orderForList } from '@/lib/tasks';
-import type { Bucket, Subtask, Task } from '@/lib/types';
+import type { Bucket, Calendar, Subtask, Task } from '@/lib/types';
 import { SortableList } from './SortableList';
 import { TaskCard } from './TaskCard';
 
@@ -13,6 +13,7 @@ export interface DayTaskSectionProps {
   day: string;
   today: string;
   tasks: Task[];
+  calendars?: Calendar[];
   onToggle: (task: Task) => void;
   onEdit: (task: Task) => void;
   onRemove: (id: string) => void;
@@ -30,6 +31,7 @@ export function DayTaskSection({
   day: _day,
   today,
   tasks,
+  calendars = [],
   onToggle,
   onEdit,
   onRemove,
@@ -75,6 +77,7 @@ export function DayTaskSection({
               task={task}
               today={today}
               overdue={task.due !== null && task.due < today && !task.done}
+              calendarName={task.calendarId ? calendars.find((c) => c.id === task.calendarId)?.name : undefined}
               onToggle={onToggle}
               onEdit={onEdit}
               onRemove={onRemove}
