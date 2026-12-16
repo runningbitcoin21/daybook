@@ -1,5 +1,4 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { eventsOnDay, overdueTasks, tasksDueOn } from '@/lib/calendar';
 import {
@@ -141,24 +140,28 @@ export function DayCalendar({
         })}
       </div>
 
-      <div className="mb-3 flex items-center gap-2">
-        <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, -1))} aria-label="Voriger Tag">
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
-        <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, 1))} aria-label="Nächster Tag">
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-        <Button variant={selectedDay === today ? 'secondary' : 'outline'} size="sm" onClick={() => onSelectDay(todayISO())}>
-          Heute
-        </Button>
-        <Badge
-          variant="outline"
-          data-testid="week-number"
-          className="shrink-0 border-border/60 bg-background/60"
-        >
-          KW {isoWeekNumber(weekStart)}
-        </Badge>
-        <h3 className="ml-auto text-sm font-semibold tracking-tight sm:text-base">{formatDateLong(selectedDay)}</h3>
+      <div className="mb-3 space-y-2">
+        <div className="flex items-center gap-2">
+          <span
+            data-testid="week-number"
+            aria-label={`Kalenderwoche ${isoWeekNumber(weekStart)}`}
+            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-foreground px-1.5 text-xs font-semibold tabular-nums text-background shadow-sm"
+          >
+            {isoWeekNumber(weekStart)}
+          </span>
+          <h3 className="truncate text-base font-semibold tracking-tight sm:text-lg">{formatDateLong(selectedDay)}</h3>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, -1))} aria-label="Voriger Tag">
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <Button variant="outline" size="icon" onClick={() => onSelectDay(addDays(selectedDay, 1))} aria-label="Nächster Tag">
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+          <Button variant={selectedDay === today ? 'secondary' : 'outline'} size="sm" onClick={() => onSelectDay(todayISO())}>
+            Heute
+          </Button>
+        </div>
       </div>
 
       <div className="space-y-4">
