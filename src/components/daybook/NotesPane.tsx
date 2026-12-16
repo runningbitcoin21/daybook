@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ChevronLeft, Download, Eye, Pencil, Pin, PinOff, Plus, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { allTags, checkboxState, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
 
@@ -35,7 +35,6 @@ interface SavedView {
   query: string;
   tags: string[];
   calFilter: string;
-  status: 'all' | 'open' | 'done';
   period: 'any' | 'today' | '7' | '30';
   untagged: boolean;
   pinnedOnly: boolean;
@@ -94,7 +93,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     const saved = localStorage.getItem(SORT_KEY) as SortKey | null;
     return saved && SORTS.some((x) => x.key === saved) ? saved : 'updated-desc';
   });
-  const [status, setStatus] = useState<'all' | 'open' | 'done'>('all');
   const [period, setPeriod] = useState<'any' | 'today' | '7' | '30'>('any');
   const [untagged, setUntagged] = useState(false);
   const [pinnedOnly, setPinnedOnly] = useState(false);
@@ -176,7 +174,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       if (parsed.notTags.length && parsed.notTags.some((t) => tags.includes(t))) return false;
       if (untagged && tags.length > 0) return false;
       if (pinnedOnly && !note.pinned) return false;
-      if (status !== 'all' && checkboxState(note.body) !== status) return false;
       if (cutoff && note.updatedAt < cutoff) return false;
       const hay = `${note.title}\n${note.body}`.toLowerCase();
       if (parsed.exclude.some((w) => hay.includes(w))) return false;
@@ -194,7 +191,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     });
     // Angeheftet bleibt immer vorn (außer bei reiner Titelsortierung? nein: auch dort).
     return sorted.sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [notes, parsed, activeTags, calFilter, status, period, untagged, pinnedOnly, showArchived, sort, nowTs]);
+  }, [notes, parsed, activeTags, calFilter, period, untagged, pinnedOnly, showArchived, sort, nowTs]);
 
   const open = notes.find((n) => n.id === openId) ?? null;
   const calName = (id: string | null) => calendars.find((c) => c.id === id)?.name ?? '';
@@ -266,7 +263,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     Boolean(query.trim()) ||
     activeTags.length > 0 ||
     calFilter !== 'all' ||
-    status !== 'all' ||
     period !== 'any' ||
     untagged ||
     pinnedOnly;
@@ -275,7 +271,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     setQuery('');
     setActiveTags([]);
     setCalFilter('all');
-    setStatus('all');
     setPeriod('any');
     setUntagged(false);
     setPinnedOnly(false);
@@ -293,7 +288,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       query,
       tags: activeTags,
       calFilter,
-      status,
       period,
       untagged,
       pinnedOnly,
@@ -305,7 +299,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     setQuery(v.query);
     setActiveTags(v.tags);
     setCalFilter(v.calFilter);
-    setStatus(v.status);
     setPeriod(v.period);
     setUntagged(v.untagged);
     setPinnedOnly(v.pinnedOnly);
@@ -381,20 +374,6 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       </div>
 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Weitere Filter">
-        {(['all', 'open', 'done'] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            onClick={() => setStatus(v)}
-            aria-pressed={status === v}
-            className={
-              'inline-flex h-8 items-center rounded-full border px-2.5 text-xs transition-colors ' +
-              (status === v ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')
-            }
-          >
-            {v === 'all' ? 'Alle Haken' : v === 'open' ? 'Mit offenen Haken' : 'Alles erledigt'}
-          </button>
-        ))}
         {(['any', 'today', '7', '30'] as const).map((v) => (
           <button
             key={v}
@@ -679,6 +658,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [body, setBody] = useState(note.body);
   const [tags, setTags] = useState<string[]>(note.tags);
   const [tagInput, setTagInput] = useState('');
+  const [tagFocus, setTagFocus] = useState(false);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [html, setHtml] = useState('');
   const [saved, setSaved] = useState<'idle' | 'dirty' | 'saved'>('idle');
@@ -760,9 +740,11 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     }
   }
 
-  const suggestions = tagInput.trim()
-    ? allTags.filter((t) => t.includes(cleanTag(tagInput)) && !tags.includes(t)).slice(0, 6)
-    : [];
+  const typedTag = cleanTag(tagInput);
+  const availableTags = allTags
+    .filter((t) => !tags.includes(t) && (!typedTag || t.includes(typedTag)))
+    .slice(0, 20);
+  const isNewTag = Boolean(typedTag) && !allTags.includes(typedTag) && !tags.includes(typedTag);
 
   const canDelete = !note.createdBy || !accountId || note.createdBy === accountId;
 
@@ -947,19 +929,39 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={onTagKey}
-              onBlur={() => tagInput.trim() && addTag(tagInput)}
+              onFocus={() => setTagFocus(true)}
+              onBlur={() => window.setTimeout(() => setTagFocus(false), 150)}
               placeholder="+ Tag"
               aria-label="Tag hinzufügen"
-              className="h-7 w-24 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+              className="h-7 w-28 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
             />
           </div>
-          {suggestions.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {suggestions.map((tag) => (
-                <button key={tag} type="button" onClick={() => addTag(tag)} className="rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground">
-                  #{tag}
-                </button>
-              ))}
+          {(tagFocus || tagInput.trim()) && (availableTags.length > 0 || isNewTag) && (
+            <div className="space-y-1.5 rounded-xl border border-border/60 bg-background/40 p-2">
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">Tags wählen oder neu anlegen</p>
+              <div className="flex flex-wrap gap-1.5">
+                {availableTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => addTag(tag)}
+                    className="inline-flex h-7 items-center rounded-full border border-border/60 px-2.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                  >
+                    #{tag}
+                  </button>
+                ))}
+                {isNewTag && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => addTag(tagInput)}
+                    className="inline-flex h-7 items-center rounded-full border border-dashed border-primary/60 px-2.5 text-xs text-primary"
+                  >
+                    + „{typedTag}" neu
+                  </button>
+                )}
+              </div>
             </div>
           )}
           <textarea
