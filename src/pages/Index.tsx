@@ -67,7 +67,10 @@ const VIEW_ORDER: CalendarView[] = ['week', 'month'];
 
 const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; onLogout: () => void; onClearDevice: () => void }) => {
   const { toast } = useToast();
-  const config = { showCompleted: true };
+  const [showCompleted, setShowCompleted] = useState(
+    () => localStorage.getItem('daybook4:showCompleted') === '1',
+  );
+  const config = { showCompleted };
   const today = todayISO();
 
   // "Erledigte anzeigen" — done tasks vanish from every list when switched off.
@@ -808,6 +811,26 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                             {value === 1 ? 'Montag' : 'Sonntag'}
                           </button>
                         ))}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt>Erledigte Aufgaben</dt>
+                      <dd>
+                        <button
+                          type="button"
+                          aria-pressed={showCompleted}
+                          className={cn(
+                            'h-7 rounded-full px-2.5 text-xs',
+                            showCompleted ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+                          )}
+                          onClick={() => {
+                            const next = !showCompleted;
+                            setShowCompleted(next);
+                            localStorage.setItem('daybook4:showCompleted', next ? '1' : '0');
+                          }}
+                        >
+                          {showCompleted ? 'anzeigen' : 'ausgeblendet'}
+                        </button>
                       </dd>
                     </div>
                   </dl>

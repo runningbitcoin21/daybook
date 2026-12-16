@@ -160,8 +160,7 @@ export function MonthView({
             data-week={row.week}
             className="contents"
           >
-            <span className="flex flex-col items-center justify-center text-[10px] font-semibold leading-tight tabular-nums text-muted-foreground">
-              <span aria-hidden="true">KW</span>
+            <span className="flex items-center justify-center text-[9px] font-medium tabular-nums text-muted-foreground/70">
               <span aria-hidden="true">{row.week}</span>
               <span className="sr-only">{`Kalenderwoche ${row.week}`}</span>
             </span>

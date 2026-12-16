@@ -150,6 +150,15 @@ export function TaskPanel({
         </Button>
       </div>
 
+      <p className="px-1 text-[11px] text-muted-foreground" data-testid="task-summary">
+        {(() => {
+          const open = (list: Task[]) => list.filter((t) => !t.done).length;
+          const total = open(lists.overdue) + open(lists.due) + open(lists.tomorrow) + open(lists.someday);
+          const dueToday = open(lists.overdue) + open(lists.due);
+          return `${total} offen · ${dueToday} heute fällig`;
+        })()}
+      </p>
+
       <Tabs value={active} onValueChange={(v) => setActive(v as Bucket)}>
         <TabsList className="h-10 w-full rounded-full border border-border/60 bg-muted/60 p-1">
           {TABS.map(({ value, label }) => (

@@ -89,7 +89,6 @@ export function DayCalendar({
     <section aria-label="Kalender" className="rounded-2xl border border-border/70 bg-card p-3 sm:p-5">
       <div className="mb-3">
         <h2 className="text-base font-semibold tracking-tight">Kalender</h2>
-        <p className="hidden text-xs text-muted-foreground sm:block">ICS-Import und eigene Termine</p>
       </div>
 
       <div className="mb-3 grid grid-cols-7 gap-1" role="group" aria-label="Woche">
