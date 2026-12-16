@@ -7,8 +7,19 @@ import { Input } from '@/components/ui/input';
 import { allTags, cleanTag, cleanTags, inlineTags, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 
+export interface TrashItem {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  deletedAt: number;
+}
+
 export interface NotesPaneProps {
   notes: Note[];
+  trash?: TrashItem[];
+  onRestore?: (id: string) => Promise<void>;
+  onPurge?: (id: string) => Promise<void>;
   onAdd: (draft: { title: string; body: string; tags: string[]; pinned?: boolean }) => Promise<string>;
   onUpdate: (id: string, patch: { title?: string; body?: string; tags?: string[]; pinned?: boolean }) => Promise<void>;
   onRemove: (note: Note) => Promise<void>;
@@ -31,7 +42,7 @@ function shortDate(ms: number): string {
   return new Date(ms).toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function NotesPanel({ notes, onAdd, onUpdate, onRemove, onTogglePin, onToggleCheckbox }: NotesPaneProps) {
+export function NotesPanel({ notes, trash = [], onRestore, onPurge, onAdd, onUpdate, onRemove, onTogglePin, onToggleCheckbox }: NotesPaneProps) {
   const [query, setQuery] = useState('');
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -242,6 +253,32 @@ export function NotesPanel({ notes, onAdd, onUpdate, onRemove, onTogglePin, onTo
             );
           })}
         </ul>
+      )}
+
+      {trash.length > 0 && (
+        <details className="rounded-2xl border border-border/60 bg-card/30 p-3 text-sm">
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            Papierkorb ({trash.length}) — wird nach 7 Tagen geleert
+          </summary>
+          <ul className="mt-2 space-y-2">
+            {trash.map((item) => (
+              <li key={item.id} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-xs">
+                  {item.title.trim() || 'Ohne Titel'}
+                  <span className="ml-1 text-muted-foreground/70">
+                    ({new Date(item.deletedAt).toLocaleDateString('de-DE')})
+                  </span>
+                </span>
+                <Button variant="outline" size="sm" className="h-8 px-2 text-xs" onClick={() => void onRestore?.(item.id)}>
+                  Zurückholen
+                </Button>
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" onClick={() => void onPurge?.(item.id)}>
+                  Weg
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <Button

@@ -752,6 +752,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               >
                 <NotesPanel
                   notes={daybook.notes}
+                  trash={daybook.noteTrash}
+                  onRestore={daybook.restoreTrashedNote}
+                  onPurge={daybook.purgeTrashedNote}
                   onAdd={daybook.addNote}
                   onUpdate={daybook.updateNote}
                   onRemove={daybook.removeNote}

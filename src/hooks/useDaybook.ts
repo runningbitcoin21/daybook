@@ -22,6 +22,19 @@ export interface CalendarDraftShape {
 }
 
 const VISIBLE = 'ui:visible';
+const TRASH_KEY = 'notes:trash';
+const TRASH_TTL = 7 * 24 * 3600 * 1000;
+
+export interface NoteTrashItem {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number;
+}
 
 /** Dateiname als Kalendername: Hash-Präfix und Endung weg. */
 function niceName(file: string): string {
@@ -43,6 +56,7 @@ export function useDaybookState(identity: Identity | null) {
   const [status, setStatus] = useState('');
   const [lastDeleted, setLastDeleted] = useState<{ kind: Kind; id: string; data: Record<string, unknown>; ref: string; label: string } | null>(null);
   const [roles, setRoles] = useState<Record<string, string>>({});
+  const [noteTrash, setNoteTrash] = useState<NoteTrashItem[]>([]);
   const running = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -54,6 +68,11 @@ export function useDaybookState(identity: Identity | null) {
       if (role) next[c.id] = role;
     }
     setRoles(next);
+    // Papierkorb der Notizen: nur 7 Tage lokal aufbewahren.
+    const trash = (await db.getMeta<NoteTrashItem[]>(TRASH_KEY)) ?? [];
+    const fresh = trash.filter((t) => Date.now() - t.deletedAt < TRASH_TTL);
+    if (fresh.length !== trash.length) await db.setMeta(TRASH_KEY, fresh).catch(() => undefined);
+    setNoteTrash(fresh);
   }, []);
 
   // Termine ohne Kalender (z. B. nach dem Löschen ihres Kalenders) einsammeln.
@@ -561,8 +580,38 @@ export function useDaybookState(identity: Identity | null) {
         label: String((row.data as { title?: string }).title || 'Notiz'),
       });
     }
+    if (row) {
+      const trash = (await db.getMeta<NoteTrashItem[]>(TRASH_KEY)) ?? [];
+      const item: NoteTrashItem = {
+        id,
+        title: String(row.data.title ?? ''),
+        body: String(row.data.body ?? ''),
+        tags: cleanTags(Array.isArray(row.data.tags) ? (row.data.tags as string[]) : []),
+        pinned: Boolean(row.data.pinned),
+        createdAt: Number(row.data.createdAt ?? row.updatedAt),
+        updatedAt: row.updatedAt,
+        deletedAt: Date.now(),
+      };
+      await db.setMeta(TRASH_KEY, [item, ...trash.filter((t) => t.id !== id)].slice(0, 50));
+    }
     await sync.queueTombstone('notes', id, '');
     await db.deleteRow('notes', id);
+    await refresh();
+  }
+
+  /** Notiz aus dem Papierkorb zurückholen (als neue Zeile mit neuem id). */
+  async function restoreTrashedNote(id: string): Promise<void> {
+    const trash = (await db.getMeta<NoteTrashItem[]>(TRASH_KEY)) ?? [];
+    const item = trash.find((t) => t.id === id);
+    if (!item) return;
+    await db.setMeta(TRASH_KEY, trash.filter((t) => t.id !== id));
+    await addNote({ title: item.title, body: item.body, tags: item.tags, pinned: item.pinned });
+    await refresh();
+  }
+
+  async function purgeTrashedNote(id: string): Promise<void> {
+    const trash = (await db.getMeta<NoteTrashItem[]>(TRASH_KEY)) ?? [];
+    await db.setMeta(TRASH_KEY, trash.filter((t) => t.id !== id));
     await refresh();
   }
 
@@ -752,6 +801,9 @@ export function useDaybookState(identity: Identity | null) {
     tasks,
     contacts,
     notes,
+    noteTrash,
+    restoreTrashedNote,
+    purgeTrashedNote,
     addNote,
     updateNote,
     removeNote,
