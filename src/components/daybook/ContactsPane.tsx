@@ -61,7 +61,7 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove, onRename }
       <div>
         <h2 className="text-sm font-semibold">Kontakte</h2>
         <p className="text-xs text-muted-foreground">
-          Merkliste für Personen. Beim Teilen im Dialog „Teilen“ wird der Code erzeugt — hier hältst du fest, für wen.
+          Wer mitliest — Namen zu den Freigabe-Codes.
         </p>
       </div>
 

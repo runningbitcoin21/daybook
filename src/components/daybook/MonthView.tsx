@@ -12,6 +12,7 @@ import {
   isoFromParts,
   isoWeekNumber,
   monthGrid,
+  parseISO,
 } from '@/lib/date';
 import type { Bucket, Calendar, CalEvent, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -117,6 +118,10 @@ export function MonthView({
 
   const goToday = () => {
     onSelectDay(today);
+    const a = parseISO(monthIso);
+    const b = parseISO(today);
+    const delta = (b.y - a.y) * 12 + (b.m - a.m);
+    if (delta !== 0) onMonthShift(delta);
   };
 
   return (

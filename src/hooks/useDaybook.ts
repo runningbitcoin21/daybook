@@ -36,6 +36,7 @@ function addDaysIso(iso: string, days: number): string {
 
 export function useDaybookState(identity: Identity | null) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [lastSync, setLastSync] = useState(0);
   const rowsRef = useRef<Row[]>([]);
   rowsRef.current = rows;
   const [status, setStatus] = useState('');
@@ -123,6 +124,8 @@ export function useDaybookState(identity: Identity | null) {
           await refresh();
         }
         setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
+      setLastSync(Date.now());
+        setLastSync(Date.now());
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Fehler';
         sync.report('round-error', { msg, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
@@ -256,6 +259,7 @@ export function useDaybookState(identity: Identity | null) {
       if (joined.length) await sync.pullForeign(identity, joined);
       await refresh();
       setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
+      setLastSync(Date.now());
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Fehler');
     }
@@ -641,6 +645,7 @@ export function useDaybookState(identity: Identity | null) {
   return {
     ready: true,
     accountId: identity?.accountId ?? '',
+    lastSync,
     calendars,
     sources,
     manualEvents,

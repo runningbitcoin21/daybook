@@ -85,7 +85,7 @@ export function formatDateShort(iso: string): string {
 /** '9:07' style German time from 'HH:mm'. */
 export function formatTime(hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number);
-  return `${h}:${pad2(m ?? 0)}`;
+  return `${pad2(h ?? 0)}:${pad2(m ?? 0)}`;
 }
 
 /**

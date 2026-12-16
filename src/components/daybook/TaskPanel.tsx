@@ -181,7 +181,9 @@ export function TaskPanel({
           <TabsContent key={value} value={value} className="mt-3 space-y-2">
             {bucketTasks.length === 0 ? (
               <div className="rounded-xl border border-dashed px-6 py-6 text-center text-sm text-muted-foreground sm:py-10">
-                {emptyHint[value]}
+                {value === 'today' && lists.someday.length > 0
+                  ? `Heute nichts fällig · ${lists.someday.length} irgendwann`
+                  : emptyHint[value]}
               </div>
             ) : value === 'today' && lists.overdue.length > 0 ? (
               <>

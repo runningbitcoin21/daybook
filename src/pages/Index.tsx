@@ -84,6 +84,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [nowTs, setNowTs] = useState(() => Date.now());
   const [showAllDevices, setShowAllDevices] = useState(false);
   const [notifyOn, setNotifyOn] = useState(false);
   const refreshDevices = () => {
@@ -129,6 +130,16 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [view, setView] = useState<CalendarView>('week');
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
   const [activePane, setActivePane] = useState<Pane>('calendar');
+  useEffect(() => {
+    if (activePane !== 'settings') return;
+    const timer = window.setInterval(() => setNowTs(Date.now()), 30_000);
+    const kick = window.setTimeout(() => setNowTs(Date.now()), 0);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(kick);
+    };
+  }, [activePane]);
+
   useEffect(() => {
     if (activePane === 'settings') {
       refreshDevices();
@@ -771,7 +782,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                             /^(Stand|läuft)/.test(daybook.status) ? 'bg-emerald-500' : 'bg-red-500',
                           )}
                         />
-                        <span>{daybook.status || 'noch nicht gelaufen'}</span>
+                        <span>
+                          {/^Stand/.test(daybook.status) && daybook.lastSync
+                            ? (() => {
+                                const min = Math.floor((nowTs - daybook.lastSync) / 60000);
+                                return min < 1 ? 'gerade abgeglichen' : `vor ${min} Min abgeglichen`;
+                              })()
+                            : daybook.status || 'noch nicht gelaufen'}
+                        </span>
                       </dd>
                     </div>
                     <div className="flex justify-between gap-2">

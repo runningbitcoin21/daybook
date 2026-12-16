@@ -125,27 +125,6 @@ export function EventDialog({
             />
           </div>
 
-          <div className="grid gap-2">
-            <Label>Kalender</Label>
-            <select
-              aria-label="Kalender"
-              className="h-10 rounded-md border border-input bg-background px-2 text-sm"
-              value={draft.calendarId}
-              onChange={(e) => patch({ calendarId: e.target.value })}
-            >
-              {calendars.map((calendar) => (
-                <option
-                  key={calendar.id}
-                  value={calendar.id}
-                  disabled={lockedCalendarIds.includes(calendar.id)}
-                >
-                  {calendar.name}
-                  {lockedCalendarIds.includes(calendar.id) ? ' (nur lesen)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-2">
               <Label htmlFor="event-date">Datum</Label>
@@ -223,6 +202,27 @@ export function EventDialog({
               ))}
             </div>
           ) : null}
+
+          <div className="grid gap-2">
+            <Label>Kalender</Label>
+            <select
+              aria-label="Kalender"
+              className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+              value={draft.calendarId}
+              onChange={(e) => patch({ calendarId: e.target.value })}
+            >
+              {calendars.map((calendar) => (
+                <option
+                  key={calendar.id}
+                  value={calendar.id}
+                  disabled={lockedCalendarIds.includes(calendar.id)}
+                >
+                  {calendar.name}
+                  {lockedCalendarIds.includes(calendar.id) ? ' (nur lesen)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="grid gap-2">
             <Label htmlFor="event-location">Ort (optional)</Label>
