@@ -1219,6 +1219,18 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [linkOpen, setLinkOpen] = useState(false);
   /** Von der Bildschirmtastatur verdeckte Höhe; die Leiste rückt darüber. */
   const [keyboardInset, setKeyboardInset] = useState(0);
+
+  // Bei offener Tastatur braucht der Scrollbereich unten Platz in Höhe der
+  // Tastatur + Leiste: sonst liegt das Notizende hinter Tastatur/Leiste und
+  // man muss die Tastatur schließen, um ans Ende zu kommen.
+  useEffect(() => {
+    const main = document.querySelector('main');
+    if (!main) return;
+    main.style.paddingBottom = keyboardInset > 0 ? `${keyboardInset + 70}px` : '';
+    return () => {
+      main.style.paddingBottom = '';
+    };
+  }, [keyboardInset]);
   const [linkUrl, setLinkUrl] = useState('');
   const richApi = useRef<RichApi | null>(null);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
