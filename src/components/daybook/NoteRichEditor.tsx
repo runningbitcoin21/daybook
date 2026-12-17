@@ -13,15 +13,15 @@ import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPl
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { $createTextNode, $getRoot, $getSelection, $isRangeSelection, $isTextNode, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
+import { $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $getSelection, $isRangeSelection, $isTextNode, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
 import { indentSelection, outdentSelection } from '@/lib/listIndent';
 import { $convertFromMarkdownString, $convertToMarkdownString, CHECK_LIST, TRANSFORMERS } from '@lexical/markdown';
 import { $createHeadingNode, $createQuoteNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
-import { $createListItemNode, $isListItemNode, INSERT_CHECK_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_LIST_COMMAND, ListItemNode, ListNode, REMOVE_LIST_COMMAND } from '@lexical/list';
+import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, INSERT_CHECK_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_LIST_COMMAND, ListItemNode, ListNode } from '@lexical/list';
 import { $createCodeNode, CodeHighlightNode, CodeNode } from '@lexical/code';
 import { LinkNode, TOGGLE_LINK_COMMAND } from '@lexical/link';
 import { $setBlocksType } from '@lexical/selection';
-import { $createParagraphNode } from 'lexical';
+import { $createParagraphNode, type LexicalNode } from 'lexical';
 
 // Checklisten (- [ ] ...) gehören bei Lexical nicht zum Standard-Satz.
 const MD_TRANSFORMERS = [CHECK_LIST, ...TRANSFORMERS];
@@ -99,6 +99,42 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
+  // Kästchen-Klick selbst behandeln: lexicals CheckListPlugin fokussiert das
+  // <li>, darum verliert das Textfeld den Fokus (Tastatur klappt zu, Scroll
+  // springt). Hier: Klick links im Punkt toggelt nur `checked`, Fokus und
+  // Scrollposition bleiben, wo sie waren.
+  useEffect(() => {
+    const boxLi = (e: MouseEvent): HTMLElement | null => {
+      const t = e.target as HTMLElement | null;
+      const li = t && typeof t.closest === 'function' ? (t.closest('li[role="checkbox"]') as HTMLElement | null) : null;
+      if (!li) return null;
+      const r = li.getBoundingClientRect();
+      return e.clientX >= r.left - 4 && e.clientX <= r.left + 26 ? li : null;
+    };
+    const onDown = (e: Event) => {
+      if (boxLi(e as MouseEvent)) e.preventDefault();
+    };
+    const onClick = (e: Event) => {
+      const me = e as MouseEvent;
+      const li = boxLi(me);
+      if (!li) return;
+      me.preventDefault();
+      me.stopPropagation();
+      editor.update(() => {
+        const n = $getNearestNodeFromDOMNode(li);
+        if ($isListItemNode(n)) n.toggleChecked();
+      });
+    };
+    return editor.registerRootListener((root, prev) => {
+      for (const type of ['pointerdown', 'mousedown']) {
+        prev?.removeEventListener(type, onDown, true);
+        root?.addEventListener(type, onDown, true);
+      }
+      prev?.removeEventListener('click', onClick, true);
+      root?.addEventListener('click', onClick, true);
+    });
+  }, [editor]);
+
   // Mehrzeiliger Text (Diktat/Paste: „a\nb\nc") in einer Hakenliste wurde
   // bisher EIN Punkt mit Zeilenumbrüchen → beim Speichern nackte Zeilen ohne
   // Kästchen. Jetzt: pro Zeile ein eigener Punkt derselben Liste.
@@ -163,11 +199,71 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
         if ($isRangeSelection(sel)) $setBlocksType(sel, make);
       });
     };
+    /** Liste nur für die markierten Punkte verlassen: betroffene Liste wird
+     *  in „Liste vorher – Absatz(e) – Liste danach" zerlegt. */
+    const unwrapSelectedListItems = () => {
+      editor.update(() => {
+        const sel = $getSelection();
+        if (!$isRangeSelection(sel)) return;
+        const items = new Set<ListItemNode>();
+        for (const node of sel.getNodes()) {
+          let n: LexicalNode | null = node;
+          while (n && !$isListItemNode(n)) n = n.getParent();
+          if (n && $isListItemNode(n)) items.add(n);
+        }
+        if (items.size === 0) return;
+        const lists = new Set<ListNode>();
+        for (const item of items) {
+          const parent = item.getParent();
+          if ($isListNode(parent)) lists.add(parent);
+        }
+        let focus: { node: ElementNode; atEnd: boolean } | null = null;
+        for (const list of lists) {
+          const kids = list.getChildren();
+          const out: LexicalNode[] = [];
+          let cur: ListNode | null = null;
+          const flush = () => {
+            if (cur && cur.getChildrenSize() > 0) out.push(cur);
+            cur = null;
+          };
+          for (const ch of kids) {
+            if ($isListItemNode(ch) && items.has(ch)) {
+              flush();
+              const p = $createParagraphNode();
+              const nested: ListNode[] = [];
+              for (const c of ch.getChildren()) {
+                if ($isListNode(c)) nested.push(c);
+                else p.append(c);
+              }
+              out.push(p, ...nested);
+              if (!focus) focus = { node: p, atEnd: true };
+            } else {
+              if (!cur) cur = $createListNode(list.getListType());
+              cur.append(ch);
+            }
+          }
+          flush();
+          if (out.length === 0) {
+            list.remove();
+            continue;
+          }
+          const anchor = out[0];
+          list.insertBefore(anchor);
+          let prev: LexicalNode = anchor;
+          for (const node of out.slice(1)) {
+            prev.insertAfter(node);
+            prev = node;
+          }
+          list.remove();
+        }
+        if (focus) focus.node.selectEnd();
+      });
+    };
     const toggleList = (kind: 'ul' | 'ol' | 'check') => {
       const label = blockTypeLabel(editor);
       const want = kind === 'ul' ? 'list:bullet' : kind === 'ol' ? 'list:number' : 'list:check';
       if (label === want) {
-        editor.dispatchCommand(REMOVE_LIST_COMMAND, undefined);
+        unwrapSelectedListItems();
         return;
       }
       if (label.startsWith('list:') || kind === 'ul' || kind === 'ol' || kind === 'check') {
