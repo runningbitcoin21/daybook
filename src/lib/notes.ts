@@ -309,3 +309,47 @@ export function splitHits(text: string, terms: string[]): { t: string; hit: bool
   if (last < text.length) out.push({ t: text.slice(last), hit: false });
   return out;
 }
+
+/** Reparieren: nackte Zeilen innerhalb einer Listen-Gruppe (z. B. aus
+ *  mehrzeiligem Diktieren/Paste entstanden) bekommen den Marker der Liste. */
+export function repairListLines(md: string): string {
+  const lines = md.split('\n');
+  const out: string[] = [];
+  let block: { kind: 'check' | 'bullet' | 'ordered'; next: number } | null = null;
+  let fence = false;
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      fence = !fence;
+      block = null;
+      out.push(line);
+      continue;
+    }
+    if (fence) {
+      out.push(line);
+      continue;
+    }
+    if (line.trim() === '') {
+      block = null;
+      out.push(line);
+      continue;
+    }
+    const m = line.match(/^(\s*)(- \[[ xX]\]|-|\*|\+|(\d+)\.)\s+/);
+    if (m) {
+      const token = m[2];
+      if (token.startsWith('- [')) block = { kind: 'check', next: 0 };
+      else if (token === '-' || token === '*' || token === '+') block = { kind: 'bullet', next: 0 };
+      else block = { kind: 'ordered', next: Number(m[3]) + 1 };
+      out.push(line);
+      continue;
+    }
+    const other = /^\s*(#{1,6}\s|>|[-*_]{3,}\s*$|\|)/.test(line) || /^\s/.test(line);
+    if (block && !other) {
+      const marker = block.kind === 'check' ? '- [ ] ' : block.kind === 'bullet' ? '- ' : `${block.next++}. `;
+      out.push(marker + line.trimStart());
+      continue;
+    }
+    if (other && !/^\s/.test(line)) block = null;
+    out.push(line);
+  }
+  return out.join('\n');
+}

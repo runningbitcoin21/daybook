@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allTags, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, splitHits, toMarkdown, toggleCheckbox } from './notes';
+import { allTags, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, repairListLines, splitHits, toMarkdown, toggleCheckbox } from './notes';
 import { renderMarkdown } from './markdown';
 
 describe('Notizen: Tags', () => {
@@ -112,5 +112,19 @@ describe('relDate / splitHits', () => {
       { t: 'Milch', hit: true },
     ]);
     expect(splitHits('abc', [])).toEqual([{ t: 'abc', hit: false }]);
+  });
+});
+
+describe('repairListLines', () => {
+  it('macht nackte Zeilen in einer Hakenliste zu Hakenpunkten', () => {
+    const md = '- [ ] Equipment\nThule\nKinderwagen\n- [ ] Buggy\nKraxe\n- [ ] Kühlbox';
+    expect(repairListLines(md)).toBe('- [ ] Equipment\n- [ ] Thule\n- [ ] Kinderwagen\n- [ ] Buggy\n- [ ] Kraxe\n- [ ] Kühlbox');
+  });
+  it('lässt Absätze, Überschriften, Code und Einrückungen in Ruhe', () => {
+    const md = '- [ ] A\n  - [ ] Kind\n\nAbsatz\n\n# Titel\n\n- Punkt\n  weiter\n- [ ] B';
+    expect(repairListLines(md)).toBe(md);
+  });
+  it('nummerierte Liste zählt weiter', () => {
+    expect(repairListLines('1. eins\nzwei\ndrei')).toBe('1. eins\n2. zwei\n3. drei');
   });
 });

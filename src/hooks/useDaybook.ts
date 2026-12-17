@@ -15,7 +15,7 @@ import { todayISO } from '@/lib/date';
 import { nextDue } from '@/lib/recurrence';
 import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
-import { allTags, cleanTags, inlineTags, toggleCheckbox, type Note, type NoteDraft } from '@/lib/notes';
+import { allTags, cleanTags, inlineTags, toggleCheckbox, type Note, type NoteDraft, repairListLines } from '@/lib/notes';
 import { hasTagInBody, replaceTagInBody } from '@/lib/tagOps';
 
 export interface CalendarDraftShape {
@@ -262,7 +262,7 @@ export function useDaybookState(identity: Identity | null) {
         .map((r) => ({
           id: r.id,
           title: String(r.data.title ?? ''),
-          body: String(r.data.body ?? ''),
+          body: repairListLines(String(r.data.body ?? '')),
           tags: cleanTags(Array.isArray(r.data.tags) ? (r.data.tags as string[]) : []),
           pinned: Boolean(r.data.pinned),
           createdAt: Number(r.data.createdAt ?? r.updatedAt),

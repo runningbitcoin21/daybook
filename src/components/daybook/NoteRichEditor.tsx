@@ -13,11 +13,11 @@ import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPl
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { $getRoot, $getSelection, $isRangeSelection, COMMAND_PRIORITY_HIGH, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
+import { $createTextNode, $getRoot, $getSelection, $isRangeSelection, $isTextNode, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
 import { indentSelection, outdentSelection } from '@/lib/listIndent';
 import { $convertFromMarkdownString, $convertToMarkdownString, CHECK_LIST, TRANSFORMERS } from '@lexical/markdown';
 import { $createHeadingNode, $createQuoteNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
-import { INSERT_CHECK_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_LIST_COMMAND, ListItemNode, ListNode, REMOVE_LIST_COMMAND } from '@lexical/list';
+import { $createListItemNode, $isListItemNode, INSERT_CHECK_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_LIST_COMMAND, ListItemNode, ListNode, REMOVE_LIST_COMMAND } from '@lexical/list';
 import { $createCodeNode, CodeHighlightNode, CodeNode } from '@lexical/code';
 import { LinkNode, TOGGLE_LINK_COMMAND } from '@lexical/link';
 import { $setBlocksType } from '@lexical/selection';
@@ -97,6 +97,36 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
     });
     // nur einmal beim Öffnen setzen — danach ist der Editor die Quelle
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor]);
+
+  // Mehrzeiliger Text (Diktat/Paste: „a\nb\nc") in einer Hakenliste wurde
+  // bisher EIN Punkt mit Zeilenumbrüchen → beim Speichern nackte Zeilen ohne
+  // Kästchen. Jetzt: pro Zeile ein eigener Punkt derselben Liste.
+  useEffect(() => {
+    return editor.registerCommand(
+      CONTROLLED_TEXT_INSERTION_COMMAND,
+      (payload) => {
+        if (typeof payload !== 'string' || !payload.includes('\n')) return false;
+        const sel = $getSelection();
+        if (!$isRangeSelection(sel)) return false;
+        let n: ElementNode | null = sel.anchor.getNode().getParent();
+        while (n && !$isListItemNode(n)) n = n.getParent();
+        if (!n || !$isListItemNode(n)) return false;
+        const parts = payload.split(/\r?\n/);
+        sel.insertText(parts[0]);
+        let cur: ListItemNode = n;
+        for (const part of parts.slice(1)) {
+          const ni = $createListItemNode();
+          if (part) ni.append($createTextNode(part));
+          cur.insertAfter(ni);
+          cur = ni;
+        }
+        const last = cur.getLastDescendant();
+        if ($isTextNode(last)) last.selectEnd();
+        return true;
+      },
+      COMMAND_PRIORITY_HIGH,
+    );
   }, [editor]);
 
   useEffect(() => {

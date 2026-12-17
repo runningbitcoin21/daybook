@@ -5,7 +5,7 @@ import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, C
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, relDate, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, relDate, repairListLines, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { replaceTagInBody } from '@/lib/tagOps';
 import { ConfirmDialog, PromptDialog } from './PromptDialog';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
@@ -1211,7 +1211,8 @@ interface EditorProps {
 
 function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote, onReplaced, onRemove, onTogglePin, onToggleCheckbox, allTags }: EditorProps) {
   const [title, setTitle] = useState(note.title);
-  const [body, setBody] = useState(note.body);
+  // Nackte Zeilen in Listen (mehrzeilig diktiert/gepastet) zu eigenen Punkten machen.
+  const [body, setBody] = useState(() => repairListLines(note.body));
   const [tags, setTags] = useState<string[]>(note.tags);
   /** Bump = Editor neu aufbauen (nachdem außerhalb des Editors Text geändert wurde). */
   const [editorKey, setEditorKey] = useState(0);
