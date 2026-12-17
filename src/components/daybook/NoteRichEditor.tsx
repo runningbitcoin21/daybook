@@ -13,11 +13,11 @@ import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPl
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { $createTextNode, $getNearestNodeFromDOMNode, $getRoot, $getSelection, $isRangeSelection, $isTextNode, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
+import { $createRangeSelection, $createTextNode, $getNearestNodeFromDOMNode, $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode, $setSelection, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode } from 'lexical';
 import { indentSelection, outdentSelection } from '@/lib/listIndent';
 import { $convertFromMarkdownString, $convertToMarkdownString, CHECK_LIST, TRANSFORMERS } from '@lexical/markdown';
-import { $createHeadingNode, $createQuoteNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
-import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, INSERT_CHECK_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_LIST_COMMAND, ListItemNode, ListNode } from '@lexical/list';
+import { $createHeadingNode, $createQuoteNode, $isHeadingNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
+import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, ListItemNode, ListNode } from '@lexical/list';
 import { $createCodeNode, CodeHighlightNode, CodeNode } from '@lexical/code';
 import { LinkNode, TOGGLE_LINK_COMMAND } from '@lexical/link';
 import { $setBlocksType } from '@lexical/selection';
@@ -47,25 +47,6 @@ export interface NoteRichEditorProps {
   apiRef: MutableRefObject<RichApi | null>;
 }
 
-function blockTypeLabel(editor: LexicalEditor): string {
-  let label = 'p';
-  editor.getEditorState().read(() => {
-    const sel = $getSelection();
-    if (!$isRangeSelection(sel)) return;
-    const node = sel.anchor.getNode();
-    const parent = node.getTopLevelElement();
-    if (!parent) return;
-    const type = parent.getType();
-    if (type === 'heading') label = (parent as { getTag?: () => string }).getTag?.() ?? 'h1';
-    else if (type === 'quote') label = 'quote';
-    else if (type === 'code') label = 'code';
-    else if (type === 'list') {
-      const list = parent as unknown as { getListType?: () => string };
-      label = `list:${list.getListType?.() ?? 'bullet'}`;
-    }
-  });
-  return label;
-}
 
 function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
   const [editor] = useLexicalComposerContext();
@@ -153,18 +134,36 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
         if (!$isRangeSelection(sel)) return false;
         let n: ElementNode | null = sel.anchor.getNode().getParent();
         while (n && !$isListItemNode(n)) n = n.getParent();
-        if (!n || !$isListItemNode(n)) return false;
         const parts = payload.split(/\r?\n/);
-        sel.insertText(parts[0]);
-        let cur: ListItemNode = n;
-        for (const part of parts.slice(1)) {
-          const ni = $createListItemNode();
-          if (part) ni.append($createTextNode(part));
-          cur.insertAfter(ni);
-          cur = ni;
+        if (n && $isListItemNode(n)) {
+          sel.insertText(parts[0]);
+          let cur: ListItemNode = n;
+          for (const part of parts.slice(1)) {
+            const ni = $createListItemNode();
+            if (part) ni.append($createTextNode(part));
+            cur.insertAfter(ni);
+            cur = ni;
+          }
+          const last = cur.getLastDescendant();
+          if ($isTextNode(last)) last.selectEnd();
+          return true;
         }
-        const last = cur.getLastDescendant();
-        if ($isTextNode(last)) last.selectEnd();
+        // Absatz/Überschrift: jede Zeile ein eigener Absatz — sonst kleben
+        // Diktat-Zeilen ohne Leerzeile aneinander und wandern später als
+        // „Fortsetzung" unter den ersten Punkt.
+        const block = sel.anchor.getNode().getTopLevelElement();
+        if (!block || !$isElementNode(block)) return false;
+        sel.insertText(parts[0]);
+        let curBlock: ElementNode = block;
+        for (const part of parts.slice(1)) {
+          const p = $createParagraphNode();
+          if (part) p.append($createTextNode(part));
+          curBlock.insertAfter(p);
+          curBlock = p;
+        }
+        const tail = curBlock.getLastDescendant();
+        if ($isTextNode(tail)) tail.selectEnd();
+        else curBlock.selectEnd();
         return true;
       },
       COMMAND_PRIORITY_HIGH,
@@ -199,94 +198,198 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
   }, [editor]);
 
   useEffect(() => {
-    const setBlock = (make: () => ElementNode) => {
-      editor.update(() => {
-        const sel = $getSelection();
-        if ($isRangeSelection(sel)) $setBlocksType(sel, make);
-      });
+    /** Auswahl-Blöcke (oberste Ebene) in Dokumentreihenfolge. */
+    const topBlocks = (sel: { getNodes: () => LexicalNode[] }): ElementNode[] => {
+      const seen = new Set<string>();
+      const out: ElementNode[] = [];
+      for (const node of sel.getNodes()) {
+        const t = node.getTopLevelElement();
+        if ($isElementNode(t) && !seen.has(t.getKey())) {
+          seen.add(t.getKey());
+          out.push(t);
+        }
+      }
+      return out;
     };
+
     /** Liste nur für die markierten Punkte verlassen: betroffene Liste wird
-     *  in „Liste vorher – Absatz(e) – Liste danach" zerlegt. */
-    const unwrapSelectedListItems = () => {
+     *  in „Liste vorher – Absatz(e) – Liste danach" zerlegt. Läuft in update(). */
+    const unwrapSelection = () => {
+      const sel = $getSelection();
+      if (!$isRangeSelection(sel)) return;
+      const items = new Set<ListItemNode>();
+      for (const node of sel.getNodes()) {
+        let n: LexicalNode | null = node;
+        while (n && !$isListItemNode(n)) n = n.getParent();
+        if (n && $isListItemNode(n)) items.add(n);
+      }
+      if (items.size === 0) return;
+      const lists = new Set<ListNode>();
+      for (const item of items) {
+        const parent = item.getParent();
+        if ($isListNode(parent)) lists.add(parent);
+      }
+      let focus: ElementNode | null = null;
+      for (const list of lists) {
+        const kids = list.getChildren();
+        const out: LexicalNode[] = [];
+        let cur: ListNode | null = null;
+        const flush = () => {
+          if (cur && cur.getChildrenSize() > 0) out.push(cur);
+          cur = null;
+        };
+        for (const ch of kids) {
+          if ($isListItemNode(ch) && items.has(ch)) {
+            flush();
+            const p = $createParagraphNode();
+            const nested: ListNode[] = [];
+            for (const c of ch.getChildren()) {
+              if ($isListNode(c)) nested.push(c);
+              else p.append(c);
+            }
+            out.push(p, ...nested);
+            if (!focus) focus = p;
+          } else {
+            if (!cur) cur = $createListNode(list.getListType());
+            cur.append(ch);
+          }
+        }
+        flush();
+        if (out.length === 0) {
+          list.remove();
+          continue;
+        }
+        const anchor = out[0];
+        list.insertBefore(anchor);
+        let prev: LexicalNode = anchor;
+        for (const node of out.slice(1)) {
+          prev.insertAfter(node);
+          prev = node;
+        }
+        list.remove();
+      }
+      if (focus) focus.selectEnd();
+    };
+
+    /** Alle Auswahl-Blöcke zur Liste machen (Zeilenumbrüche in Absätze auflösen). */
+    const convertSelectionToList = (type: 'bullet' | 'number' | 'check') => {
+      const sel = $getSelection();
+      if (!$isRangeSelection(sel)) return;
+      let focus: ElementNode | null = null;
+      for (const top of topBlocks(sel)) {
+        if ($isListNode(top)) {
+          if (top.getListType() === type) continue;
+          const nl = $createListNode(type);
+          for (const it of top.getChildren()) nl.append(it);
+          top.replace(nl);
+          focus = nl.getLastChild() as ElementNode | null;
+          continue;
+        }
+        // Absatz/Überschrift: an Zeilenumbrüchen (Diktat) in Einzelabsätze teilen.
+        const pieces: ElementNode[] = [];
+        let p = $createParagraphNode();
+        for (const ch of top.getChildren()) {
+          if ($isLineBreakNode(ch)) {
+            pieces.push(p);
+            p = $createParagraphNode();
+          } else {
+            p.append(ch);
+          }
+        }
+        pieces.push(p);
+        for (const piece of pieces) {
+          const li = $createListItemNode();
+          for (const k of piece.getChildren()) li.append(k);
+          const list = $createListNode(type);
+          list.append(li);
+          top.insertBefore(list);
+          focus = li;
+        }
+        top.remove();
+      }
+      if (focus) focus.selectEnd();
+    };
+
+    const toggleList = (kind: 'ul' | 'ol' | 'check') => {
+      const type = kind === 'ul' ? 'bullet' : kind === 'ol' ? 'number' : 'check';
       editor.update(() => {
         const sel = $getSelection();
         if (!$isRangeSelection(sel)) return;
-        const items = new Set<ListItemNode>();
-        for (const node of sel.getNodes()) {
-          let n: LexicalNode | null = node;
-          while (n && !$isListItemNode(n)) n = n.getParent();
-          if (n && $isListItemNode(n)) items.add(n);
+        const tops = topBlocks(sel);
+        if (tops.length === 0) return;
+        if (tops.every((t) => $isListNode(t) && t.getListType() === type)) {
+          unwrapSelection();
+          return;
         }
-        if (items.size === 0) return;
-        const lists = new Set<ListNode>();
-        for (const item of items) {
-          const parent = item.getParent();
-          if ($isListNode(parent)) lists.add(parent);
-        }
-        let focus: { node: ElementNode; atEnd: boolean } | null = null;
-        for (const list of lists) {
-          const kids = list.getChildren();
-          const out: LexicalNode[] = [];
-          let cur: ListNode | null = null;
-          const flush = () => {
-            if (cur && cur.getChildrenSize() > 0) out.push(cur);
-            cur = null;
-          };
-          for (const ch of kids) {
-            if ($isListItemNode(ch) && items.has(ch)) {
-              flush();
-              const p = $createParagraphNode();
-              const nested: ListNode[] = [];
-              for (const c of ch.getChildren()) {
-                if ($isListNode(c)) nested.push(c);
-                else p.append(c);
-              }
-              out.push(p, ...nested);
-              if (!focus) focus = { node: p, atEnd: true };
-            } else {
-              if (!cur) cur = $createListNode(list.getListType());
-              cur.append(ch);
-            }
-          }
-          flush();
-          if (out.length === 0) {
-            list.remove();
-            continue;
-          }
-          const anchor = out[0];
-          list.insertBefore(anchor);
-          let prev: LexicalNode = anchor;
-          for (const node of out.slice(1)) {
-            prev.insertAfter(node);
-            prev = node;
-          }
-          list.remove();
-        }
-        if (focus) focus.node.selectEnd();
+        convertSelectionToList(type);
       });
     };
-    const toggleList = (kind: 'ul' | 'ol' | 'check') => {
-      const label = blockTypeLabel(editor);
-      const want = kind === 'ul' ? 'list:bullet' : kind === 'ol' ? 'list:number' : 'list:check';
-      if (label === want) {
-        unwrapSelectedListItems();
-        return;
+    /** Absätze mit Diktat-Zeilenumbrüchen („Trinkflasche⏎Sport⏎Hose") in
+     *  Einzelabsätze zerlegen — sonst würde H2 auf „Sport" den ganzen Block
+     *  (oben und unten) umformatieren. Textknoten bleiben erhalten, die
+     *  Auswahl zeigt danach auf denselben Text. */
+    const splitSoftBreaks = () => {
+      const sel = $getSelection();
+      if (!$isRangeSelection(sel)) return;
+      const a = sel.anchor;
+      const f = sel.focus;
+      const aKey = a.getNode().getKey();
+      const aOff = a.offset;
+      const fKey = f.getNode().getKey();
+      const fOff = f.offset;
+      for (const top of topBlocks(sel)) {
+        if (!($isParagraphNode(top) || $isHeadingNode(top))) continue;
+        if (!top.getChildren().some((c) => $isLineBreakNode(c))) continue;
+        const pieces: ElementNode[] = [];
+        let p = $createParagraphNode();
+        for (const ch of top.getChildren()) {
+          if ($isLineBreakNode(ch)) {
+            pieces.push(p);
+            p = $createParagraphNode();
+          } else {
+            p.append(ch);
+          }
+        }
+        pieces.push(p);
+        for (const piece of pieces) top.insertBefore(piece);
+        top.remove();
       }
-      if (label.startsWith('list:') || kind === 'ul' || kind === 'ol' || kind === 'check') {
-        editor.dispatchCommand(
-          kind === 'ul' ? INSERT_UNORDERED_LIST_COMMAND : kind === 'ol' ? INSERT_ORDERED_LIST_COMMAND : INSERT_CHECK_LIST_COMMAND,
-          undefined,
-        );
+      // Auswahl wiederherstellen, falls der Anker ein Element-Knoten war.
+      let ok = true;
+      const cur = $getSelection();
+      if (!$isRangeSelection(cur) || !cur.anchor.getNode().isAttached() || !cur.focus.getNode().isAttached()) ok = false;
+      if (!ok) {
+        const an = $getNodeByKey(aKey);
+        const fn = $getNodeByKey(fKey);
+        if (an && fn && an.isAttached() && fn.isAttached()) {
+          const r = $createRangeSelection();
+          r.anchor.set(an.getKey(), aOff, $isTextNode(an) ? 'text' : 'element');
+          r.focus.set(fn.getKey(), fOff, $isTextNode(fn) ? 'text' : 'element');
+          $setSelection(r);
+        }
       }
     };
     const toggleBlock = (target: 'h1' | 'h2' | 'quote' | 'code') => {
-      const label = blockTypeLabel(editor);
-      setBlock(() => {
-        if (label === target) return $createParagraphNode();
+      const make = () => {
         if (target === 'h1') return $createHeadingNode('h1');
         if (target === 'h2') return $createHeadingNode('h2');
         if (target === 'quote') return $createQuoteNode();
         return $createCodeNode();
+      };
+      editor.update(() => {
+        splitSoftBreaks();
+        const sel = $getSelection();
+        if (!$isRangeSelection(sel)) return;
+        const tops = topBlocks(sel);
+        const isTarget = (t: ElementNode) => {
+          if (target === 'h1' || target === 'h2') return $isHeadingNode(t) && (t as HeadingNode).getTag() === target;
+          return t.getType() === target;
+        };
+        if (tops.length > 0 && tops.every(isTarget)) {
+          $setBlocksType(sel, () => $createParagraphNode());
+        } else {
+          $setBlocksType(sel, make);
+        }
       });
     };
     apiRef.current = {

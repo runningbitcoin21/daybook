@@ -1370,21 +1370,19 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     void onUpdate(note.id, { body: next });
   }
   const checkAllRow = hasChecks ? (
-    <div className="flex items-center gap-2">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-8 gap-1.5 px-2.5 text-xs"
-        onClick={toggleAllChecks}
-        aria-label={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
-      >
-        {allChecked ? <SquareMinus className="size-3.5" aria-hidden="true" /> : <ListChecks className="size-3.5" aria-hidden="true" />}
-        {allChecked ? 'Alle abwählen' : 'Alle abhaken'}
-      </Button>
+    <div className="flex items-center justify-end gap-2">
       <span className="text-[11px] tabular-nums text-muted-foreground">
         {checks.checked} von {checks.total} erledigt
       </span>
+      <button
+        type="button"
+        onClick={toggleAllChecks}
+        aria-label={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
+        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        {allChecked ? <SquareMinus className="size-3" aria-hidden="true" /> : <ListChecks className="size-3" aria-hidden="true" />}
+        {allChecked ? 'Alle abwählen' : 'Alle abhaken'}
+      </button>
     </div>
   ) : null;
 
