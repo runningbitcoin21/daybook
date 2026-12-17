@@ -45,9 +45,9 @@ interface DraftState {
   tags: string[];
 }
 
-function toDraft(task: Task | null, defaultDue: string | null, defaultCalendarId?: string): DraftState {
+function toDraft(task: Task | null, defaultDue: string | null): DraftState {
   if (!task) {
-    return { title: '', notes: '', due: defaultDue, dueTime: '', freq: 'none', interval: 1, weekdays: [], high: false, assignee: '', calendarId: defaultCalendarId ?? '', tags: [] };
+    return { title: '', notes: '', due: defaultDue, dueTime: '', freq: 'none', interval: 1, weekdays: [], high: false, assignee: '', calendarId: '', tags: [] };
   }
   const r = task.recurrence;
   const freq: FreqChoice = r.freq;
@@ -94,9 +94,9 @@ export interface TaskDialogProps {
   defaultDue: string | null;
   /** Kontakte für die Zuweisung. */
   contacts?: Contact[];
-  /** Kalender zur Auswahl (Aufgabe gehört zu einem Kalender). */
+  /** Kalender zur Auswahl (Aufgabe gehört zu einem Kalender). Neue Aufgaben
+   *  starten ohne Kalender („Kein Kalender"), erst die Auswahl teilt sie. */
   calendars?: Calendar[];
-  defaultCalendarId?: string;
   /** Alle vorhandenen Tags (für Vorschläge im Dropdown). */
   tagPool?: string[];
   onOpenChange: (open: boolean) => void;
@@ -121,13 +121,12 @@ export function TaskDialog({
   defaultDue,
   contacts = [],
   calendars = [],
-  defaultCalendarId,
   tagPool = [],
   onOpenChange,
   onSave,
   onRemove,
 }: TaskDialogProps) {
-  const [draft, setDraft] = useState<DraftState>(() => toDraft(task, defaultDue, defaultCalendarId));
+  const [draft, setDraft] = useState<DraftState>(() => toDraft(task, defaultDue));
 
   const patch = (partial: Partial<DraftState>) => setDraft((prev) => ({ ...prev, ...partial }));
 

@@ -1121,7 +1121,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           tagPool={daybook.tagPool.map((t) => t.tag)}
           contacts={daybook.contacts}
           calendars={visibleCalendars}
-          defaultCalendarId={defaultCalendarForEntry(visibleCalendars)}
           task={dialogTask}
           defaultDue={dialogDue}
           onOpenChange={setDialogOpen}
