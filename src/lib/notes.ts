@@ -275,3 +275,37 @@ export function periodCutoff(period: 'any' | 'today' | '7' | '30', now: number):
   }
   return now - (period === '7' ? 7 : 30) * 86_400_000;
 }
+
+/** Kurzes relatives Datum für die Liste ("vor 5 Min.", "gestern", sonst Datum). */
+export function relDate(ms: number, now: number): string {
+  const diff = Math.max(0, now - ms);
+  const min = Math.floor(diff / 60_000);
+  if (min < 1) return 'gerade eben';
+  if (min < 60) return `vor ${min} Min.`;
+  const d = new Date(ms);
+  const n = new Date(now);
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOfDay(n) - startOfDay(d)) / 86_400_000);
+  if (days === 0) return `heute, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+  if (days === 1) return `gestern, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+  if (days < 7) return `vor ${days} Tagen`;
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+/** Zerteilt Text an Treffern der Suchbegriffe (für <mark>-Hervorhebung). */
+export function splitHits(text: string, terms: string[]): { t: string; hit: boolean }[] {
+  const clean = terms.map((w) => w.trim()).filter(Boolean);
+  if (clean.length === 0) return [{ t: text, hit: false }];
+  const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(${clean.map(esc).join('|')})`, 'ig');
+  const out: { t: string; hit: boolean }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const i = m.index ?? 0;
+    if (i > last) out.push({ t: text.slice(last, i), hit: false });
+    out.push({ t: m[0], hit: true });
+    last = i + m[0].length;
+  }
+  if (last < text.length) out.push({ t: text.slice(last), hit: false });
+  return out;
+}

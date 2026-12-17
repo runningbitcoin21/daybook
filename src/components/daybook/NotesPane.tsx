@@ -1,11 +1,13 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Download, Eye, Heading1, Heading2, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, Strikethrough, Trash2, Upload, X } from 'lucide-react';
+import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, Strikethrough, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, relDate, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { replaceTagInBody } from '@/lib/tagOps';
+import { ConfirmDialog, PromptDialog } from './PromptDialog';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
 import type { RichApi } from './NoteRichEditor';
@@ -90,9 +92,6 @@ function preview(body: string): string {
     .slice(0, 140);
 }
 
-function shortDate(ms: number): string {
-  return new Date(ms).toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' });
-}
 
 export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], onRestore, onPurge, onAdd, onUpdate, onMoveNote, onRemove, onTogglePin, onToggleCheckbox, onRenameTag, onDeleteTag }: NotesPaneProps) {
   const [query, setQuery] = useState('');
@@ -158,6 +157,18 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     [calendars, sharedIds],
   );
   const [openId, setOpenId] = useState<string | null>(null);
+  const openIdRef = useRef<string | null>(null);
+  const listScrollRef = useRef(0);
+  const [undo, setUndo] = useState<{ id: string; title: string } | null>(null);
+  const undoTimer = useRef<number | null>(null);
+  const [cardMenu, setCardMenu] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [tagDialog, setTagDialog] = useState<{ mode: 'rename' | 'delete'; tag: string } | null>(null);
+  const [viewPrompt, setViewPrompt] = useState(false);
+  const [renameView, setRenameView] = useState<{ id: string; name: string } | null>(null);
+  const [tipsOpen, setTipsOpen] = useState(false);
   const [importQueue, setImportQueue] = useState<{ items: { title: string; body: string; tags: string[] }[]; fileName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -210,6 +221,66 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
   const open = notes.find((n) => n.id === openId) ?? null;
   const calName = (id: string | null) => calendars.find((c) => c.id === id)?.name ?? '';
 
+  function openNote(id: string) {
+    listScrollRef.current = document.querySelector('main')?.scrollTop ?? 0;
+    setOpenId(id);
+    openIdRef.current = id;
+    window.history.pushState({ daybookNote: id }, '');
+  }
+
+  /** Schließen über den Zurück-Knopf: History-Eintrag zurücknehmen. */
+  function closeEditor() {
+    const st = window.history.state as { daybookNote?: string } | null;
+    if (st && st.daybookNote) window.history.back();
+    else {
+      openIdRef.current = null;
+      setOpenId(null);
+    }
+  }
+
+  useEffect(() => {
+    const onPop = () => {
+      if (openIdRef.current) {
+        openIdRef.current = null;
+        setOpenId(null);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      const st = window.history.state as { daybookNote?: string } | null;
+      if (st && st.daybookNote) window.history.back();
+    };
+  }, []);
+
+  // Scrollposition der Liste wiederherstellen, wenn der Editor zugeht.
+  const restoreScroll = useRef(false);
+  useEffect(() => {
+    if (openId !== null) {
+      restoreScroll.current = true;
+      return;
+    }
+    if (!restoreScroll.current) return;
+    restoreScroll.current = false;
+    requestAnimationFrame(() => {
+      const m = document.querySelector('main');
+      if (m) m.scrollTop = listScrollRef.current;
+    });
+  }, [openId]);
+
+  function showUndo(note: Note) {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    setUndo({ id: note.id, title: note.title.trim() || 'Ohne Titel' });
+    undoTimer.current = window.setTimeout(() => setUndo(null), 7000);
+  }
+
+  useEffect(
+    () => () => {
+      if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    },
+    [],
+  );
+
   function toggleTag(tag: string) {
     setActiveTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
   }
@@ -218,7 +289,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     setBusy(true);
     try {
       const id = await onAdd({ title: '', body: '', tags: activeTags.length ? [...activeTags] : [] });
-      setOpenId(id);
+      openNote(id);
     } finally {
       setBusy(false);
     }
@@ -277,11 +348,19 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       <NoteEditor
         key={open.id}
         note={open}
-        onClose={() => setOpenId(null)}
+        onClose={closeEditor}
         onUpdate={onUpdate}
         onMoveNote={onMoveNote}
-        onRemove={onRemove}
-        onReplaced={(id) => setOpenId(id)}
+        onRemove={async (note) => {
+          await onRemove(note);
+          showUndo(note);
+        }}
+        onReplaced={(id) => {
+          openIdRef.current = id;
+          setOpenId(id);
+          const st = window.history.state as { daybookNote?: string } | null;
+          if (st && st.daybookNote) window.history.replaceState({ daybookNote: id }, '');
+        }}
         onTogglePin={onTogglePin}
         onToggleCheckbox={onToggleCheckbox}
         allTags={tagCounts.map(([tag]) => tag)}
@@ -337,17 +416,15 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     changeSort(v.sort);
   }
 
-  function saveView() {
-    const name = window.prompt('Name der Ansicht', '');
-    if (!name?.trim()) return;
-    const next = [...views, { ...currentView(), name: name.trim().slice(0, 30) }].slice(0, 8);
+  function saveView(name: string) {
+    const next = [...views, { ...currentView(), name: name.slice(0, 30) }].slice(0, 8);
     setViews(next);
     localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
+    setViewPrompt(false);
   }
 
-  function renameTagPrompt(tag: string) {
-    const next = window.prompt(`Tag #${tag} umbenennen in:`, tag);
-    if (next === null) return;
+  function renameTagTo(tag: string, next: string) {
+    setTagDialog(null);
     const target = cleanTag(next);
     if (!target || target === tag) return;
     void onRenameTag?.(tag, target);
@@ -355,11 +432,19 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     setOpenMenu(null);
   }
 
-  function deleteTagPrompt(tag: string) {
-    if (!window.confirm(`Tag #${tag} überall löschen? Er wird von allen Notizen entfernt.`)) return;
+  function deleteTagNow(tag: string) {
+    setTagDialog(null);
     void onDeleteTag?.(tag);
     setActiveTags((prev) => prev.filter((t) => t !== tag));
     setOpenMenu(null);
+  }
+
+  function renameTagPrompt(tag: string) {
+    setTagDialog({ mode: 'rename', tag });
+  }
+
+  function deleteTagPrompt(tag: string) {
+    setTagDialog({ mode: 'delete', tag });
   }
 
   function deleteView(id: string) {
@@ -368,10 +453,67 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
   }
 
+  function renameViewTo(id: string, name: string) {
+    const next = views.map((v) => (v.id === id ? { ...v, name: name.slice(0, 30) } : v));
+    setViews(next);
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
+    setRenameView(null);
+  }
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  async function deleteSelected() {
+    const victims = notes.filter((n) => selected.has(n.id));
+    for (const n of victims) await onRemove(n);
+    setSelected(new Set());
+    setSelecting(false);
+    setMessage(`${victims.length} ${victims.length === 1 ? 'Notiz' : 'Notizen'} gelöscht (Papierkorb).`);
+  }
+
+  async function moveSelected(calendarId: string | null) {
+    const ids = [...selected];
+    for (const id of ids) await onMoveNote(id, calendarId);
+    setSelected(new Set());
+    setSelecting(false);
+    setMoveOpen(false);
+    setMessage(`${ids.length} ${ids.length === 1 ? 'Notiz' : 'Notizen'} verschoben${calendarId ? ` nach „${calName(calendarId)}"` : ' (nur ich)'}.`);
+  }
+
+  async function copyNoteText(note: Note) {
+    const text = note.title.trim() ? `${note.title.trim()}\n\n${note.body}` : note.body;
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage('Text kopiert.');
+    } catch {
+      setMessage('Kopieren nicht erlaubt.');
+    }
+  }
+
+  const hit = (text: string) =>
+    splitHits(text, parsed.terms).map((part, i) =>
+      part.hit ? (
+        <mark key={i} className="rounded bg-primary/25 px-0.5 text-foreground">
+          {part.t}
+        </mark>
+      ) : (
+        <span key={i}>{part.t}</span>
+      ),
+    );
+
   return (
     <div className="space-y-3" ref={menuAreaRef}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold tracking-tight">Notizen</h2>
+        <h2 className="text-base font-semibold tracking-tight">
+          Notizen
+          <span className="ml-1.5 align-middle text-xs font-normal tabular-nums text-muted-foreground">{notes.length}</span>
+        </h2>
         <div className="relative">
           <button
             type="button"
@@ -451,6 +593,31 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
                 <Archive className="size-3.5" aria-hidden="true" />
                 Archiv anzeigen{archivedCount ? ` (${archivedCount})` : ''}
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setSelecting(true);
+                  setSelected(new Set());
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+              >
+                <Check className="size-3.5" aria-hidden="true" />
+                Auswählen
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setTipsOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+              >
+                <Info className="size-3.5" aria-hidden="true" />
+                Suchtipps
+              </button>
               {hasFilter && (
                 <>
                   <div className="my-1 border-t border-border/60" />
@@ -459,7 +626,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
                     role="menuitem"
                     onClick={() => {
                       setOpenMenu(null);
-                      saveView();
+                      setViewPrompt(true);
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-primary hover:bg-muted"
                   >
@@ -640,6 +807,14 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
               </button>
               <button
                 type="button"
+                onClick={() => setRenameView({ id: v.id, name: v.name })}
+                aria-label={`Ansicht ${v.name} umbenennen`}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <Pencil className="size-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 onClick={() => deleteView(v.id)}
                 aria-label={`Ansicht ${v.name} löschen`}
                 className="pr-2 text-muted-foreground hover:text-foreground"
@@ -657,58 +832,136 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
         </p>
       )}
 
+      {selecting && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-card/60 px-2 py-1.5"
+          role="region"
+          aria-label="Mehrfachauswahl"
+        >
+          <span className="mr-auto text-xs tabular-nums text-muted-foreground">{selected.size} ausgewählt</span>
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={selected.size === 0} onClick={() => setMoveOpen(true)}>
+            Verschieben
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2 text-xs"
+            disabled={selected.size === 0}
+            onClick={() => void exportNotes(notes.filter((n) => selected.has(n.id)), 'auswahl')}
+          >
+            Exportieren
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-destructive" disabled={selected.size === 0} onClick={() => void deleteSelected()}>
+            Löschen
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 px-2 text-xs"
+            onClick={() => {
+              setSelecting(false);
+              setSelected(new Set());
+            }}
+          >
+            Fertig
+          </Button>
+        </div>
+      )}
+
       {notes.length === 0 ? (
         <div className="rounded-2xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
           Noch keine Notizen. Tipp auf + legt die erste an.
         </div>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          Nichts gefunden.
-        </div>
       ) : (
-        <ul className="space-y-2">
-          {filtered.map((note) => {
-            const tags = allTags(note.tags, note.body);
-            return (
-              <li key={note.id}>
-                <button
-                  type="button"
-                  onClick={() => setOpenId(note.id)}
-                  className="flex w-full items-start gap-3 rounded-2xl border border-border/60 bg-card/40 p-3 text-left transition-colors hover:bg-muted/40"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      {note.pinned && <Pin className="size-3.5 shrink-0 text-primary" aria-label="Angeheftet" />}
-                      <span className="truncate text-sm font-semibold">{note.title.trim() || 'Ohne Titel'}</span>
-                    </span>
-                    {preview(note.body) && (
-                      <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{preview(note.body)}</span>
+        <>
+          <div className="flex items-center justify-between px-0.5 text-[11px] text-muted-foreground">
+            <span className="tabular-nums">
+              {filtered.length === notes.length
+                ? `${notes.length} ${notes.length === 1 ? 'Notiz' : 'Notizen'}`
+                : `${filtered.length} von ${notes.length}`}
+            </span>
+            <span>{SORTS.find((o) => o.key === sort)?.label}</span>
+          </div>
+          {filtered.length === 0 ? (
+            <div className="rounded-2xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+              <p>Nichts gefunden.</p>
+              {hasFilter && (
+                <Button variant="outline" size="sm" className="mt-3 h-8 px-2 text-xs" onClick={resetFilters}>
+                  Filter zurücksetzen
+                </Button>
+              )}
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {filtered.map((note) => {
+                const tags = allTags(note.tags, note.body);
+                const title = note.title.trim() || 'Ohne Titel';
+                const on = selected.has(note.id);
+                return (
+                  <li key={note.id} className="flex items-stretch rounded-2xl border border-border/60 bg-card/40">
+                    <button
+                      type="button"
+                      onClick={() => (selecting ? toggleSelected(note.id) : openNote(note.id))}
+                      aria-pressed={selecting ? on : undefined}
+                      className="flex min-w-0 flex-1 items-start gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-muted/40"
+                    >
+                      {selecting && (
+                        <span
+                          aria-hidden="true"
+                          className={
+                            'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ' +
+                            (on ? 'border-primary bg-primary text-primary-foreground' : 'border-border')
+                          }
+                        >
+                          {on && <Check className="size-3" />}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          {note.pinned && <Pin className="size-3.5 shrink-0 text-primary" aria-label="Angeheftet" />}
+                          <span className="truncate text-sm font-semibold">{hit(title)}</span>
+                        </span>
+                        {preview(note.body) && (
+                          <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{hit(preview(note.body))}</span>
+                        )}
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {note.calendarId && (
+                            <span className="rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">
+                              {calName(note.calendarId) || 'Geteilt'}
+                            </span>
+                          )}
+                          {note.archived && (
+                            <span className="rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              Archiviert
+                            </span>
+                          )}
+                          {tags.slice(0, 4).map((tag) => (
+                            <span key={tag} className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              #{tag}
+                            </span>
+                          ))}
+                          {tags.length > 4 && <span className="text-[10px] text-muted-foreground">+{tags.length - 4}</span>}
+                          <span className="text-[10px] text-muted-foreground/70">{relDate(note.updatedAt, nowTs)}</span>
+                        </span>
+                      </span>
+                    </button>
+                    {!selecting && (
+                      <button
+                        type="button"
+                        onClick={() => setCardMenu(note.id)}
+                        aria-label={`Aktionen für ${title}`}
+                        aria-haspopup="menu"
+                        className="flex w-9 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                      >
+                        <MoreVertical className="size-4" aria-hidden="true" />
+                      </button>
                     )}
-                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      {note.calendarId && (
-                        <span className="rounded-full border border-primary/40 px-1.5 py-0.5 text-[10px] text-primary">
-                          {calName(note.calendarId) || 'Geteilt'}
-                        </span>
-                      )}
-                      {note.archived && (
-                        <span className="rounded-full border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          Archiviert
-                        </span>
-                      )}
-                      {tags.slice(0, 4).map((tag) => (
-                        <span key={tag} className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          #{tag}
-                        </span>
-                      ))}
-                      {tags.length > 4 && <span className="text-[10px] text-muted-foreground">+{tags.length - 4}</span>}
-                      <span className="text-[10px] text-muted-foreground/70">{shortDate(note.updatedAt)}</span>
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
 
       {trash.length > 0 && (
@@ -768,6 +1021,167 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
         </DialogContent>
       </Dialog>
 
+      {cardMenu && (() => {
+        const n = notes.find((x) => x.id === cardMenu);
+        if (!n) return null;
+        const canDel = !n.createdBy || !accountId || n.createdBy === accountId;
+        const close = () => setCardMenu(null);
+        const item = 'flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-muted';
+        return (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 md:items-center" role="presentation" onClick={close}>
+            <div
+              role="menu"
+              aria-label="Notiz-Aktionen"
+              className="w-full max-w-sm rounded-t-2xl border border-border bg-card p-1.5 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-xl md:rounded-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="truncate px-3 pb-1 pt-2 text-xs text-muted-foreground">{n.title.trim() || 'Ohne Titel'}</p>
+              <button type="button" role="menuitem" className={item} onClick={() => { close(); void openNote(n.id); }}>
+                <Pencil className="size-4" aria-hidden="true" /> Öffnen
+              </button>
+              <button type="button" role="menuitem" className={item} onClick={() => { close(); void onTogglePin(n.id); }}>
+                {n.pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
+                {n.pinned ? 'Nicht mehr anheften' : 'Anheften'}
+              </button>
+              <button type="button" role="menuitem" className={item} onClick={() => { close(); void onUpdate(n.id, { archived: !n.archived }); }}>
+                <Archive className="size-4" aria-hidden="true" />
+                {n.archived ? 'Aus dem Archiv holen' : 'Archivieren'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={item}
+                onClick={() => {
+                  close();
+                  void onAdd({
+                    title: `${n.title.trim() || 'Notiz'} (Kopie)`.slice(0, 80),
+                    body: n.body,
+                    tags: n.tags,
+                    pinned: false,
+                    calendarId: n.calendarId ?? null,
+                  });
+                }}
+              >
+                <CopyPlus className="size-4" aria-hidden="true" /> Duplizieren
+              </button>
+              <button type="button" role="menuitem" className={item} onClick={() => { close(); void copyNoteText(n); }}>
+                <Copy className="size-4" aria-hidden="true" /> Als Text kopieren
+              </button>
+              {canDel && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={item + ' text-destructive'}
+                  onClick={() => {
+                    close();
+                    void onRemove(n).then(() => showUndo(n));
+                  }}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" /> Löschen
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {undo && (
+        <div
+          className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+4.5rem)] z-40 flex items-center gap-2 rounded-xl border border-border bg-popover px-3 py-2 text-xs shadow-lg md:left-1/2 md:right-auto md:w-80 md:-translate-x-1/2"
+          role="status"
+        >
+          <span className="min-w-0 flex-1 truncate">„{undo.title}" gelöscht</span>
+          <button
+            type="button"
+            className="font-medium text-primary"
+            onClick={() => {
+              const id = undo.id;
+              setUndo(null);
+              void onRestore?.(id);
+            }}
+          >
+            Rückgängig
+          </button>
+          <button type="button" aria-label="Hinweis schließen" onClick={() => setUndo(null)} className="text-muted-foreground">
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <Dialog open={moveOpen} onOpenChange={(o) => { if (!o) setMoveOpen(false); }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Wohin verschieben?</DialogTitle>
+            <DialogDescription>{selected.size} {selected.size === 1 ? 'Notiz' : 'Notizen'} ausgewählt.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Button variant="outline" className="justify-start" onClick={() => void moveSelected(null)}>
+              Nur ich (privat)
+            </Button>
+            {calList.map((calendar) => (
+              <Button key={calendar.id} variant="ghost" className="justify-start" onClick={() => void moveSelected(calendar.id)}>
+                In „{calendar.name}"{calendar.shared ? ' (geteilt)' : ''}
+              </Button>
+            ))}
+            <Button variant="ghost" className="justify-start text-muted-foreground" onClick={() => setMoveOpen(false)}>
+              Abbrechen
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <PromptDialog
+        open={viewPrompt}
+        title="Ansicht speichern"
+        label="Name der Ansicht"
+        initialValue=""
+        confirmLabel="Speichern"
+        onConfirm={(v) => saveView(v)}
+        onCancel={() => setViewPrompt(false)}
+      />
+      <PromptDialog
+        open={renameView !== null}
+        title="Ansicht umbenennen"
+        label="Name der Ansicht"
+        initialValue={renameView?.name ?? ''}
+        confirmLabel="Umbenennen"
+        onConfirm={(v) => renameView && renameViewTo(renameView.id, v)}
+        onCancel={() => setRenameView(null)}
+      />
+      <PromptDialog
+        open={tagDialog?.mode === 'rename'}
+        title={`Tag #${tagDialog?.tag ?? ''} umbenennen`}
+        label="Neuer Name (ohne #)"
+        initialValue={tagDialog?.tag ?? ''}
+        confirmLabel="Umbenennen"
+        onConfirm={(v) => tagDialog && renameTagTo(tagDialog.tag, v)}
+        onCancel={() => setTagDialog(null)}
+      />
+      <ConfirmDialog
+        open={tagDialog?.mode === 'delete'}
+        title={`Tag #${tagDialog?.tag ?? ''} löschen?`}
+        description="Wird von allen Notizen und Aufgaben entfernt."
+        confirmLabel="Löschen"
+        destructive
+        onConfirm={() => tagDialog && deleteTagNow(tagDialog.tag)}
+        onCancel={() => setTagDialog(null)}
+      />
+
+      <Dialog open={tipsOpen} onOpenChange={(o) => { if (!o) setTipsOpen(false); }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Suchtipps</DialogTitle>
+            <DialogDescription>Die Suche versteht ein paar kleine Operatoren.</DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-2 text-xs text-muted-foreground">
+            <li><code className="rounded bg-muted px-1">tag:projekt</code> — nur Notizen mit diesem Tag</li>
+            <li><code className="rounded bg-muted px-1">-wort</code> — Wort ausschließen</li>
+            <li><code className="rounded bg-muted px-1">"zwei Worte"</code> — genaue Wortfolge</li>
+            <li>Mehrere Wörter = muss alles vorkommen. Titel und Text werden durchsucht.</li>
+          </ul>
+        </DialogContent>
+      </Dialog>
+
       <Button
         type="button"
         onClick={() => void createNote()}
@@ -799,12 +1213,13 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [title, setTitle] = useState(note.title);
   const [body, setBody] = useState(note.body);
   const [tags, setTags] = useState<string[]>(note.tags);
+  /** Bump = Editor neu aufbauen (nachdem außerhalb des Editors Text geändert wurde). */
+  const [editorKey, setEditorKey] = useState(0);
   const [linkOpen, setLinkOpen] = useState(false);
   /** Von der Bildschirmtastatur verdeckte Höhe; die Leiste rückt darüber. */
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [linkUrl, setLinkUrl] = useState('');
   const richApi = useRef<RichApi | null>(null);
-  const initialBody = useRef(note.body);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [html, setHtml] = useState('');
   const [saved, setSaved] = useState<'idle' | 'dirty' | 'saved'>('idle');
@@ -884,7 +1299,20 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     onClose();
   }
 
-  function doFormat(kind: 'bold' | 'italic' | 'strike' | 'h1' | 'h2' | 'ul' | 'ol' | 'task' | 'quote' | 'code' | 'clear') {
+  /** Tag-Chip ✕: zuerst aus der Liste, und wenn er als #tag im Text steht,
+   *  dort auch entfernen — sonst holt inlineTags ihn beim Speichern zurück. */
+  function handleTags(next: string[]) {
+    const removed = tags.filter((t) => !next.includes(t));
+    let nextBody = body;
+    for (const t of removed) nextBody = replaceTagInBody(nextBody, t, null);
+    if (nextBody !== body) {
+      setBody(nextBody);
+      setEditorKey((k) => k + 1);
+    }
+    setTags(cleanTags([...next, ...inlineTags(nextBody)]));
+  }
+
+  function doFormat(kind: 'bold' | 'italic' | 'strike' | 'h1' | 'h2' | 'ul' | 'ol' | 'task' | 'indent' | 'outdent' | 'quote' | 'code' | 'clear') {
     const api = richApi.current;
     if (!api) return;
     if (kind === 'bold') api.bold();
@@ -895,6 +1323,8 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     else if (kind === 'ul') api.list('ul');
     else if (kind === 'ol') api.list('ol');
     else if (kind === 'task') api.list('check');
+    else if (kind === 'indent') api.indent();
+    else if (kind === 'outdent') api.outdent();
     else if (kind === 'quote') api.quote();
     else if (kind === 'code') api.codeBlock();
     else api.clear();
@@ -1083,12 +1513,12 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               Sichtbar für alle, die „{calendars.find((c) => c.id === calendarId)?.name}" sehen.
             </p>
           )}
-          <TagPicker value={tags} onChange={setTags} options={allTags} ariaLabel="Tags" />
+          <TagPicker value={tags} onChange={handleTags} options={allTags} ariaLabel="Tags" />
           <div className="relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60">
             <Suspense
               fallback={<div className="min-h-[50dvh] p-3 text-sm text-muted-foreground">Editor lädt …</div>}
             >
-              <NoteRichEditor initialValue={initialBody.current} onChange={setBody} apiRef={richApi} />
+              <NoteRichEditor key={editorKey} initialValue={body} onChange={setBody} apiRef={richApi} />
             </Suspense>
           </div>
           {linkOpen && (
@@ -1127,6 +1557,8 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
                 { key: 'ul', label: 'Aufzählung', icon: List },
                 { key: 'ol', label: 'Nummerierte Liste', icon: ListOrdered },
                 { key: 'task', label: 'Hakenliste', icon: ListChecks },
+                { key: 'indent', label: 'Einrücken', icon: IndentIncrease },
+                { key: 'outdent', label: 'Ausrücken', icon: IndentDecrease },
                 { key: 'quote', label: 'Zitat', icon: Quote },
                 { key: 'code', label: 'Code', icon: Code },
               ] as const

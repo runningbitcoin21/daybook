@@ -13,7 +13,8 @@ import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPl
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { $getRoot, $getSelection, $isRangeSelection, FORMAT_TEXT_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
+import { $getRoot, $getSelection, $isRangeSelection, COMMAND_PRIORITY_HIGH, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode, type LexicalEditor } from 'lexical';
+import { indentSelection, outdentSelection } from '@/lib/listIndent';
 import { $convertFromMarkdownString, $convertToMarkdownString, CHECK_LIST, TRANSFORMERS } from '@lexical/markdown';
 import { $createHeadingNode, $createQuoteNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
 import { INSERT_CHECK_LIST_COMMAND, INSERT_ORDERED_LIST_COMMAND, INSERT_UNORDERED_LIST_COMMAND, ListItemNode, ListNode, REMOVE_LIST_COMMAND } from '@lexical/list';
@@ -36,6 +37,8 @@ export interface RichApi {
   inlineCode: () => void;
   clear: () => void;
   link: (url: string) => void;
+  indent: () => void;
+  outdent: () => void;
 }
 
 export interface NoteRichEditorProps {
@@ -97,6 +100,33 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
   }, [editor]);
 
   useEffect(() => {
+    return editor.registerCommand(
+      KEY_TAB_COMMAND,
+      (event) => {
+        let inList = false;
+        editor.getEditorState().read(() => {
+          const sel = $getSelection();
+          if ($isRangeSelection(sel)) {
+            let n: ElementNode | null = sel.anchor.getNode().getParent();
+            while (n && n.getKey() !== 'root') {
+              if (n.__type === 'listitem') {
+                inList = true;
+                return;
+              }
+              n = n.getParent();
+            }
+          }
+        });
+        if (!inList) return false;
+        event.preventDefault();
+        editor.update(() => void (event.shiftKey ? outdentSelection() : indentSelection()));
+        return true;
+      },
+      COMMAND_PRIORITY_HIGH,
+    );
+  }, [editor]);
+
+  useEffect(() => {
     const setBlock = (make: () => ElementNode) => {
       editor.update(() => {
         const sel = $getSelection();
@@ -143,6 +173,8 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
             sel.format = 0;
           }
         }),
+      indent: () => editor.update(() => void indentSelection()),
+      outdent: () => editor.update(() => void outdentSelection()),
       link: (url) => {
         const clean = url.trim();
         if (!clean) return;

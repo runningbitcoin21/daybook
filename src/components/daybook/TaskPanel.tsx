@@ -9,6 +9,7 @@ import type { Bucket, Calendar, Subtask, Task } from '@/lib/types';
 import { SortableList } from './SortableList';
 import { TaskCard } from './TaskCard';
 import { TagPicker } from './TagPicker';
+import { ConfirmDialog, PromptDialog } from './PromptDialog';
 
 const TABS: { value: Bucket; label: string }[] = [
   { value: 'today', label: 'Heute' },
@@ -81,19 +82,28 @@ export function TaskPanel({
   const setFiltersPatch = (partial: Partial<TaskFilters>) => setFilters((prev) => ({ ...prev, ...partial }));
   const hasFilter = filters.tags.length > 0 || filters.untagged || filters.important || filters.overdue;
 
-  function renameTagPrompt(tag: string) {
-    const next = window.prompt(`Tag #${tag} umbenennen in:`, tag);
-    if (next === null) return;
+  const [tagDialog, setTagDialog] = useState<{ mode: 'rename' | 'delete'; tag: string } | null>(null);
+
+  function renameTagTo(tag: string, next: string) {
+    setTagDialog(null);
     const target = cleanTag(next);
     if (!target || target === tag) return;
     void onRenameTag?.(tag, target);
     setFilters((prev) => ({ ...prev, tags: prev.tags.map((t) => (t === tag ? target : t)) }));
   }
 
-  function deleteTagPrompt(tag: string) {
-    if (!window.confirm(`Tag #${tag} überall löschen? Er wird von allen Notizen und Aufgaben entfernt.`)) return;
+  function deleteTagNow(tag: string) {
+    setTagDialog(null);
     void onDeleteTag?.(tag);
     setFilters((prev) => ({ ...prev, tags: prev.tags.filter((t) => t !== tag) }));
+  }
+
+  function renameTagPrompt(tag: string) {
+    setTagDialog({ mode: 'rename', tag });
+  }
+
+  function deleteTagPrompt(tag: string) {
+    setTagDialog({ mode: 'delete', tag });
   }
 
   const isOverdue = (task: Task) => task.due !== null && task.due < today && !task.done;
@@ -285,6 +295,25 @@ export function TaskPanel({
           return `${total} offen · ${dueToday} heute fällig`;
         })()}
       </p>
+
+      <PromptDialog
+        open={tagDialog?.mode === 'rename'}
+        title={`Tag #${tagDialog?.tag ?? ''} umbenennen`}
+        label="Neuer Name (ohne #)"
+        initialValue={tagDialog?.tag ?? ''}
+        confirmLabel="Umbenennen"
+        onConfirm={(v) => tagDialog && renameTagTo(tagDialog.tag, v)}
+        onCancel={() => setTagDialog(null)}
+      />
+      <ConfirmDialog
+        open={tagDialog?.mode === 'delete'}
+        title={`Tag #${tagDialog?.tag ?? ''} löschen?`}
+        description="Wird von allen Notizen und Aufgaben entfernt."
+        confirmLabel="Löschen"
+        destructive
+        onConfirm={() => tagDialog && deleteTagNow(tagDialog.tag)}
+        onCancel={() => setTagDialog(null)}
+      />
 
       <Tabs value={active} onValueChange={(v) => setActive(v as Bucket)}>
         <TabsList className="h-10 w-full rounded-full border border-border/60 bg-muted/60 p-1">

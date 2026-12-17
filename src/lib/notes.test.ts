@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allTags, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, toMarkdown, toggleCheckbox } from './notes';
+import { allTags, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, splitHits, toMarkdown, toggleCheckbox } from './notes';
 import { renderMarkdown } from './markdown';
 
 describe('Notizen: Tags', () => {
@@ -93,5 +93,24 @@ describe('Notizen: Filter und Suche', () => {
 
   it('Suchbegriffe ohne Operatoren bleiben einfache Begriffe', () => {
     expect(parseSearch('Milch kaufen')).toEqual({ tags: [], notTags: [], exclude: [], terms: ['milch', 'kaufen'] });
+  });
+});
+
+describe('relDate / splitHits', () => {
+  it('relative Zeitangaben', () => {
+    const now = new Date(2026, 11, 16, 15, 0, 0).getTime();
+    expect(relDate(now - 20_000, now)).toBe('gerade eben');
+    expect(relDate(now - 5 * 60_000, now)).toBe('vor 5 Min.');
+    expect(relDate(new Date(2026, 11, 16, 9, 30).getTime(), now)).toBe('heute, 09:30');
+    expect(relDate(new Date(2026, 11, 15, 20, 0).getTime(), now)).toBe('gestern, 20:00');
+    expect(relDate(new Date(2026, 11, 12, 10, 0).getTime(), now)).toBe('vor 4 Tagen');
+    expect(relDate(new Date(2026, 10, 1, 10, 0).getTime(), now)).toMatch(/2026/);
+  });
+  it('hebt Treffer hervor (auch Groß/klein)', () => {
+    expect(splitHits('Einkauf Milch', ['milch'])).toEqual([
+      { t: 'Einkauf ', hit: false },
+      { t: 'Milch', hit: true },
+    ]);
+    expect(splitHits('abc', [])).toEqual([{ t: 'abc', hit: false }]);
   });
 });
