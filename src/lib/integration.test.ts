@@ -238,6 +238,43 @@ describe('Teilen', () => {
     expect((await db.allRows('events')).map((e) => e.data.title).sort()).toEqual(['Familientermin', 'Vom Gast']);
   });
 
+  it('Besitzer bleibt beschreibbar, wenn der write-Gast den Kalender anfasst', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await addEvent(calId, 'Termin');
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('ein anderes langes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    // Gast fasst die Kalenderzeile an (z. B. Sichtbarkeit) → landet in seinem Konto.
+    const gcal = (await db.getRow('calendars', calId))!;
+    await db.putRow({ ...gcal, updatedAt: Date.now() + 50, data: { ...gcal.data, visible: false } });
+    await sync.round(guest);
+
+    // Besitzer zieht → Kalender darf nicht zum „geteilten Gast-Kalender" werden.
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await sync.round(owner2);
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    let own = (await db.getRow('calendars', calId))!;
+    expect(own.data.sharedFrom).toBeUndefined();
+    expect(await db.getMeta(`role:${calId}`)).toBeUndefined();
+
+    // Und der alte Schaden (sharedFrom=Gast) wird beim nächsten Zug geheilt.
+    await db.putRow({ ...own, data: { ...own.data, sharedFrom: guest.accountId } });
+    await db.setMeta(`role:${calId}`, 'read');
+    await sync.pullForeign(owner2, await sync.joinedShares());
+    own = (await db.getRow('calendars', calId))!;
+    expect(own.data.sharedFrom).toBeUndefined();
+    expect(await db.getMeta(`role:${calId}`)).toBeUndefined();
+  });
+
   it('Gast löscht einen Termin — er ist auch beim Besitzer weg', { timeout: 40_000 }, async () => {
     device();
     const owner = await newAccount();

@@ -2,7 +2,7 @@
 // alle unbestätigten Zeilen pushen → nur Bestätigtes als gesendet merken.
 // Der Server sieht nur Chiffrat; Zeitstempel sind Client-Sache (LWW).
 import { open, seal, rowAad, unwrapKey, wrapKey, type Identity, type Sealed } from './crypto';
-import { allRows, deleteRow, deleteRows, getMeta, putRows, setMeta, type Kind, type Row } from './db';
+import { allRows, deleteMeta, deleteRow, deleteRows, getMeta, getRow, putRow, putRows, setMeta, type Kind, type Row } from './db';
 
 const BASE = '/sync/v4';
 const SENT = 'sent';
@@ -416,6 +416,8 @@ export interface Joined {
   owner: string;
   stream: string;
   role: 'read' | 'write';
+  /** Gast-Schreibstrom: mein Kalender, in den ein write-Gast schreibt. */
+  guestStream?: boolean;
 }
 
 /** Code erzeugen; der Inhaltsschlüssel wird mit dem Code verpackt. */
@@ -501,7 +503,9 @@ export async function recoverKey(identity: Identity, stream: string): Promise<bo
 
 export async function joinedShares(): Promise<Joined[]> {
   const res = await call<{ joined: Joined[]; guests: { account: string; stream: string; role: 'read' | 'write' }[] }>('GET', '/shares');
-  const own = res.guests.filter((g) => g.role === 'write').map((g) => ({ owner: g.account, stream: g.stream, role: 'read' as const }));
+  const own = res.guests
+    .filter((g) => g.role === 'write')
+    .map((g) => ({ owner: g.account, stream: g.stream, role: 'read' as const, guestStream: true }));
   return [...res.joined, ...own];
 }
 
@@ -517,8 +521,22 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
   const shared = new Map<string, Row>();
   for (const row of await allRows()) shared.set(`${row.kind}:${row.id}`, row);
   for (const link of joined) {
-    // Rolle merken (für „darf schreiben" in der Oberfläche).
-    if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) await setMeta(`role:${link.stream}`, link.role);
+    if (link.guestStream) {
+      // Der Gast hat den Kalender nur als Kopie — Besitzer bleiben Besitzer:
+      // eine fälschlich übernommene sharedFrom-Marke (== Gast-Konto) heilen.
+      const own = await getRow('calendars', link.stream);
+      if (own && own.data.sharedFrom === link.owner) {
+        const rest = { ...own.data };
+        delete rest.sharedFrom;
+        await putRow({ ...own, updatedAt: Date.now(), data: rest });
+        await unmarkForeign(link.stream);
+        await deleteMeta(`role:${link.stream}`);
+        n += 1;
+      }
+    } else if ((await getMeta<string>(`role:${link.stream}`)) !== link.role) {
+      // Rolle merken (für „darf schreiben" in der Oberfläche) — nur als Gast.
+      await setMeta(`role:${link.stream}`, link.role);
+    }
     // Fehlt der Kalender-Schlüssel (z. B. nach Leeren des Geräts), beim
     // Server nachfragen — der hält den mit dem Code verpackten Schlüssel.
     if (!(await getKey(identity, link.stream))) {
@@ -546,6 +564,9 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
 
     for (const change of res.changes) {
       if (pending.has(`${change.stream}:${change.id}`)) continue;
+      // Kalender-Stammdaten gehören dem Besitzer: die Kopie aus dem
+      // Gast-Konto darf meinen eigenen Kalender nie überschreiben/entfremden.
+      if (link.guestStream && change.stream === 'calendars') continue;
       const local = cache.get(`${change.stream}:${change.id}`);
       if (change.deleted) {
         // Termine gelten gemeinsam: eine Löschung wirkt überall. Ein fremder
