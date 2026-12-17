@@ -15,6 +15,22 @@ const META_KEY = 'account:key';
 
 type Phase = 'loading' | 'unlock' | 'ready';
 
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(message)), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
+
 export default function App() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [identity, setIdentity] = useState<Identity | null>(null);
@@ -118,19 +134,21 @@ export default function App() {
     setPending(null);
     try {
       if (pass.length < 8) throw new Error('Mindestens 8 Zeichen.');
-      const id = await deriveIdentity(pass);
-      const stored = await db.getMeta<string>(META_VERIFIER);
+      // Notbremse: kein Knopf bleibt ewig auf „Bitte warten …" hängen.
+      const id = await withTimeout(deriveIdentity(pass), 15_000, 'Ableitung dauert zu lange — nochmal versuchen.');
+      const stored = await withTimeout(db.getMeta<string>(META_VERIFIER), 8_000, 'Speicher antwortet nicht — Seite neu laden.');
       if (stored && stored !== id.verifier) throw new Error('Passphrase passt nicht zu diesem Konto.');
-      // Kennt der Server das Konto? Wenn nicht, ist es neu — vorher nachfragen.
       try {
-        await sync.login(id);
-        await finish(id);
+        // Kennt der Server das Konto? Wenn nicht, ist es neu — vorher nachfragen.
+        await withTimeout(sync.login(id), 15_000, 'Server antwortet nicht — Verbindung prüfen.');
+        await withTimeout(finish(id), 15_000, 'Anmeldung dauert zu lange — Seite neu laden.');
       } catch (err) {
         // Nur „Konto unbekannt" heißt neu anlegen. 401 = falsche Passphrase,
         // 0/5xx = Netz oder Server — dann nicht zum Anlegen verleiten.
         if (err instanceof sync.ApiError && err.status === 404) setPending(id);
         else if (err instanceof sync.ApiError && err.status === 401) setError('Passphrase passt nicht zu diesem Konto.');
-        else setError('Keine Verbindung zum Server — bitte später erneut versuchen.');
+        else if (err instanceof sync.ApiError) setError('Keine Verbindung zum Server — bitte später erneut versuchen.');
+        else setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');

@@ -1,7 +1,7 @@
 // Service Worker: App-Hülle offline verfügbar halten.
 // Regeln: Sync-API immer ans Netz (frische Daten bzw. Fehler), Hülle aus dem
 // Cache, sobald das Netz fehlt. HTML network-first, damit neue Builds ankommen.
-const SHELL = 'daybook-shell-v2';
+const SHELL = 'daybook-shell-v3';
 const SHELL_FILES = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -49,7 +49,8 @@ self.addEventListener('fetch', (e) => {
   }
 
   e.respondWith(
-    fetch(req)
+    // Navigation immer frisch vom Server (kein HTTP-Cache-Altbau).
+    fetch(req, isNavigation ? { cache: 'no-store' } : undefined)
       .then((res) => {
         if (res.ok && (isNavigation || SHELL_FILES.includes(url.pathname))) {
           const copy = res.clone();
