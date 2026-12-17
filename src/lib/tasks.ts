@@ -28,13 +28,10 @@ export function compareByPosition(a: Task, b: Task): number {
  * Used by every reorderable list (Heute fällig, Morgen, Irgendwann, Tagesliste).
  */
 export function orderForList(tasks: Task[]): Task[] {
-  return [...tasks].sort(
-    (a, b) =>
-      Number(a.done) - Number(b.done) ||
-      Number(Boolean(b.high)) - Number(Boolean(a.high)) ||
-      (a.dueTime ?? '99:99').localeCompare(b.dueTime ?? '99:99') ||
-      compareByPosition(a, b),
-  );
+  // Die manuelle Reihenfolge (position) führt — sonst lassen sich Aufgaben
+  // nicht per ▲ über „Wichtig"/Uhrzeit-Aufgaben hinaus nach oben schieben.
+  // Offene vor erledigten, sonst gespeicherter Rang, dann Erstellzeit.
+  return [...tasks].sort((a, b) => Number(a.done) - Number(b.done) || compareByPosition(a, b));
 }
 
 /** New rank at the end of a bucket list. */
