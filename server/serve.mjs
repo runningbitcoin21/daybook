@@ -401,6 +401,13 @@ export function createApp({ user, pass, secret, dist = DIST }) {
         const st = await stat(file);
         if (st.isDirectory()) file = join(file, 'index.html');
       } catch {
+        // Fehlende Assets (z. B. altes Chunk nach Deploy) NIE als index.html
+        // mit immutable ausliefern — sonst vergiftet der Browser-Cache den
+        // Modul-Import (text/html statt JS) dauerhaft.
+        if (pathname.startsWith('/assets/')) {
+          res.writeHead(404, { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('Asset not found');
+        }
         file = join(dist, 'index.html'); // SPA fallback for client-side routes
       }
       if (file.includes(`${sep}assets${sep}`)) {

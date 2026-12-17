@@ -1,6 +1,6 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,7 +14,39 @@ import type { RichApi } from './NoteRichEditor';
 import { TagPicker } from './TagPicker';
 import { keyboardCovered } from '@/lib/keyboard';
 
-const NoteRichEditor = lazy(() => import('./NoteRichEditor'));
+/** Editor-Chunk mit Zeitlimit: hängt/404 (altes Bundle nach Deploy) → Fehler-UI
+ *  mit „Seite neu laden“ statt ewig „Editor lädt …“. */
+const NoteRichEditor = lazy(() =>
+  Promise.race([
+    import('./NoteRichEditor'),
+    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Editor-Chunk lädt nicht')), 12_000)),
+  ]),
+);
+
+class EditorLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error) {
+    console.error('Notiz-Editor:', error);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex min-h-[30dvh] flex-col items-start gap-2 p-3 text-sm">
+        <p className="text-muted-foreground">Editor konnte nicht geladen werden.</p>
+        <button
+          type="button"
+          className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted"
+          onClick={() => window.location.reload()}
+        >
+          Seite neu laden
+        </button>
+      </div>
+    );
+  }
+}
 
 export interface TrashItem {
   id: string;
@@ -1653,11 +1685,13 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           <TagPicker value={tags} onChange={handleTags} options={allTags} ariaLabel="Tags" />
           {checkAllRow}
           <div className="relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60">
-            <Suspense
-              fallback={<div className="min-h-[50dvh] p-3 text-sm text-muted-foreground">Editor lädt …</div>}
-            >
-              <NoteRichEditor key={editorKey} initialValue={body} onChange={setBody} apiRef={richApi} />
-            </Suspense>
+            <EditorLoadBoundary key={editorKey}>
+              <Suspense
+                fallback={<div className="min-h-[50dvh] p-3 text-sm text-muted-foreground">Editor lädt …</div>}
+              >
+                <NoteRichEditor key={editorKey} initialValue={body} onChange={setBody} apiRef={richApi} />
+              </Suspense>
+            </EditorLoadBoundary>
           </div>
           {linkOpen && (
             <div className="flex items-center gap-1.5 rounded-xl border border-border/60 bg-background/60 p-2">
