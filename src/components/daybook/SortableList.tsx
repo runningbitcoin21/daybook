@@ -20,12 +20,15 @@ export interface SortableListProps {
 
 export function SortableList({ label, tasks, onReorder, renderCard }: SortableListProps) {
   // Working order for immediate feedback while the parent persists the ranks.
-  const [order, setOrder] = useState<string[] | null>(null);
+  // Gilt nur, solange die übergebene Liste noch die alte Reihenfolge hat —
+  // kommt eine neue von außen (Sync/anderes Gerät), zählt wieder die Liste.
+  const [pending, setPending] = useState<{ prev: string; next: string[] } | null>(null);
+  const ids = tasks.map((t) => t.id).join('|');
 
   const list = useMemo(() => {
     // Open tasks first, then the working order; ids this list never saw fall
     // back to their stored rank (positions survive a reload).
-    const rank = order ? new Map(order.map((id, index) => [id, index])) : null;
+    const rank = pending && pending.prev === ids ? new Map(pending.next.map((id, index) => [id, index])) : null;
     return [...tasks].sort(
       (a, b) =>
         Number(a.done) - Number(b.done) ||
@@ -34,7 +37,7 @@ export function SortableList({ label, tasks, onReorder, renderCard }: SortableLi
           : 0) ||
         compareByPosition(a, b),
     );
-  }, [tasks, order]);
+  }, [tasks, pending, ids]);
 
   const moveByButton = (index: number, delta: number) => {
     const next = moveItem(
@@ -42,9 +45,10 @@ export function SortableList({ label, tasks, onReorder, renderCard }: SortableLi
       index,
       index + delta,
     );
-    setOrder(next);
-    // Only write when something actually moved (edges of the list).
-    if (next.join('|') !== tasks.map((task) => task.id).join('|')) onReorder(next);
+    const before = tasks.map((task) => task.id).join('|');
+    if (next.join('|') === before) return;
+    setPending({ prev: before, next });
+    onReorder(next);
   };
 
   const moveByKey = (event: React.KeyboardEvent<HTMLElement>, index: number) => {

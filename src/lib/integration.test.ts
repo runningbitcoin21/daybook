@@ -555,3 +555,36 @@ describe('Härtung: Teilen ohne Code-Wrap, Grabstein-Ref', () => {
     expect(await db.allRows('notes')).toEqual([]);
   });
 });
+
+describe('Aufgaben: Umordnen überlebt Schließen/Neuladen', () => {
+  it('neue Positionsfolge wird gesendet und kommt auf Gerät 2 in dieser Weise an', { timeout: 40_000 }, async () => {
+    device();
+    const a = await newAccount('sortier test passwort');
+    const titles = ['Eins', 'Zwei', 'Drei'];
+    const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const base = Date.now() - 10_000;
+    for (const [i, id] of ids.entries()) {
+      await db.putRow({
+        kind: 'tasks', id, ref: '', updatedAt: base + i,
+        data: { title: titles[i], notes: '', due: null, done: false, high: false, calendarId: null, recurrence: { freq: 'none' }, position: i, tags: [] },
+      });
+    }
+    await sync.round(a);
+
+    // Umsortieren wie reorderTasks: Drei, Eins, Zwei = Position 0,1,2 + neues updatedAt.
+    const order = [ids[2], ids[0], ids[1]];
+    const now = Date.now();
+    for (const [index, id] of order.entries()) {
+      const row = (await db.allRows('tasks')).find((r) => r.id === id)!;
+      await db.putRow({ ...row, updatedAt: now, data: { ...row.data, position: index } });
+    }
+    await sync.round(a);
+
+    device();
+    const b = await deriveIdentity('sortier test passwort', a.salt);
+    await sync.login(b);
+    await sync.round(b);
+    const rows = (await db.allRows('tasks')).sort((x, y) => Number(x.data.position) - Number(y.data.position));
+    expect(rows.map((r) => r.data.title)).toEqual(['Drei', 'Eins', 'Zwei']);
+  });
+});

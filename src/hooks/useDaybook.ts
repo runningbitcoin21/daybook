@@ -5,6 +5,7 @@ import * as db from '@/lib/db';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
+import { nextPosition } from '@/lib/tasks';
 import { buildCalendar } from '@/lib/calendar';
 import { draftFromManualEvent } from '@/lib/event-draft';
 import type { Calendar, CalEvent, Contact, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
@@ -784,7 +785,7 @@ export function useDaybookState(identity: Identity | null) {
       id,
       ref: draft.calendarId ?? '',
       updatedAt: Date.now(),
-      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, done: false, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, position: tasks.length, recurrence: draft.recurrence ?? { freq: 'none' }, tags: cleanTags([...(draft.tags ?? []), ...inlineTags(draft.notes ?? '')]) },
+      data: { title: draft.title, notes: draft.notes ?? '', due: draft.due, dueTime: draft.due ? (draft.dueTime ?? null) : null, done: false, high: Boolean(draft.high), assignee: draft.assignee ?? null, assigneeName: draft.assigneeName ?? null, calendarId: draft.calendarId ?? null, position: nextPosition(tasks), recurrence: draft.recurrence ?? { freq: 'none' }, tags: cleanTags([...(draft.tags ?? []), ...inlineTags(draft.notes ?? '')]) },
     });
     void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
@@ -879,7 +880,7 @@ export function useDaybookState(identity: Identity | null) {
         id: crypto.randomUUID(),
         ref: row.ref,
         updatedAt: Date.now(),
-        data: { title: data.title, notes: data.notes, due: next, done: false, recurrence: data.recurrence, position: tasks.length, calendarId: row.ref || null },
+        data: { title: data.title, notes: data.notes, due: next, done: false, recurrence: data.recurrence, position: nextPosition(tasks), calendarId: row.ref || null },
       });
     }
     await refresh();
@@ -902,12 +903,26 @@ export function useDaybookState(identity: Identity | null) {
     await refresh();
   }
 
+  /** Umordnen läuft in einer Kette: schnelle Mehrfach-Klicks schreiben
+   *  sonst mit veralteten Positionen durcheinander. */
+  const reorderChain = useRef<Promise<void>>(Promise.resolve());
+
   async function reorderTasks(orderedIds: string[]) {
-    for (const [index, id] of orderedIds.entries()) {
-      const row = rows.find((r) => r.id === id);
-      if (row) await db.putRow({ ...row, data: { ...row.data, position: index } });
-    }
-    await refresh();
+    reorderChain.current = reorderChain.current.then(async () => {
+      // updatedAt muss mit: sonst gilt die Zeile beim Abgleich als unverändert,
+      // wird nicht gesendet und der nächste Pull stellt die alte Reihenfolge her.
+      const now = Date.now();
+      const fresh = await db.allRows('tasks');
+      for (const [index, id] of orderedIds.entries()) {
+        const row = fresh.find((r) => r.id === id);
+        if (row && Number(row.data.position ?? 0) !== index) {
+          await db.putRow({ ...row, updatedAt: now, data: { ...row.data, position: index } });
+        }
+      }
+      await refresh();
+      if (identity) void sync.round(identity);
+    });
+    await reorderChain.current;
   }
 
   /* -------------------------------------------------------------- Import */
