@@ -19,6 +19,16 @@ const DB_KEY = 'daybook4:db';
 const CURRENT_DB = 'daybook4.v2';
 const dbName = (): string => localStorage.getItem(DB_KEY) ?? CURRENT_DB;
 const VERSION = 1;
+let swaps = 0;
+
+/** Neuer, garantiert noch nie benutzter Speichername (alte Datei bleibt dem
+ *  Browser zum Löschen überlassen). */
+function freshDbName(): string {
+  swaps += 1;
+  const next = `${CURRENT_DB}.r${Date.now().toString(36)}${swaps}`;
+  localStorage.setItem(DB_KEY, next);
+  return next;
+}
 
 let handle: Promise<IDBDatabase> | null = null;
 export const MEMORY = typeof indexedDB === 'undefined';
@@ -49,15 +59,14 @@ function openDb(attempt = 0): Promise<IDBDatabase> {
       } catch {
         /* egal */
       }
-      let next = `${CURRENT_DB}.${attempt + 1}`;
-      if (next === name) next = `${CURRENT_DB}.r${Date.now().toString(36)}${attempt}`;
-      if (localStorage.getItem(DB_KEY) !== next) localStorage.setItem(DB_KEY, next);
+      freshDbName();
       openDb(attempt + 1).then(resolve, reject);
     };
     let guard: ReturnType<typeof setTimeout> | undefined;
     try {
       req = indexedDB.open(name, VERSION);
     } catch (err) {
+      settled = true;
       reject(err);
       return;
     }
@@ -77,8 +86,12 @@ function openDb(attempt = 0): Promise<IDBDatabase> {
       clearTimeout(guard);
       const db = req.result;
       db.onversionchange = () => {
+        // Jemand will diese Datei löschen/ersetzen (alte Sitzung) → beim
+        // nächsten Zugriff in eine frische Datei wechseln statt im
+        // Schließen/Neuöffnen-Kreisel zu hängen.
         db.close();
         if (handle === p) handle = null;
+        freshDbName();
       };
       resolve(db);
     };
@@ -97,17 +110,19 @@ function openDb(attempt = 0): Promise<IDBDatabase> {
   return p;
 }
 
-async function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>, tries = 0): Promise<T> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     let t: IDBTransaction;
     try {
       t = db.transaction(store, mode);
     } catch (err) {
-      // Verbindung wurde geschlossen (versionchange) → frisch öffnen.
-      handle = null;
-      if (err instanceof DOMException && err.name === 'InvalidStateError') {
-        tx(store, mode, run).then(resolve, reject);
+      // Verbindung wurde geschlossen (versionchange) → frisch öffnen,
+      // aber höchstens zweimal (sonst neue Datei statt Endlosschleife).
+      if (err instanceof DOMException && err.name === 'InvalidStateError' && tries < 2) {
+        handle = null;
+        if (tries >= 1) freshDbName();
+        tx(store, mode, run, tries + 1).then(resolve, reject);
         return;
       }
       reject(err);
