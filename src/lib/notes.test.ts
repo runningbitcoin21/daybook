@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allTags, cleanTags, countCheckboxes, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, repairListLines, setAllCheckboxes, splitHits, toMarkdown, toggleCheckbox } from './notes';
+import { allTags, cleanTags, countCheckboxes, inlineTags, mergeNoteTags, normalizeListIndent, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, repairListLines, setAllCheckboxes, splitHits, toMarkdown, toggleCheckbox } from './notes';
 import { renderMarkdown } from './markdown';
 
 describe('Notizen: Tags', () => {
@@ -138,5 +138,52 @@ describe('countCheckboxes / setAllCheckboxes', () => {
   it('setzt alle und entfernt alle, Rest bleibt', () => {
     expect(setAllCheckboxes(md, true)).toBe('# Liste\n- [x] a\n- [x] b\n  - [x] c\n- kein Haken\n* [x] d');
     expect(setAllCheckboxes(setAllCheckboxes(md, true), false)).toBe('# Liste\n- [ ] a\n- [ ] b\n  - [ ] c\n- kein Haken\n* [ ] d');
+  });
+});
+
+describe('Edge Cases: Listen/Checkboxen/Tags', () => {
+  it('Checkboxen in Codeblöcken zählen/schalten nicht mit', () => {
+    const md = ['- [ ] echt', '```md', '- [ ] beispiel', '```', '1. [x] nummeriert', '~~~', '- [ ] tilde', '~~~'].join('\n');
+    expect(countCheckboxes(md)).toEqual({ total: 2, checked: 1 });
+    expect(setAllCheckboxes(md, true)).toContain('```md\n- [ ] beispiel\n```');
+    expect(setAllCheckboxes(md, true)).toContain('- [x] echt');
+    expect(setAllCheckboxes(md, true)).toContain('1. [x] nummeriert');
+    // Lese-Index zählt genauso: 0=echt, 1=nummeriert, Codeblöcke werden übersprungen
+    expect(toggleCheckbox(md, 1)).toContain('1. [ ] nummeriert');
+    expect(toggleCheckbox(md, 0)).toContain('- [x] echt');
+  });
+  it('repairListLines lässt ~~~-Codeblöcke in Ruhe', () => {
+    const md = ['~~~', '- [ ] roh', 'folgezeile', '~~~', '- [ ] A', 'B'].join('\n');
+    expect(repairListLines(md)).toBe(['~~~', '- [ ] roh', 'folgezeile', '~~~', '- [ ] A', '- [ ] B'].join('\n'));
+  });
+  it('inlineTags findet Tags in Fett/Klammern, nicht in Code/URLs', () => {
+    expect(inlineTags('**#projekt** und (#haushalt)')).toEqual(['projekt', 'haushalt']);
+    expect(inlineTags('`#code` und https://x.test/a/#anker')).toEqual([]);
+    expect(inlineTags('```\n#imblock\n```')).toEqual([]);
+  });
+  it('mergeNoteTags entfernt im Text gelöschte #tags, behält manuelle', () => {
+    const atOpen = new Set(['alt']);
+    expect(mergeNoteTags(['manuell', 'alt', 'bleibt'], 'Neu: #bleibt', atOpen)).toEqual(['manuell', 'bleibt']);
+    expect(mergeNoteTags(['alt'], 'Text ohne Tag', atOpen)).toEqual([]);
+  });
+  it('normalizeListIndent: 2 Sp/Tab → 4 Sp, Code bleibt', () => {
+    expect(normalizeListIndent('- A\n  - B\n    - C')).toBe('- A\n    - B\n        - C');
+    expect(normalizeListIndent('- A\n\t- B')).toBe('- A\n    - B');
+    expect(normalizeListIndent('```\n  - roh\n```')).toBe('```\n  - roh\n```');
+  });
+  it('relDate: Zukunft wird nicht negativ', () => {
+    const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+    const future = relDate(now + 86_400_000 * 3, now);
+    expect(future).not.toContain('-');
+    expect(future).toBe('gerade eben');
+  });
+  it('Frontmatter mit Anführungszeichen/Komma bleibt heil', () => {
+    const md = toMarkdown({ title: 'Pack: "Sommer", Teil 1', body: 'x', tags: ['a', 'b'], updatedAt: 0 });
+    const back = parseMarkdownFile(md, 'x.md');
+    expect(back.title).toBe('Pack: "Sommer", Teil 1');
+    expect(back.tags).toEqual(['a', 'b']);
+    const q = parseMarkdownFile('---\ntags: ["eins zwei", \'c\']\ntitle: "T \\"quoted\\""\n---\nBody', 'x.md');
+    expect(q.tags).toEqual(['eins-zwei', 'c']);
+    expect(q.title).toBe('T "quoted"');
   });
 });

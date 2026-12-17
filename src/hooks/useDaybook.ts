@@ -36,6 +36,7 @@ export interface NoteTrashItem {
   createdAt: number;
   updatedAt: number;
   deletedAt: number;
+  archived?: boolean;
   calendarId?: string | null;
   createdBy?: string;
 }
@@ -575,7 +576,7 @@ export function useDaybookState(identity: Identity | null) {
         body: draft.body,
         tags: cleanTags(draft.tags),
         pinned: Boolean(draft.pinned),
-        createdAt: now,
+        createdAt: draft.createdAt ?? now,
         archived: Boolean(draft.archived),
         calendarId,
         createdBy: draft.createdBy || identity?.accountId || '',
@@ -586,8 +587,13 @@ export function useDaybookState(identity: Identity | null) {
     return id;
   }
 
+  /** Frische Zeile aus der DB (nicht der React-Snapshot) für Read-Modify-Write. */
+  async function freshRow(kind: Kind, id: string) {
+    return (await db.getRow(kind, id)) ?? rows.find((r) => r.kind === kind && r.id === id);
+  }
+
   async function updateNote(id: string, patch: Partial<NoteDraft>) {
-    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    const row = await freshRow('notes', id);
     if (!row) return;
     const next = {
       ...row.data,
@@ -609,7 +615,7 @@ export function useDaybookState(identity: Identity | null) {
    *  Kalenders eine Löschung und die Notiz zieht als neue Zeile um; privat
    *  → Kalender nutzt dieselbe Zeile weiter. */
   async function moveNote(id: string, calendarId: string | null): Promise<string> {
-    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    const row = await freshRow('notes', id);
     if (!row) return id;
     const oldRef = row.ref || '';
     const target = calendarId ?? '';
@@ -619,18 +625,34 @@ export function useDaybookState(identity: Identity | null) {
         ...row,
         ref: target,
         updatedAt: Date.now(),
-        data: { ...row.data, calendarId: target || null },
+        data: {
+          ...row.data,
+          calendarId: target || null,
+          // Privat → geteilt: ohne Urheber könnte jedes Mitglied löschen.
+          ...(row.data.createdBy ? {} : { createdBy: identity?.accountId || '' }),
+        },
       });
       await refresh();
       if (identity) void sync.round(identity);
       return id;
     }
-    const data = row.data as { title?: string; body?: string; tags?: string[]; pinned?: boolean };
+    const data = row.data as {
+      title?: string;
+      body?: string;
+      tags?: string[];
+      pinned?: boolean;
+      archived?: boolean;
+      createdAt?: number;
+      createdBy?: string;
+    };
     const newId = await addNote({
       title: String(data.title ?? ''),
       body: String(data.body ?? ''),
       tags: Array.isArray(data.tags) ? (data.tags as string[]) : [],
       pinned: Boolean(data.pinned),
+      archived: Boolean(data.archived),
+      createdAt: Number.isFinite(data.createdAt) ? Number(data.createdAt) : undefined,
+      createdBy: data.createdBy || undefined,
       calendarId: target || null,
     });
     await sync.queueTombstone('notes', id, oldRef);
@@ -701,7 +723,7 @@ export function useDaybookState(identity: Identity | null) {
   async function removeNote(idOrNote: string | Note) {
     haptic(12);
     const id = typeof idOrNote === 'string' ? idOrNote : idOrNote.id;
-    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    const row = await freshRow('notes', id);
     if (row) {
       setLastDeleted({
         kind: 'notes',
@@ -722,6 +744,7 @@ export function useDaybookState(identity: Identity | null) {
         createdAt: Number(row.data.createdAt ?? row.updatedAt),
         updatedAt: row.updatedAt,
         deletedAt: Date.now(),
+        archived: Boolean(row.data.archived),
         calendarId: (row.data.calendarId as string | null | undefined) ?? null,
         createdBy: String(row.data.createdBy ?? ''),
       };
@@ -746,6 +769,7 @@ export function useDaybookState(identity: Identity | null) {
       body: item.body,
       tags: item.tags,
       pinned: item.pinned,
+      archived: Boolean(item.archived),
       calendarId: item.calendarId ?? null,
       createdBy: item.createdBy || undefined,
     });
@@ -759,7 +783,7 @@ export function useDaybookState(identity: Identity | null) {
   }
 
   async function toggleNotePinned(id: string) {
-    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    const row = await freshRow('notes', id);
     if (!row) return;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, pinned: !row.data.pinned } });
     await refresh();
@@ -768,7 +792,7 @@ export function useDaybookState(identity: Identity | null) {
 
   /** Checkbox im Notiztext (n-te) umschalten. */
   async function toggleNoteCheckbox(id: string, index: number) {
-    const row = rows.find((r) => r.kind === 'notes' && r.id === id);
+    const row = await freshRow('notes', id);
     if (!row) return;
     const body = String(row.data.body ?? '');
     const next = toggleCheckbox(body, index);

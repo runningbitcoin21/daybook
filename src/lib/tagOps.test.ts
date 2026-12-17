@@ -13,6 +13,15 @@ describe('Tag im Text', () => {
     expect(replaceTagInBody('a #x b', 'x', null)).toBe('a b');
   });
 
+  it('Fett/Klammern & Codeblöcke/Inline-Code', () => {
+    expect(replaceTagInBody('**#alt** und (#alt)', 'alt', 'neu')).toBe('**#neu** und (#neu)');
+    const md = ['  - [ ] x #alt', '```', '#alt im code', '```', '`#alt` inline'].join('\n');
+    const out = replaceTagInBody(md, 'alt', null);
+    expect(out).toBe(['  - [ ] x', '```', '#alt im code', '```', '`#alt` inline'].join('\n'));
+    // Einrückung bleibt, Leerzeichen in der Mitte bleiben
+    expect(replaceTagInBody('  - [ ] a  #alt  b', 'alt', null)).toBe('  - [ ] a  b');
+  });
+
   it('findet Tags im Text', () => {
     expect(hasTagInBody('foo #alt', 'alt')).toBe(true);
     expect(hasTagInBody('foo #alte', 'alt')).toBe(false);

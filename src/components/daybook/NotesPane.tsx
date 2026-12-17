@@ -5,7 +5,7 @@ import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, C
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { allTags, cleanTag, cleanTags, countCheckboxes, inlineTags, parseSearch, periodCutoff, relDate, repairListLines, setAllCheckboxes, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { allTags, cleanTag, countCheckboxes, inlineTags, mergeNoteTags, normalizeListIndent, parseSearch, periodCutoff, relDate, repairListLines, setAllCheckboxes, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { replaceTagInBody } from '@/lib/tagOps';
 import { ConfirmDialog, PromptDialog } from './PromptDialog';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
@@ -252,6 +252,22 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       if (st && st.daybookNote) window.history.back();
     };
   }, []);
+
+  // Notiz verschwindet (Löschung vom anderen Gerät): Editor schließen.
+  const notesRef = useRef(notes);
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+  useEffect(() => {
+    if (!openId || notes.some((n) => n.id === openId)) return;
+    const t = window.setTimeout(() => {
+      if (!notesRef.current.some((n) => n.id === openId)) {
+        openIdRef.current = null;
+        setOpenId(null);
+      }
+    }, 1200);
+    return () => window.clearTimeout(t);
+  }, [openId, notes]);
 
   // Scrollposition der Liste wiederherstellen, wenn der Editor zugeht.
   const restoreScroll = useRef(false);
@@ -1212,7 +1228,7 @@ interface EditorProps {
 function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote, onReplaced, onRemove, onTogglePin, onToggleCheckbox, allTags }: EditorProps) {
   const [title, setTitle] = useState(note.title);
   // Nackte Zeilen in Listen (mehrzeilig diktiert/gepastet) zu eigenen Punkten machen.
-  const [body, setBody] = useState(() => repairListLines(note.body));
+  const [body, setBody] = useState(() => normalizeListIndent(repairListLines(note.body)));
   const [tags, setTags] = useState<string[]>(note.tags);
   /** Bump = Editor neu aufbauen (nachdem außerhalb des Editors Text geändert wurde). */
   const [editorKey, setEditorKey] = useState(0);
@@ -1242,6 +1258,22 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [pendingCalendar, setPendingCalendar] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   const first = useRef(true);
+  /** #tags beim Öffnen — werden sie im Text gelöscht, verschwinden sie auch als Tag. */
+  const inlineAtOpen = useRef<Set<string>>(new Set(inlineTags(note.body)));
+  /** Nach Umzug/Löschen nicht mehr unter der alten id speichern. */
+  const skipFlush = useRef(false);
+
+  function saveNow(immediate = true) {
+    if (timer.current) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const current = latest.current;
+    const merged = mergeNoteTags(current.tags, current.body, inlineAtOpen.current);
+    if (merged.join(',') !== current.tags.join(',')) setTags(merged);
+    if (immediate) setSaved('saved');
+    return updateRef.current(note.id, { title: current.title, body: current.body, tags: merged });
+  }
 
   useEffect(() => {
     const vv = window.visualViewport;
@@ -1276,15 +1308,54 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     setSaved('dirty');
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      const current = latest.current;
-      const merged = cleanTags([...current.tags, ...inlineTags(current.body)]);
-      if (merged.length !== current.tags.length) setTags(merged);
-      void updateRef.current(note.id, { title: current.title, body: current.body, tags: merged }).then(() => setSaved('saved'));
+      timer.current = null;
+      void saveNow();
     }, 600);
     return () => {
-      if (timer.current) window.clearTimeout(timer.current);
+      if (timer.current) {
+        window.clearTimeout(timer.current);
+        timer.current = null;
+      }
     };
+    // saveNow liest latest.current — Absicht (nur der Debounce hängt an den Werten).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, body, tags, note.id]);
+
+  // Beim Verlassen (Android-Zurück, App-Wechsel, Tab zu) ausstehende Änderung
+  // sofort schreiben — sonst gehen die letzten <600 ms Tippen verloren.
+  useEffect(() => {
+    const inlineSet = inlineAtOpen.current;
+    const flush = () => {
+      if (!timer.current) return;
+      window.clearTimeout(timer.current);
+      timer.current = null;
+      const current = latest.current;
+      void updateRef.current(note.id, {
+        title: current.title,
+        body: current.body,
+        tags: mergeNoteTags(current.tags, current.body, inlineSet),
+      });
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flush);
+      if (!skipFlush.current && timer.current) {
+        window.clearTimeout(timer.current);
+        timer.current = null;
+        const current = latest.current;
+        void updateRef.current(note.id, {
+          title: current.title,
+          body: current.body,
+          tags: mergeNoteTags(current.tags, current.body, inlineSet),
+        });
+      }
+    };
+  }, [note.id]);
 
   // Lesen-Ansicht: Markdown erst beim Umschalten laden.
   useEffect(() => {
@@ -1301,14 +1372,34 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   }, [mode, body]);
 
   async function close() {
-    if (timer.current) window.clearTimeout(timer.current);
+    if (timer.current) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
     const current = latest.current;
-    const merged = cleanTags([...current.tags, ...inlineTags(current.body)]);
+    const merged = mergeNoteTags(current.tags, current.body, inlineAtOpen.current);
     if (!current.title.trim() && !current.body.trim() && current.tags.length === 0) {
+      skipFlush.current = true;
       await onRemove(note);
     } else {
       await onUpdate(note.id, { title: current.title, body: current.body, tags: merged });
     }
+    onClose();
+  }
+
+  /** Löschen: erst den aktuellen Stand sichern, damit der Papierkorb ihn hat. */
+  async function removeSelf() {
+    if (timer.current) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const current = latest.current;
+    const merged = mergeNoteTags(current.tags, current.body, inlineAtOpen.current);
+    if (current.title.trim() || current.body.trim() || current.tags.length > 0) {
+      await updateRef.current(note.id, { title: current.title, body: current.body, tags: merged });
+    }
+    skipFlush.current = true;
+    await onRemove(note);
     onClose();
   }
 
@@ -1322,7 +1413,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
       setBody(nextBody);
       setEditorKey((k) => k + 1);
     }
-    setTags(cleanTags([...next, ...inlineTags(nextBody)]));
+    setTags(mergeNoteTags(next, nextBody, inlineAtOpen.current));
   }
 
   function doFormat(kind: 'bold' | 'italic' | 'strike' | 'h1' | 'h2' | 'ul' | 'ol' | 'task' | 'indent' | 'outdent' | 'quote' | 'code' | 'clear') {
@@ -1401,8 +1492,13 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   async function applyCalendar(value: string) {
     setPendingCalendar(null);
     setCalendarId(value);
+    // Ungespeichertes zuerst schreiben — der Umzug kopiert die Zeile aus der DB.
+    await saveNow(false);
     const nextId = await onMoveNote(note.id, value || null);
-    if (nextId && nextId !== note.id) onReplaced(nextId);
+    if (nextId && nextId !== note.id) {
+      skipFlush.current = true;
+      onReplaced(nextId);
+    }
   }
 
   async function shareAsText() {
@@ -1499,7 +1595,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               variant="ghost"
               size="icon"
               className="size-9 text-destructive"
-              onClick={() => void onRemove(note).then(onClose)}
+              onClick={() => void removeSelf()}
               aria-label="Notiz löschen"
             >
               <Trash2 className="size-4" aria-hidden="true" />

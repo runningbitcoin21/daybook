@@ -13,8 +13,9 @@ import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPl
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { $createRangeSelection, $createTextNode, $getNearestNodeFromDOMNode, $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode, $setSelection, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode } from 'lexical';
+import { $createRangeSelection, $getNearestNodeFromDOMNode, $getNodeByKey, $getRoot, $getSelection, $isElementNode, $isLineBreakNode, $isParagraphNode, $isRangeSelection, $isTextNode, $setSelection, COMMAND_PRIORITY_HIGH, CONTROLLED_TEXT_INSERTION_COMMAND, FORMAT_TEXT_COMMAND, KEY_TAB_COMMAND, type ElementNode } from 'lexical';
 import { indentSelection, outdentSelection } from '@/lib/listIndent';
+import { insertMultilineText } from '@/lib/richInsert';
 import { $convertFromMarkdownString, $convertToMarkdownString, CHECK_LIST, TRANSFORMERS } from '@lexical/markdown';
 import { $createHeadingNode, $createQuoteNode, $isHeadingNode, HeadingNode, QuoteNode } from '@lexical/rich-text';
 import { $createListItemNode, $createListNode, $isListItemNode, $isListNode, ListItemNode, ListNode } from '@lexical/list';
@@ -122,49 +123,14 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
     });
   }, [editor]);
 
-  // Mehrzeiliger Text (Diktat/Paste: „a\nb\nc") in einer Hakenliste wurde
-  // bisher EIN Punkt mit Zeilenumbrüchen → beim Speichern nackte Zeilen ohne
-  // Kästchen. Jetzt: pro Zeile ein eigener Punkt derselben Liste.
+  // Mehrzeiliger Text (Diktat/Paste: „a\nb\nc") → pro Zeile ein eigener
+  // Punkt/Absatz (Logik + Tests in lib/richInsert.ts).
   useEffect(() => {
     return editor.registerCommand(
       CONTROLLED_TEXT_INSERTION_COMMAND,
       (payload) => {
         if (typeof payload !== 'string' || !payload.includes('\n')) return false;
-        const sel = $getSelection();
-        if (!$isRangeSelection(sel)) return false;
-        let n: ElementNode | null = sel.anchor.getNode().getParent();
-        while (n && !$isListItemNode(n)) n = n.getParent();
-        const parts = payload.split(/\r?\n/);
-        if (n && $isListItemNode(n)) {
-          sel.insertText(parts[0]);
-          let cur: ListItemNode = n;
-          for (const part of parts.slice(1)) {
-            const ni = $createListItemNode();
-            if (part) ni.append($createTextNode(part));
-            cur.insertAfter(ni);
-            cur = ni;
-          }
-          const last = cur.getLastDescendant();
-          if ($isTextNode(last)) last.selectEnd();
-          return true;
-        }
-        // Absatz/Überschrift: jede Zeile ein eigener Absatz — sonst kleben
-        // Diktat-Zeilen ohne Leerzeile aneinander und wandern später als
-        // „Fortsetzung" unter den ersten Punkt.
-        const block = sel.anchor.getNode().getTopLevelElement();
-        if (!block || !$isElementNode(block)) return false;
-        sel.insertText(parts[0]);
-        let curBlock: ElementNode = block;
-        for (const part of parts.slice(1)) {
-          const p = $createParagraphNode();
-          if (part) p.append($createTextNode(part));
-          curBlock.insertAfter(p);
-          curBlock = p;
-        }
-        const tail = curBlock.getLastDescendant();
-        if ($isTextNode(tail)) tail.selectEnd();
-        else curBlock.selectEnd();
-        return true;
+        return insertMultilineText(payload);
       },
       COMMAND_PRIORITY_HIGH,
     );
