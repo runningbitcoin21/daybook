@@ -353,3 +353,28 @@ export function repairListLines(md: string): string {
   }
   return out.join('\n');
 }
+
+/** Hakenpunkte einer Notiz zählen. */
+export function countCheckboxes(md: string): { total: number; checked: number } {
+  let total = 0;
+  let checked = 0;
+  for (const line of md.split('\n')) {
+    const m = line.match(/^\s*[-*+]\s+\[([ xX])\]\s?/);
+    if (!m) continue;
+    total += 1;
+    if (m[1] !== ' ') checked += 1;
+  }
+  return { total, checked };
+}
+
+/** Alle Haken einer Notiz setzen oder entfernen. */
+export function setAllCheckboxes(md: string, checked: boolean): string {
+  return md
+    .split('\n')
+    .map((line) => {
+      const m = line.match(/^(\s*[-*+]\s+)\[([ xX])\]/);
+      if (!m) return line;
+      return `${m[1]}[${checked ? 'x' : ' '}]${line.slice(m[0].length)}`;
+    })
+    .join('\n');
+}

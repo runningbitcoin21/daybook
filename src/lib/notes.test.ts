@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allTags, cleanTags, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, repairListLines, splitHits, toMarkdown, toggleCheckbox } from './notes';
+import { allTags, cleanTags, countCheckboxes, inlineTags, noteFileName, parseMarkdownFile, parseSearch, parseStandardNotes, relDate, repairListLines, setAllCheckboxes, splitHits, toMarkdown, toggleCheckbox } from './notes';
 import { renderMarkdown } from './markdown';
 
 describe('Notizen: Tags', () => {
@@ -126,5 +126,17 @@ describe('repairListLines', () => {
   });
   it('nummerierte Liste zählt weiter', () => {
     expect(repairListLines('1. eins\nzwei\ndrei')).toBe('1. eins\n2. zwei\n3. drei');
+  });
+});
+
+describe('countCheckboxes / setAllCheckboxes', () => {
+  const md = '# Liste\n- [ ] a\n- [x] b\n  - [ ] c\n- kein Haken\n* [X] d';
+  it('zählt total/checked', () => {
+    expect(countCheckboxes(md)).toEqual({ total: 4, checked: 2 });
+    expect(countCheckboxes('nur Text')).toEqual({ total: 0, checked: 0 });
+  });
+  it('setzt alle und entfernt alle, Rest bleibt', () => {
+    expect(setAllCheckboxes(md, true)).toBe('# Liste\n- [x] a\n- [x] b\n  - [x] c\n- kein Haken\n* [x] d');
+    expect(setAllCheckboxes(setAllCheckboxes(md, true), false)).toBe('# Liste\n- [ ] a\n- [ ] b\n  - [ ] c\n- kein Haken\n* [ ] d');
   });
 });

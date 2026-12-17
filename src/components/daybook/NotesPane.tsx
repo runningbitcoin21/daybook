@@ -1,11 +1,11 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, Strikethrough, Trash2, Upload, X } from 'lucide-react';
+import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { allTags, cleanTag, cleanTags, inlineTags, parseSearch, periodCutoff, relDate, repairListLines, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
+import { allTags, cleanTag, cleanTags, countCheckboxes, inlineTags, parseSearch, periodCutoff, relDate, repairListLines, setAllCheckboxes, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { replaceTagInBody } from '@/lib/tagOps';
 import { ConfirmDialog, PromptDialog } from './PromptDialog';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
@@ -1358,6 +1358,36 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
 
   const canDelete = !note.createdBy || !accountId || note.createdBy === accountId;
 
+  // Checkliste: „Alle abhaken / Alle abwählen" + Fortschritt.
+  const checks = countCheckboxes(body);
+  const hasChecks = checks.total > 0;
+  const allChecked = hasChecks && checks.checked === checks.total;
+  function toggleAllChecks() {
+    const next = setAllCheckboxes(body, !allChecked);
+    if (next === body) return;
+    setBody(next);
+    setEditorKey((k) => k + 1);
+    void onUpdate(note.id, { body: next });
+  }
+  const checkAllRow = hasChecks ? (
+    <div className="flex items-center gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1.5 px-2.5 text-xs"
+        onClick={toggleAllChecks}
+        aria-label={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
+      >
+        {allChecked ? <SquareMinus className="size-3.5" aria-hidden="true" /> : <ListChecks className="size-3.5" aria-hidden="true" />}
+        {allChecked ? 'Alle abwählen' : 'Alle abhaken'}
+      </Button>
+      <span className="text-[11px] tabular-nums text-muted-foreground">
+        {checks.checked} von {checks.total} erledigt
+      </span>
+    </div>
+  ) : null;
+
   function chooseCalendar(value: string) {
     if (value === calendarId) return;
     const target = calendars.find((c) => c.id === value);
@@ -1527,6 +1557,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             </p>
           )}
           <TagPicker value={tags} onChange={handleTags} options={allTags} ariaLabel="Tags" />
+          {checkAllRow}
           <div className="relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60">
             <Suspense
               fallback={<div className="min-h-[50dvh] p-3 text-sm text-muted-foreground">Editor lädt …</div>}
@@ -1622,6 +1653,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               ))}
             </div>
           )}
+          {checkAllRow}
           {body.trim() ? (
             <div
               className="md-body text-sm"
