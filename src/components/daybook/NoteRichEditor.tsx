@@ -122,7 +122,13 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
       me.stopPropagation();
       editor.update(() => {
         const n = $getNearestNodeFromDOMNode(li);
-        if ($isListItemNode(n)) n.toggleChecked();
+        if (!$isListItemNode(n)) return;
+        n.toggleChecked();
+        // Schreibmarke an das Ende genau dieses Punktes legen — sonst bleibt
+        // die alte Auswahl (Listenanfang) stehen und der Cursor springt hoch.
+        const last = n.getLastDescendant();
+        if ($isTextNode(last)) last.selectEnd();
+        else n.selectEnd();
       });
     };
     return editor.registerRootListener((root, prev) => {
