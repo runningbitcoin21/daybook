@@ -35,6 +35,11 @@ export default function App() {
     // Version = Bundle-Hash des geladenen Skripts (stabil, prüfbar).
     const src = [...document.querySelectorAll('script[src]')].map((el) => (el as HTMLScriptElement).src).find((u) => u.includes('/assets/index-'));
     window.__daybookBuild = src?.match(/index-([A-Za-z0-9_-]+)\.js/)?.[1] ?? '';
+    // Notbremse: hängt der Speicher beim Start, trotzdem das Anmeldefeld zeigen
+    // (statt ewig „Lade …").
+    const failSafe = window.setTimeout(() => {
+      setPhase((p) => (p === 'loading' ? 'unlock' : p));
+    }, 4000);
     // Einmal angemeldet bleibt angemeldet: der Schlüssel liegt im Gerät.
     void (async () => {
       try {
@@ -74,6 +79,7 @@ export default function App() {
         setPhase('unlock');
       }
     })();
+    return () => window.clearTimeout(failSafe);
   }, []);
 
   useEffect(() => {

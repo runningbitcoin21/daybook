@@ -28,43 +28,91 @@ const memKey = (kind: string, id: string) => `${kind}\u0000${id}`;
 
 function openDb(attempt = 0): Promise<IDBDatabase> {
   if (handle) return handle;
-  handle = new Promise((resolve, reject) => {
-    const req = indexedDB.open(dbName(), VERSION);
-    // Wird die Datenbank anderswo gelöscht/aktualisiert, blockiert sonst alles.
-    req.onblocked = () => {
-      handle = null;
-      setTimeout(() => openDb(attempt + 1).then(resolve, reject), 250);
+  const name = dbName();
+  const p = new Promise<IDBDatabase>((resolve, reject) => {
+    let settled = false;
+    let req: IDBOpenDBRequest;
+    /** Öffnen hängt/blockiert (z. B. Löschen aus alter Sitzung): sofort mit
+     *  neuem Dateinamen weiterarbeiten — der Server hat alle Daten. */
+    const swerve = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      guard = undefined;
+      if (handle === p) handle = null;
+      if (attempt >= 3) {
+        reject(new Error('Speicher belegt'));
+        return;
+      }
+      try {
+        indexedDB.deleteDatabase(name);
+      } catch {
+        /* egal */
+      }
+      let next = `${CURRENT_DB}.${attempt + 1}`;
+      if (next === name) next = `${CURRENT_DB}.r${Date.now().toString(36)}${attempt}`;
+      if (localStorage.getItem(DB_KEY) !== next) localStorage.setItem(DB_KEY, next);
+      openDb(attempt + 1).then(resolve, reject);
     };
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    try {
+      req = indexedDB.open(name, VERSION);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    guard = setTimeout(swerve, 1500);
+    req.onblocked = () => swerve();
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('rows')) db.createObjectStore('rows', { keyPath: ['kind', 'id'] });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
     };
-    // Hängt das Öffnen (passiert nach einem Löschen im Browser), einmal
-    // aufräumen und neu versuchen.
-    const guard = setTimeout(() => {
-      if (attempt >= 2) return;
-      handle = null;
-      // Hängt der Speicher, unter neuem Namen weiterarbeiten (Server hat alles).
-      indexedDB.deleteDatabase(dbName());
-      localStorage.setItem(DB_KEY, `${CURRENT_DB}.${attempt + 1}`);
-      openDb(attempt + 1).then(resolve, reject);
-    }, 2000);
     req.onsuccess = () => {
+      if (settled) {
+        req.result.close();
+        return;
+      }
+      settled = true;
       clearTimeout(guard);
       const db = req.result;
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => {
+        db.close();
+        if (handle === p) handle = null;
+      };
       resolve(db);
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      if (handle === p) handle = null;
+      reject(req.error);
+    };
   });
-  return handle;
+  handle = p;
+  p.catch(() => {
+    if (handle === p) handle = null;
+  });
+  return p;
 }
 
 async function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const t = db.transaction(store, mode);
+    let t: IDBTransaction;
+    try {
+      t = db.transaction(store, mode);
+    } catch (err) {
+      // Verbindung wurde geschlossen (versionchange) → frisch öffnen.
+      handle = null;
+      if (err instanceof DOMException && err.name === 'InvalidStateError') {
+        tx(store, mode, run).then(resolve, reject);
+        return;
+      }
+      reject(err);
+      return;
+    }
     const req = run(t.objectStore(store));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
