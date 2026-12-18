@@ -385,3 +385,69 @@ export function newId(): string {
   }
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+// --- Habits / Ziele ---------------------------------------------------------
+export type HabitType = 'yes' | 'count' | 'quit';
+
+export interface HabitSchedule {
+  type: 'daily' | 'weekdays' | 'timesPerWeek';
+  /** 0 = Sonntag … 6 = Samstag (nur type=weekdays). */
+  days?: number[];
+  /** Soll-Erfüllungen pro Woche (nur type=timesPerWeek). */
+  times?: number;
+}
+
+export interface Habit {
+  id: string;
+  name: string;
+  question: string;
+  type: HabitType;
+  /** Zielmenge pro Tag für type=count (>= 1). */
+  target: number;
+  unit: string;
+  color: string;
+  schedule: HabitSchedule;
+  why: string;
+  createdAt: number;
+  updatedAt: number;
+  position: number;
+  archived: boolean;
+  calendarId: string | null;
+  createdBy: string;
+}
+
+/** Log eines Nutzers für einen Habit/Monat: entries[iso] = Menge | -1 Skip | -2 Rückfall. */
+export interface HabitLog {
+  id: string;
+  habitId: string;
+  month: string;
+  account: string;
+  entries: Record<string, number>;
+  updatedAt: number;
+}
+
+export interface GoalMilestone {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface Goal {
+  id: string;
+  title: string;
+  why: string;
+  /** Zielwert gesamt (bei verknüpftem Habit: Anzahl erfüllter Tage). */
+  target: number;
+  unit: string;
+  linkedHabitId: string | null;
+  start: string | null;
+  deadline: string | null;
+  /** Manueller Fortschritt, wenn weder Habit noch Milestones verknüpft sind. */
+  current: number;
+  milestones: GoalMilestone[];
+  createdAt: number;
+  updatedAt: number;
+  position: number;
+  calendarId: string | null;
+  createdBy: string;
+}

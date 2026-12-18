@@ -1,7 +1,7 @@
 // Lokale Datenbank (v4). Zwei Stores: `rows` (Kalender, Termine, Aufgaben)
 // und `meta` (Konto, Cursor, bestätigte Stände). Schlüssel ist `[kind, id]`.
 
-export type Kind = 'calendars' | 'events' | 'tasks' | 'keys' | 'contacts' | 'notes';
+export type Kind = 'calendars' | 'events' | 'tasks' | 'keys' | 'contacts' | 'notes' | 'habits' | 'habitLogs' | 'goals';
 
 export interface Row {
   kind: Kind;

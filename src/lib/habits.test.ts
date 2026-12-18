@@ -1,0 +1,143 @@
+import { describe, it, expect } from 'vitest';
+import type { Goal, Habit, HabitLog } from './types';
+import {
+  SKIP, RELAPSE, completion, dayState, entriesOf, goalProgress, heatmap, habitStats,
+  isScheduledOn, kpis, streakOf, weekdayRates, weekStrip, compareMembers, scheduleLabel,
+} from './habits';
+
+function habit(over: Partial<Habit> = {}): Habit {
+  return {
+    id: 'h1', name: 'Sport', question: '', type: 'yes', target: 1, unit: '', color: 'gruen',
+    schedule: { type: 'daily' }, why: '', createdAt: Date.UTC(2026, 11, 1), updatedAt: 0, position: 0,
+    archived: false, calendarId: null, createdBy: 'acc1', ...over,
+  };
+}
+
+function log(habitId: string, account: string, entries: Record<string, number>): HabitLog {
+  return { id: `${habitId}:${account}:m`, habitId, month: '2026-12', account, entries, updatedAt: 0 };
+}
+
+const today = '2026-12-18';
+
+describe('habits: schedule + streak', () => {
+  it('daily: Streak, Best, Skip und heute-offen', () => {
+    const entries = { '2026-12-14': 1, '2026-12-15': SKIP, '2026-12-16': 1, '2026-12-17': 1 };
+    expect(streakOf(habit(), entries, today)).toEqual({ current: 3, best: 3 });
+    expect(streakOf(habit(), { ...entries, '2026-12-18': 1 }, today)).toEqual({ current: 4, best: 4 });
+    // verpasster Tag bricht, ältere Serie bleibt als best
+    const e2 = { '2026-12-10': 1, '2026-12-11': 1, '2026-12-12': 1, '2026-12-17': 1 };
+    expect(streakOf(habit(), e2, today)).toEqual({ current: 1, best: 3 });
+  });
+  it('Wochentage: nur geplante Tage zählen', () => {
+    const h = habit({ schedule: { type: 'weekdays', days: [1, 3, 5] } });
+    // 2026-12-18 ist Freitag(5); 16 Mi(3), 14 Mo(1), 11 Fr(5)
+    const entries = { '2026-12-14': 1, '2026-12-16': 1, '2026-12-18': 1 };
+    expect(isScheduledOn(h, '2026-12-17')).toBe(false);
+    expect(streakOf(h, entries, today)).toEqual({ current: 3, best: 3 });
+    expect(scheduleLabel(h)).toBe('Mo Mi Fr');
+  });
+  it('timesPerWeek: Wochenziel', () => {
+    const h = habit({ schedule: { type: 'timesPerWeek', times: 3 } });
+    const entries = { '2026-12-01': 1, '2026-12-02': 1, '2026-12-04': 1, '2026-12-08': 1, '2026-12-09': 1, '2026-12-11': 1, '2026-12-15': 1 };
+    const st = streakOf(h, entries, today);
+    expect(st.best).toBe(2);
+    expect(st.current).toBe(2);
+    expect(scheduleLabel(h)).toBe('3× pro Woche');
+  });
+  it('count: Zielmenge + Teilerfüllung', () => {
+    const h = habit({ type: 'count', target: 8, unit: 'Gläser' });
+    const entries = { '2026-12-17': 8, '2026-12-18': 5 };
+    expect(streakOf(h, entries, today).current).toBe(1);
+    expect(dayState(h, entries, '2026-12-18')).toBe('partial');
+    expect(dayState(h, { ...entries, '2026-12-18': 8 }, '2026-12-18')).toBe('done');
+    const st = habitStats(h, { ...entries, '2026-12-18': 8 }, today);
+    expect(st.valueToday).toBe(8);
+    expect(st.doneToday).toBe(true);
+    expect(st.dueToday).toBe(false);
+  });
+  it('quit: Rückfall bricht Serie', () => {
+    const h = habit({ type: 'quit' });
+    const entries = { '2026-12-01': 1, '2026-12-02': 1, '2026-12-03': 1, '2026-12-15': 1, '2026-12-16': RELAPSE, '2026-12-17': 1, '2026-12-18': 1 };
+    const st = streakOf(h, entries, today);
+    expect(st.current).toBe(2);
+    expect(st.best).toBe(3);
+  });
+});
+
+describe('habits: stats + dashboard', () => {
+  it('completion Quoten + weekStrip', () => {
+    const h = habit();
+    const entries = { '2026-12-14': 1, '2026-12-15': 1, '2026-12-16': 1 };
+    const c = completion(h, entries, '2026-12-14', '2026-12-18');
+    expect(c).toEqual({ done: 3, due: 5, ratio: 3 / 5 });
+    expect(weekStrip(h, entries, today, 1).map((d) => d.state)).toEqual(['done', 'done', 'done', 'miss', 'planned', 'future', 'future']);
+  });
+  it('kpis: heute, Woche vs Vorwoche, perfect days', () => {
+    const h1 = habit();
+    const h2 = habit({ id: 'h2', name: 'Lesen' });
+    const map: Record<string, Record<string, number>> = {
+      h1: { '2026-12-17': 1, '2026-12-18': 1, '2026-12-10': 1 },
+      h2: { '2026-12-17': 1, '2026-12-10': 1 },
+    };
+    const k = kpis([h1, h2], (id) => map[id] ?? {}, today, 1);
+    expect(k.todayDone).toBe(1);
+    expect(k.todayDue).toBe(2);
+    expect(k.bestStreak).toBe(2);
+    expect(k.perfectDays).toBeGreaterThanOrEqual(1);
+    expect(k.weekRatio).toBeGreaterThan(0);
+    expect(k.prevWeekRatio).toBeGreaterThan(0);
+    expect(k.weekDelta).toBeGreaterThan(0);
+  });
+  it('heatmap + weekdayRates', () => {
+    const h = habit();
+    const entries = { '2026-12-17': 1, '2026-12-18': 1 };
+    const cells = heatmap([h], () => entries, today, 4, 1);
+    expect(cells.length).toBe(28);
+    const t = cells.find((c) => c.iso === '2026-12-18')!;
+    expect(t).toMatchObject({ done: 1, due: 1, ratio: 1, future: false });
+    expect(cells[cells.length - 1].future).toBe(true);
+    const wr = weekdayRates([h], () => entries, today, 2);
+    expect(wr.length).toBe(7);
+    expect(wr[5].due).toBeGreaterThan(0); // Freitag
+  });
+  it('compareMembers sortiert nach Quote', () => {
+    const h = habit();
+    const logs = [
+      log('h1', 'acc1', { '2026-12-17': 1, '2026-12-18': 1 }),
+      log('h1', 'acc2', { '2026-12-14': 1, '2026-12-15': 1, '2026-12-16': 1, '2026-12-17': 1, '2026-12-18': 1 }),
+    ];
+    const rows = compareMembers(h, logs, today);
+    expect(rows.map((r) => r.account)).toEqual(['acc2', 'acc1']);
+    expect(rows[0].streak).toBe(5);
+    expect(entriesOf(logs, 'h1', 'acc1')['2026-12-18']).toBe(1);
+  });
+});
+
+describe('goals', () => {
+  it('Habit-Ziel: Fortschritt aus Logs + Tempo', () => {
+    const h = habit();
+    const g: Goal = {
+      id: 'g1', title: '20× Sport', why: '', target: 20, unit: '×', linkedHabitId: 'h1',
+      start: '2026-12-01', deadline: '2026-12-31', current: 0, milestones: [], createdAt: 0, updatedAt: 0, position: 0, calendarId: null, createdBy: 'acc1',
+    };
+    const logs = [log('h1', 'acc1', { '2026-12-01': 1, '2026-12-02': 1, '2026-12-03': 1, '2026-12-04': 1, '2026-12-18': 1 })];
+    const p = goalProgress(g, [h], logs, 'acc1', today);
+    expect(p.current).toBe(5);
+    expect(p.target).toBe(20);
+    expect(p.pct).toBe(25);
+    expect(p.auto).toBe(true);
+    expect(p.onTrack).toBe(false);
+    expect(p.expected).toBe(12);
+  });
+  it('Milestones + manuell', () => {
+    const g: Goal = {
+      id: 'g2', title: 'Buch', why: '', target: 0, unit: '', linkedHabitId: null, start: null, deadline: null, current: 0,
+      milestones: [{ id: 'm1', title: 'Kapitel 1', done: true }, { id: 'm2', title: 'Kapitel 2', done: false }],
+      createdAt: 0, updatedAt: 0, position: 0, calendarId: null, createdBy: 'acc1',
+    };
+    const p = goalProgress(g, [], [], 'acc1', today);
+    expect(p).toMatchObject({ current: 1, target: 2, pct: 50, onTrack: null });
+    const manual: Goal = { ...g, milestones: [], target: 10, current: 4 };
+    expect(goalProgress(manual, [], [], 'acc1', today).pct).toBe(40);
+  });
+});

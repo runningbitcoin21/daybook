@@ -8,7 +8,7 @@ import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
 import { nextPosition } from '@/lib/tasks';
 import { buildCalendar } from '@/lib/calendar';
 import { draftFromManualEvent } from '@/lib/event-draft';
-import type { Calendar, CalEvent, Contact, EventOverride, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
+import type { Calendar, CalEvent, Contact, EventOverride, Goal, GoalMilestone, Habit, HabitLog, HabitSchedule, HabitType, IcsSource, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
 import type { Identity } from '@/lib/crypto';
 import { importIcs as importRows } from '@/lib/icsImport';
 import { todayISO } from '@/lib/date';
@@ -17,6 +17,7 @@ import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
 import { allTags, cleanTags, inlineTags, toggleCheckbox, type Note, type NoteDraft, repairListLines } from '@/lib/notes';
 import { hasTagInBody, replaceTagInBody } from '@/lib/tagOps';
+import { monthKeyOf } from '@/lib/habits';
 
 export interface CalendarDraftShape {
   name: string;
@@ -26,6 +27,32 @@ export interface CalendarDraftShape {
 const VISIBLE = 'ui:visible';
 const TRASH_KEY = 'notes:trash';
 const TRASH_TTL = 7 * 24 * 3600 * 1000;
+
+export interface HabitDraft {
+  name: string;
+  question?: string;
+  type: HabitType;
+  target: number;
+  unit?: string;
+  color: string;
+  schedule: HabitSchedule;
+  why?: string;
+  archived?: boolean;
+  calendarId?: string | null;
+}
+
+export interface GoalDraft {
+  title: string;
+  why?: string;
+  target: number;
+  unit?: string;
+  linkedHabitId?: string | null;
+  start?: string | null;
+  deadline?: string | null;
+  current?: number;
+  milestones?: GoalMilestone[];
+  calendarId?: string | null;
+}
 
 export interface NoteTrashItem {
   id: string;
@@ -273,6 +300,76 @@ export function useDaybookState(identity: Identity | null) {
           archived: Boolean(r.data.archived),
         }))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
+    [rows],
+  );
+
+  const habits: Habit[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'habits')
+        .map((r) => ({
+          id: r.id,
+          name: String(r.data.name ?? ''),
+          question: String(r.data.question ?? ''),
+          type: (r.data.type as HabitType | undefined) ?? 'yes',
+          target: Number(r.data.target ?? 1) || 1,
+          unit: String(r.data.unit ?? ''),
+          color: String(r.data.color ?? 'gruen'),
+          schedule: (r.data.schedule as HabitSchedule | undefined) ?? { type: 'daily' },
+          why: String(r.data.why ?? ''),
+          createdAt: Number(r.data.createdAt ?? r.updatedAt),
+          updatedAt: r.updatedAt,
+          position: Number(r.data.position ?? 0),
+          archived: Boolean(r.data.archived),
+          calendarId: (r.data.calendarId as string | null) ?? (r.ref || null),
+          createdBy: String(r.data.createdBy ?? ''),
+        }))
+        .sort((a, b) => a.position - b.position || a.createdAt - b.createdAt),
+    [rows],
+  );
+
+  const habitLogs: HabitLog[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'habitLogs')
+        .map((r) => {
+          const raw = (r.data.entries as Record<string, unknown> | undefined) ?? {};
+          const entries: Record<string, number> = {};
+          for (const [k, v] of Object.entries(raw)) if (typeof v === 'number') entries[k] = v;
+          return {
+            id: r.id,
+            habitId: String(r.data.habitId ?? ''),
+            month: String(r.data.month ?? ''),
+            account: String(r.data.account ?? ''),
+            entries,
+            updatedAt: r.updatedAt,
+          };
+        }),
+    [rows],
+  );
+
+  const goals: Goal[] = useMemo(
+    () =>
+      rows
+        .filter((r) => r.kind === 'goals')
+        .map((r) => ({
+          id: r.id,
+          title: String(r.data.title ?? ''),
+          why: String(r.data.why ?? ''),
+          target: Number(r.data.target ?? 0) || 0,
+          unit: String(r.data.unit ?? ''),
+          linkedHabitId: (r.data.linkedHabitId as string | null) ?? null,
+          start: (r.data.start as string | null) ?? null,
+          deadline: (r.data.deadline as string | null) ?? null,
+          current: Number(r.data.current ?? 0) || 0,
+          milestones: Array.isArray(r.data.milestones) ? (r.data.milestones as GoalMilestone[]) : [],
+          createdAt: Number(r.data.createdAt ?? r.updatedAt),
+          updatedAt: r.updatedAt,
+          position: Number(r.data.position ?? 0),
+          calendarId: (r.data.calendarId as string | null) ?? (r.ref || null),
+          createdBy: String(r.data.createdBy ?? ''),
+        }))
+        .sort((a, b) => a.position - b.position || a.createdAt - b.createdAt),
     [rows],
   );
 
@@ -984,6 +1081,188 @@ export function useDaybookState(identity: Identity | null) {
   void draftFromManualEvent;
   void overridesType;
 
+  // --- Habits / Ziele -------------------------------------------------------
+  async function putHabit(id: string, draft: HabitDraft, existing?: Row) {
+    const now = Date.now();
+    const calendarId = draft.calendarId !== undefined ? (draft.calendarId || null) : existing ? ((existing.data.calendarId as string | null) ?? null) : null;
+    const ref = calendarId ?? '';
+    const data = {
+      ...(existing?.data ?? {}),
+      name: draft.name.trim(),
+      question: (draft.question ?? '').trim(),
+      type: draft.type,
+      target: Math.max(1, Math.round(draft.target || 1)),
+      unit: (draft.unit ?? '').trim(),
+      color: draft.color,
+      schedule: draft.schedule,
+      why: (draft.why ?? '').trim(),
+      archived: draft.archived ?? Boolean(existing?.data.archived),
+      createdAt: existing ? existing.data.createdAt : now,
+      calendarId,
+      createdBy: existing ? existing.data.createdBy : identity?.accountId || '',
+      position: existing ? existing.data.position : Math.max(-1, ...habits.map((h) => h.position)) + 1,
+    };
+    await db.putRow({ kind: 'habits', id, ref, updatedAt: now, data });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  async function addHabit(draft: HabitDraft): Promise<string> {
+    const id = crypto.randomUUID();
+    await putHabit(id, draft);
+    return id;
+  }
+
+  async function updateHabit(id: string, draft: Partial<HabitDraft>) {
+    const row = await freshRow('habits', id);
+    if (!row) return;
+    const cur: HabitDraft = {
+      name: String(row.data.name ?? ''),
+      question: String(row.data.question ?? ''),
+      type: (row.data.type as HabitType | undefined) ?? 'yes',
+      target: Number(row.data.target ?? 1) || 1,
+      unit: String(row.data.unit ?? ''),
+      color: String(row.data.color ?? 'gruen'),
+      schedule: (row.data.schedule as HabitSchedule | undefined) ?? { type: 'daily' },
+      why: String(row.data.why ?? ''),
+      archived: Boolean(row.data.archived),
+      calendarId: (row.data.calendarId as string | null) ?? null,
+    };
+    const merged: HabitDraft = { ...cur, ...draft };
+    const oldRef = row.ref || '';
+    const newRef = (merged.calendarId || '') as string;
+    if (oldRef && oldRef !== newRef) {
+      // Wie bei Notizen: Umzug aus einem Kalender = neue Zeile + Grabstein,
+      // sonst behalten alte Mitglieder die Kopie für immer.
+      const newId = crypto.randomUUID();
+      await putHabit(newId, { ...merged, calendarId: merged.calendarId || null }, row);
+      await sync.queueTombstone('habits', id, oldRef);
+      await db.deleteRow('habits', id);
+      await refresh();
+      if (identity) void sync.round(identity);
+      return;
+    }
+    await putHabit(id, merged, row);
+    // Privat → Kalender: bestehende Monatslogs mit umziehen, damit der
+    // Verlauf beim Teilen nicht nur auf dem eigenen Gerät liegt.
+    if (!oldRef && newRef) {
+      for (const lg of (await db.allRows('habitLogs')).filter((r) => String(r.data.habitId ?? '') === id)) {
+        await db.putRow({ ...lg, ref: newRef, updatedAt: Date.now() });
+      }
+      if (identity) void sync.round(identity);
+    }
+  }
+
+  async function removeHabit(id: string) {
+    const row = await freshRow('habits', id);
+    if (!row) return;
+    await sync.queueTombstone('habits', id, row.ref);
+    await db.deleteRow('habits', id);
+    for (const lg of (await db.allRows('habitLogs')).filter((r) => String(r.data.habitId ?? '') === id)) {
+      await sync.queueTombstone('habitLogs', lg.id, lg.ref);
+      await db.deleteRow('habitLogs', lg.id);
+    }
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  /** Tageswert setzen (null = Eintrag entfernen; -1 Skip; -2 Rückfall). */
+  async function setHabitDay(habitId: string, iso: string, value: number | null) {
+    if (!identity) return;
+    const hrow = await freshRow('habits', habitId);
+    if (!hrow) return;
+    const account = identity.accountId;
+    const month = monthKeyOf(iso);
+    const id = `${habitId}:${month}:${account.slice(0, 8)}`;
+    const ref = hrow.ref || '';
+    const existing = await db.getRow('habitLogs', id);
+    const entries: Record<string, number> = { ...(((existing?.data.entries as Record<string, number> | undefined) ?? {})) };
+    if (value === null || value === 0) delete entries[iso];
+    else entries[iso] = value;
+    const now = Date.now();
+    // Auch leere Monatslogs als Zeile behalten: Löschen + sofort neu Abhaken
+    // kollidierte sonst mit dem noch unbestätigten Grabstein derselben id.
+    await db.putRow({
+      kind: 'habitLogs',
+      id,
+      ref,
+      updatedAt: now,
+      data: { habitId, month, account, entries },
+    });
+    await refresh();
+    void sync.round(identity);
+  }
+
+  async function putGoal(id: string, draft: GoalDraft, existing?: Row) {
+    const now = Date.now();
+    const calendarId = draft.calendarId !== undefined ? (draft.calendarId || null) : existing ? ((existing.data.calendarId as string | null) ?? null) : null;
+    const ref = calendarId ?? '';
+    const data = {
+      ...(existing?.data ?? {}),
+      title: draft.title.trim(),
+      why: (draft.why ?? '').trim(),
+      target: Math.max(0, Math.round(draft.target || 0)),
+      unit: (draft.unit ?? '').trim(),
+      linkedHabitId: draft.linkedHabitId || null,
+      start: draft.start || null,
+      deadline: draft.deadline || null,
+      current: Math.max(0, draft.current ?? 0),
+      milestones: (draft.milestones ?? []).map((m) => ({ id: m.id, title: m.title, done: Boolean(m.done) })),
+      createdAt: existing ? existing.data.createdAt : now,
+      calendarId,
+      createdBy: existing ? existing.data.createdBy : identity?.accountId || '',
+      position: existing ? existing.data.position : Math.max(-1, ...goals.map((g) => g.position)) + 1,
+    };
+    await db.putRow({ kind: 'goals', id, ref, updatedAt: now, data });
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
+  async function addGoal(draft: GoalDraft): Promise<string> {
+    const id = crypto.randomUUID();
+    await putGoal(id, draft);
+    return id;
+  }
+
+  async function updateGoal(id: string, draft: Partial<GoalDraft>) {
+    const row = await freshRow('goals', id);
+    if (!row) return;
+    const cur: GoalDraft = {
+      title: String(row.data.title ?? ''),
+      why: String(row.data.why ?? ''),
+      target: Number(row.data.target ?? 0) || 0,
+      unit: String(row.data.unit ?? ''),
+      linkedHabitId: (row.data.linkedHabitId as string | null) ?? null,
+      start: (row.data.start as string | null) ?? null,
+      deadline: (row.data.deadline as string | null) ?? null,
+      current: Number(row.data.current ?? 0) || 0,
+      milestones: Array.isArray(row.data.milestones) ? (row.data.milestones as GoalMilestone[]) : [],
+      calendarId: (row.data.calendarId as string | null) ?? null,
+    };
+    const merged: GoalDraft = { ...cur, ...draft };
+    const oldRef = row.ref || '';
+    const newRef = (merged.calendarId || '') as string;
+    if (oldRef && oldRef !== newRef) {
+      const newId = crypto.randomUUID();
+      await putGoal(newId, { ...merged, calendarId: merged.calendarId || null }, row);
+      await sync.queueTombstone('goals', id, oldRef);
+      await db.deleteRow('goals', id);
+      await refresh();
+      if (identity) void sync.round(identity);
+      return;
+    }
+    await putGoal(id, merged, row);
+  }
+
+  async function removeGoal(id: string) {
+    const row = await freshRow('goals', id);
+    if (!row) return;
+    await sync.queueTombstone('goals', id, row.ref);
+    await db.deleteRow('goals', id);
+    await refresh();
+    if (identity) void sync.round(identity);
+  }
+
   return {
     ready: true,
     accountId: identity?.accountId ?? '',
@@ -996,6 +1275,16 @@ export function useDaybookState(identity: Identity | null) {
     tasks,
     contacts,
     notes,
+    habits,
+    habitLogs,
+    goals,
+    addHabit,
+    updateHabit,
+    removeHabit,
+    setHabitDay,
+    addGoal,
+    updateGoal,
+    removeGoal,
     tagPool,
     noteTrash,
     restoreTrashedNote,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote } from 'lucide-react';
+import { CalendarDays, Flame, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -25,6 +25,7 @@ import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
+import { HabitPanel } from '@/components/daybook/HabitPanel';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { DaybookState } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
@@ -50,7 +51,7 @@ interface DialogDraft {
 }
 
 /** The real areas of the app — sidebar nav and mobile tabs switch between them. */
-type Pane = 'calendar' | 'tasks' | 'notes' | 'contacts' | 'settings';
+type Pane = 'calendar' | 'tasks' | 'notes' | 'contacts' | 'habits' | 'settings';
 type CalendarView = 'week' | 'month';
 
 const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
@@ -58,6 +59,7 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
   { key: 'notes', label: 'Notizen', icon: StickyNote },
   { key: 'contacts', label: 'Kontakte', icon: Users },
+  { key: 'habits', label: 'Habits', icon: Flame },
 ];
 
 // "Woche" is the day-anchored view (7-day strip, Heute/Morgen sections, KW);
@@ -774,6 +776,29 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onAdd={(name, account) => void daybook.addContact(name, account)}
                   onRemove={(id) => void daybook.removeContact(id)}
                   onRename={(id, name) => void daybook.renameContact(id, name)}
+                />
+              </div>
+
+              <div
+                id="pane-habits"
+                className={cn('min-w-0', activePane === 'habits' ? 'block' : 'hidden')}
+              >
+                <HabitPanel
+                  habits={daybook.habits}
+                  habitLogs={daybook.habitLogs}
+                  goals={daybook.goals}
+                  calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name, shared: c.shared }))}
+                  contacts={daybook.contacts.filter((c) => c.account).map((c) => ({ name: c.name, account: c.account }))}
+                  accountId={daybook.accountId}
+                  today={today}
+                  weekStartsOn={weekStartsOn}
+                  onAddHabit={daybook.addHabit}
+                  onUpdateHabit={daybook.updateHabit}
+                  onRemoveHabit={daybook.removeHabit}
+                  onSetHabitDay={daybook.setHabitDay}
+                  onAddGoal={daybook.addGoal}
+                  onUpdateGoal={daybook.updateGoal}
+                  onRemoveGoal={daybook.removeGoal}
                 />
               </div>
 

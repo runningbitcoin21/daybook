@@ -322,9 +322,11 @@ export async function round(identity: Identity): Promise<RoundResult> {
       lastRev = change.rev ?? lastRev;
       continue;
     }
-    const key = change.stream === 'contacts' || (change.stream === 'notes' && !change.ref) || (change.stream === 'tasks' && !change.ref)
-      ? identity.master
-      : await memoKey(change.ref || change.id);
+    const masterStream =
+      change.stream === 'contacts' ||
+      ((change.stream === 'notes' || change.stream === 'habits' || change.stream === 'goals' || change.stream === 'habitLogs') && !change.ref) ||
+      (change.stream === 'tasks' && !change.ref);
+    const key = masterStream ? identity.master : await memoKey(change.ref || change.id);
     if (!key) {
       lastRev = change.rev ?? lastRev;
       continue;
@@ -377,8 +379,8 @@ export async function round(identity: Identity): Promise<RoundResult> {
       row.kind === 'events' ||
       row.kind === 'calendars' ||
       (row.kind === 'tasks' && Boolean(row.ref)) ||
-      // Notiz in einem Kalender: dessen Schlüssel, sonst Masterschlüssel (privat).
-      (row.kind === 'notes' && Boolean(row.ref));
+      // Notiz/Habit/Ziel/Log in einem Kalender: dessen Schlüssel, sonst Master (privat).
+      ((row.kind === 'notes' || row.kind === 'habits' || row.kind === 'goals' || row.kind === 'habitLogs') && Boolean(row.ref));
     const key = withCalendarKey
       ? await getKey(identity, row.kind === 'calendars' ? row.id : row.ref)
       : identity.master;

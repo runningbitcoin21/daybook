@@ -70,6 +70,18 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^(\d+) offen · (\d+) heute fällig$/, (_, a, b) => `${a} open · ${b} due today`],
   [/^Heute nichts fällig · (\d+) irgendwann$/, (_, n) => `Nothing due today · ${n} someday`],
   [/^(\d+) (Gerät|Geräte)$/, (_, n) => `${n} ${n === '1' ? 'device' : 'devices'}`],
+  [/^([+-]?\d+)% vs\. Vorwoche$/, (_, n) => `${n}% vs. last week`],
+  [/^noch (\d+) offen$/, (_, n) => `${n} left`],
+  [/^(\d+) beste Streak$/, (_, n) => `${n} best streak`],
+  [/^Stärke (\d+)$/, (_, n) => `Strength ${n}`],
+  [/^im Rückstand \(Soll (\d+)\)$/, (_, n) => `behind (target ${n})`],
+  [/^Aktionen für (.+)$/, (_, name) => `Actions for ${name}`],
+  [/^Ziel bearbeiten: (.+)$/, (_, name) => `Edit goal: ${name}`],
+  [/^Ziel löschen: (.+)$/, (_, name) => `Delete goal: ${name}`],
+  [/^Meilenstein entfernen: (.+)$/, (_, name) => `Remove milestone: ${name}`],
+  [/^(\d+) Mal pro Woche$/, (_, n) => `${n}× per week`],
+  [/^Geteilt in „(.+)" — alle Mitglieder sehen es und ihr vergleicht euch im Dashboard\.$/, (_, name) => `Shared in “${name}” — all members see it and you compare on the dashboard.`],
+  [/^Privat in „(.+)" — sichtbar nur für dich\.$/, (_, name) => `Private in “${name}” — visible only to you.`],
   [/^Fällig: (.+)$/, (_, d) => `Due: ${d}`],
 ];
 
