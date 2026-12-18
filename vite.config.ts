@@ -6,6 +6,9 @@ import { defineConfig } from "vitest/config";
 
 // https://vitejs.dev/config/
 export default defineConfig(() => ({
+  // Alte gehashte Assets NICHT wegräumen: gecachtes index.html (Browser/SW/
+  // Proxy) zeigt sonst nach einem Deploy auf eine 404-CSS → ungestylte Seite.
+  build: { emptyOutDir: false },
   server: {
     host: "::",
     port: 8080,
