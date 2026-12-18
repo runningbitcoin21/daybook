@@ -93,8 +93,13 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
       const r = li.getBoundingClientRect();
       return e.clientX >= r.left - 4 && e.clientX <= r.left + 26 ? li : null;
     };
+    let downFocused = false;
     const onDown = (e: Event) => {
-      if (boxLi(e as MouseEvent)) e.preventDefault();
+      const li = boxLi(e as MouseEvent);
+      if (!li) return;
+      // Vor dem Default-Fokus des Browsers festhalten, ob wir schon im Feld waren.
+      downFocused = !!editor.getRootElement()?.contains(document.activeElement);
+      e.preventDefault();
     };
     const onClick = (e: Event) => {
       const me = e as MouseEvent;
@@ -104,16 +109,33 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
       me.stopPropagation();
       // Nur den Haken kippen — Auswahl/Cursor bleiben exakt stehen, damit
       // weder Schreibmarke noch Scrollposition springen.
-      const sel = editor.getEditorState().read(() => {
-        const s = $getSelection();
-        return $isRangeSelection(s) ? s.clone() : null;
-      });
-      editor.update(() => {
-        const n = $getNearestNodeFromDOMNode(li);
-        if (!$isListItemNode(n)) return;
-        n.toggleChecked();
-        if (sel) $setSelection(sel);
-      });
+      const root = editor.getRootElement();
+      // Fallback (Tastatur/Programm-Click ohne pointerdown): aktueller Fokus.
+      const wasFocused = downFocused || (!!root && root.contains(document.activeElement));
+      const sel = wasFocused
+        ? editor.getEditorState().read(() => {
+            const s = $getSelection();
+            return $isRangeSelection(s) ? s.clone() : null;
+          })
+        : null;
+      editor.update(
+        () => {
+          const n = $getNearestNodeFromDOMNode(li);
+          if (!$isListItemNode(n)) return;
+          n.toggleChecked();
+          // Nur wenn schon im Editor getippt wurde: alte Auswahl wiederherstellen
+          // (verhindert Cursor-Sprung). Ohne Fokus nichts anfassen — sonst zieht
+          // die Selection-Wiederherstellung den Fokus ins Feld.
+          if (wasFocused && sel) $setSelection(sel);
+        },
+        // synchron anwenden, damit das Blur unten nicht vom Reconciliation-
+        // Fokus überholt wird
+        { discrete: true },
+      );
+      if (!downFocused && root && root.contains(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur();
+      }
+      downFocused = false;
     };
     return editor.registerRootListener((root, prev) => {
       for (const type of ['pointerdown', 'mousedown']) {
