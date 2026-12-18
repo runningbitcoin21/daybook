@@ -67,6 +67,16 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
 const VIEW_LABELS: Record<CalendarView, string> = { week: 'Woche', month: 'Monat' };
 const VIEW_ORDER: CalendarView[] = ['week', 'month'];
 
+function readLastPane(): Pane {
+  try {
+    const p = localStorage.getItem('daybook4:lastPane');
+    if (p && p !== 'settings' && NAV_ITEMS.some((i) => i.key === p)) return p as Pane;
+  } catch {
+    /* egal */
+  }
+  return 'calendar';
+}
+
 const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; onLogout: () => void; onClearDevice: () => void }) => {
   const { toast } = useToast();
   const [showCompleted, setShowCompleted] = useState(
@@ -110,10 +120,30 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   }, [deletedItem, dismissDeleted]);
   const [selectedDay, setSelectedDay] = useState(today);
   const [miniMonth, setMiniMonth] = useState(() => monthOf(today));
-  const [view, setView] = useState<CalendarView>('week');
+  const [view, setViewState] = useState<CalendarView>(() =>
+    localStorage.getItem('daybook4:calView') === 'month' ? 'month' : 'week',
+  );
+  const setView = (v: CalendarView) => {
+    try {
+      localStorage.setItem('daybook4:calView', v);
+    } catch {
+      /* egal */
+    }
+    setViewState(v);
+  };
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
-  const [activePane, setActivePane] = useState<Pane>('calendar');
-  const lastPaneRef = useRef<Pane>('calendar');
+  const [activePane, setActivePane] = useState<Pane>(readLastPane);
+  const lastPaneRef = useRef<Pane>(readLastPane());
+  // Zuletzt geöffneten Bereich merken — Start landet dort wieder.
+  useEffect(() => {
+    if (activePane === 'settings') return;
+    lastPaneRef.current = activePane;
+    try {
+      localStorage.setItem('daybook4:lastPane', activePane);
+    } catch {
+      /* egal */
+    }
+  }, [activePane]);
   const selectPaneWithMemory = (pane: Pane) => {
     if (pane !== 'settings') lastPaneRef.current = pane;
     selectPane(pane);

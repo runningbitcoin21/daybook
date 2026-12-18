@@ -191,8 +191,26 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     () => calendars.map((c) => ({ ...c, shared: c.shared || sharedIds.includes(c.id) })),
     [calendars, sharedIds],
   );
-  const [openId, setOpenId] = useState<string | null>(null);
-  const openIdRef = useRef<string | null>(null);
+  // Zuletzt geöffnete Notiz merken: App-Start landet wieder im Editor.
+  const [openId, setOpenId] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem('daybook4:lastNote');
+      if (!saved) return null;
+      window.history.replaceState(null, '');
+      return saved;
+    } catch {
+      return null;
+    }
+  });
+  const openIdRef = useRef<string | null>(openId);
+  const rememberNote = (id: string | null) => {
+    try {
+      if (id) localStorage.setItem('daybook4:lastNote', id);
+      else localStorage.removeItem('daybook4:lastNote');
+    } catch {
+      /* egal */
+    }
+  };
   const listScrollRef = useRef(0);
   const [undo, setUndo] = useState<{ id: string; title: string } | null>(null);
   const undoTimer = useRef<number | null>(null);
@@ -260,6 +278,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     listScrollRef.current = document.querySelector('main')?.scrollTop ?? 0;
     setOpenId(id);
     openIdRef.current = id;
+    rememberNote(id);
     window.history.pushState({ daybookNote: id }, '');
   }
 
@@ -270,6 +289,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
     else {
       openIdRef.current = null;
       setOpenId(null);
+      rememberNote(null);
     }
   }
 
@@ -278,6 +298,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       if (openIdRef.current) {
         openIdRef.current = null;
         setOpenId(null);
+        rememberNote(null);
       }
     };
     window.addEventListener('popstate', onPop);
@@ -299,6 +320,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
       if (!notesRef.current.some((n) => n.id === openId)) {
         openIdRef.current = null;
         setOpenId(null);
+        rememberNote(null);
       }
     }, 1200);
     return () => window.clearTimeout(t);
@@ -409,6 +431,7 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
         onReplaced={(id) => {
           openIdRef.current = id;
           setOpenId(id);
+          rememberNote(id);
           const st = window.history.state as { daybookNote?: string } | null;
           if (st && st.daybookNote) window.history.replaceState({ daybookNote: id }, '');
         }}
