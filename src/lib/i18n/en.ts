@@ -505,6 +505,12 @@ const en: Record<string, string> = {
   "Startdatum leer = heute; Zieltermin leer = kein Tempo-Check.": "Start date empty = today; deadline empty = no pace check.",
   "Ziel-Titel": "Goal title",
   "Diese Woche": "This week",
+  "Wochen-Duell": "Week duel",
+  "Zusammen diese Woche": "Together this week",
+  "davon": "of which",
+  "Sobald jemand mitschreibt, erscheint die zweite Kurve hier.": "As soon as someone else logs, their curve appears here.",
+  "Tage": "days",
+  "jetzt": "now",
 };
 
 export default en;

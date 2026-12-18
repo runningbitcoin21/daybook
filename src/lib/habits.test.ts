@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Goal, Habit, HabitLog } from './types';
 import {
   SKIP, RELAPSE, completion, dayState, entriesOf, goalProgress, heatmap, habitStats,
-  isScheduledOn, kpis, streakOf, weekdayRates, weekStrip, compareMembers, scheduleLabel,
+  isScheduledOn, kpis, streakOf, weekdayRates, weekStrip, compareMembers, compareBoard, scheduleLabel,
 } from './habits';
 
 function habit(over: Partial<Habit> = {}): Habit {
@@ -139,5 +139,29 @@ describe('goals', () => {
     expect(p).toMatchObject({ current: 1, target: 2, pct: 50, onTrack: null });
     const manual: Goal = { ...g, milestones: [], target: 10, current: 4 };
     expect(goalProgress(manual, [], [], 'acc1', today).pct).toBe(40);
+  });
+});
+
+describe('compareBoard', () => {
+  it('Overlay-Serien, Wochen-Duell, Gemeinsam & Paar-Streak', () => {
+    const h = habit();
+    const logs = [
+      log('h1', 'me', { '2026-12-14': 1, '2026-12-15': 1, '2026-12-16': 1, '2026-12-17': 1, '2026-12-18': 1 }),
+      log('h1', 'anna', { '2026-12-14': 1, '2026-12-15': 1, '2026-12-17': 1, '2026-12-18': 1 }),
+    ];
+    const b = compareBoard(h, logs, 'me', today, 1, 42, 2);
+    expect(b.members.map((m) => m.account)).toEqual(['me', 'anna']);
+    expect(b.members[0].series.length).toBe(22);
+    expect(b.members[0].series[b.members[0].series.length - 1].iso).toBe(today);
+    expect(b.members[0].strength).toBeGreaterThan(b.members[1].strength);
+    expect(b.members[0].doneWeek).toBe(5);
+    expect(b.members[1].doneWeek).toBe(4);
+    expect(b.members[0].goalWeek).toBe(7); // volle Woche Mo–So
+    expect(b.togetherDone).toBe(9);
+    expect(b.togetherGoal).toBe(14);
+    expect(b.bothDays).toBe(4);
+    expect(b.pairStreak).toBe(2); // 17.+18. beide; 16. fehlt Anna
+    const wk = b.members[0].week.map((d) => d.state);
+    expect(wk).toEqual(['done', 'done', 'done', 'done', 'done', 'future', 'future']);
   });
 });

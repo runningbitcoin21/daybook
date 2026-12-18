@@ -516,6 +516,133 @@ export function goalProgress(goal: Goal, habits: Habit[], logs: HabitLog[], acco
   };
 }
 
+export interface CompareMemberBoard {
+  account: string;
+  /** Aktuelle Stärke (0–100). */
+  strength: number;
+  /** Stärke-Serie fürs Overlay (gleiche Skala, jeder 2. Tag). */
+  series: { iso: string; value: number }[];
+  week: { iso: string; state: 'done' | 'skip' | 'miss' | 'planned' | 'future' | 'off' }[];
+  doneWeek: number;
+  goalWeek: number;
+  streak: number;
+  rate7: number;
+  rate30: number;
+}
+
+export interface CompareBoard {
+  members: CompareMemberBoard[];
+  togetherDone: number;
+  togetherGoal: number;
+  /** Tage dieser Woche (bis heute), an denen alle Mitglieder erfüllt haben. */
+  bothDays: number;
+  /** Tage in Folge (bis heute/gestern), an denen alle dran waren. */
+  pairStreak: number;
+}
+
+/** Vergleichs-Board: Serie, Wochen-Duell und Gemeinsam-Ziel pro Mitglied. */
+export function compareBoard(
+  habit: Habit,
+  logs: HabitLog[],
+  accountId: string,
+  today: string,
+  weekStartsOn: 0 | 1 = 1,
+  days = 56,
+  step = 2,
+): CompareBoard {
+  const accounts = new Set<string>();
+  if (accountId) accounts.add(accountId);
+  for (const l of logs) if (l.habitId === habit.id && l.account && l.account !== accountId) accounts.add(l.account);
+  const ws = startOfWeekISO(today, weekStartsOn);
+
+  const members: CompareMemberBoard[] = [...accounts].map((account) => {
+    const entries = entriesOf(logs, habit.id, account);
+    const st = habitStats(habit, entries, today);
+    const series: { iso: string; value: number }[] = [];
+    for (let i = 0; i <= days; i += step) {
+      const iso = addDays(today, -(days - i));
+      series.push({ iso, value: strengthOf(habit, entries, iso) });
+    }
+    // Wochenziel: geplante Tage der Woche (bzw. timesPerWeek); bis heute erfüllt.
+    let doneWeek = 0;
+    let goalWeek = 0;
+    if (habit.schedule.type === 'timesPerWeek' && habit.type !== 'quit') {
+      goalWeek = Math.max(1, Math.round(habit.schedule.times || 3));
+      doneWeek = Math.min(goalWeek, st.weekCount);
+    } else {
+      for (let i = 0; i < 7; i += 1) {
+        const iso = addDays(ws, i);
+        if (!isScheduledOn(habit, iso) || entries[iso] === SKIP) continue;
+        goalWeek += 1;
+        if (iso <= today && isDoneValue(habit, entries[iso])) doneWeek += 1;
+      }
+    }
+    return {
+      account,
+      strength: st.strength,
+      series,
+      week: weekStrip(habit, entries, today, weekStartsOn),
+      doneWeek,
+      goalWeek,
+      streak: st.streak,
+      rate7: st.rate7,
+      rate30: st.rate30,
+    };
+  });
+
+  // Ich zuerst, dann nach Stärke absteigend.
+  members.sort((a, b) => Number(b.account === accountId) - Number(a.account === accountId) || b.strength - a.strength || b.streak - a.streak);
+
+  const hasPair = members.length >= 2;
+  const isAllDone = (iso: string): boolean => {
+    if (!hasPair) return false;
+    let skipped = false;
+    for (const m of members) {
+      const v = entriesOf(logs, habit.id, m.account)[iso];
+      if (v === SKIP) {
+        skipped = true;
+        continue;
+      }
+      if (!isDoneValue(habit, v)) return false;
+    }
+    return !skipped;
+  };
+  const isAnySkip = (iso: string): boolean => members.some((m) => entriesOf(logs, habit.id, m.account)[iso] === SKIP);
+
+  let bothDays = 0;
+  for (let d = ws; d <= today; d = addDays(d, 1)) {
+    if (isAllDone(d)) bothDays += 1;
+  }
+  let pairStreak = 0;
+  if (hasPair) {
+    const earliest = members.reduce((min, m) => {
+      const e = Object.keys(entriesOf(logs, habit.id, m.account)).filter((k) => k <= today).sort()[0];
+      return e && e < min ? e : min;
+    }, today);
+    let d = today;
+    let guard = 0;
+    while (d >= earliest && guard < 400) {
+      guard += 1;
+      if (isAnySkip(d)) {
+        // neutral
+      } else if (isAllDone(d)) {
+        pairStreak += 1;
+      } else if (d !== today) {
+        break;
+      }
+      d = addDays(d, -1);
+    }
+  }
+
+  return {
+    members,
+    togetherDone: members.reduce((sum, m) => sum + m.doneWeek, 0),
+    togetherGoal: members.reduce((sum, m) => sum + m.goalWeek, 0),
+    bothDays,
+    pairStreak,
+  };
+}
+
 export function scheduleLabel(habit: Habit): string {
   if (habit.schedule.type === 'daily' || habit.type === 'quit') return 'Täglich';
   if (habit.schedule.type === 'weekdays') {

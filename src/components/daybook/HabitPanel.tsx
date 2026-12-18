@@ -18,9 +18,9 @@ import { Button } from '@/components/ui/button';
 import type { Goal, GoalMilestone, Habit, HabitLog } from '@/lib/types';
 import type { GoalDraft, HabitDraft } from '@/hooks/useDaybook';
 import {
+  compareBoard,
   RELAPSE,
   SKIP,
-  compareMembers,
   entriesOf,
   goalProgress,
   habitStats,
@@ -163,6 +163,232 @@ function StrengthCurve({ habit, entries, today }: { habit: Habit; entries: Entri
       <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="currentColor" strokeOpacity="0.15" strokeDasharray="3 3" />
       <polyline points={poly} fill="none" stroke="currentColor" strokeWidth="2" className="text-primary" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
+  );
+}
+
+const PARTNER_COLORS = ['var(--cal-7)', 'var(--cal-2)', 'var(--cal-9)', 'var(--cal-3)'];
+
+function CompareBlock({
+  habit,
+  habitLogs,
+  accountId,
+  contacts,
+  today,
+  weekStartsOn,
+}: {
+  habit: Habit;
+  habitLogs: HabitLog[];
+  accountId: string;
+  contacts: { name: string; account?: string }[];
+  today: string;
+  weekStartsOn: 0 | 1;
+}) {
+  const board = useMemo(
+    () => compareBoard(habit, habitLogs, accountId, today, weekStartsOn, 56, 2),
+    [habit, habitLogs, accountId, today, weekStartsOn],
+  );
+  const members = board.members;
+  const nameOf = (account: string) =>
+    account === accountId ? 'Du' : contacts.find((c) => c.account === account)?.name ?? `${account.slice(0, 8)}…`;
+  const colorOf = (account: string) => {
+    if (account === accountId) return 'var(--primary)';
+    const others = members.filter((m) => m.account !== accountId).map((m) => m.account);
+    const idx = others.indexOf(account);
+    return PARTNER_COLORS[(idx < 0 ? 0 : idx) % PARTNER_COLORS.length];
+  };
+  const me = members.find((m) => m.account === accountId) ?? members[0];
+  const others = members.filter((m) => m.account !== me?.account);
+  const rival = others.slice().sort((a, b) => b.strength - a.strength)[0];
+  const delta = me && rival ? me.strength - rival.strength : null;
+
+  // Overlay-Geometrie (viewBox 240×88, y: 100..0 → 6..66)
+  const W = 240;
+  const H = 88;
+  const padX = 6;
+  const top = 6;
+  const plotH = 60;
+  const yOf = (v: number) => top + ((100 - Math.max(0, Math.min(100, v))) / 100) * plotH;
+  const xOf = (i: number, n: number) => padX + (n <= 1 ? 0 : (i / (n - 1)) * (W - padX * 2));
+  const lines = members.slice(0, 4).map((m) => {
+    const pts = m.series.map((p, i) => `${xOf(i, m.series.length).toFixed(1)},${yOf(p.value).toFixed(1)}`).join(' ');
+    const own = m.account === accountId;
+    return { m, pts, own, color: colorOf(m.account) };
+  });
+  const mine = lines.find((l) => l.own);
+  const mineFill = mine
+    ? `${padX},${yOf(0).toFixed(1)} ${mine.pts} ${xOf(members.slice(0, 4)[0].series.length - 1, members.slice(0, 4)[0].series.length).toFixed(1)},${yOf(0).toFixed(1)}`
+    : '';
+  const dayOrder = weekStartsOn === 1 ? [0, 1, 2, 3, 4, 5, 6] : [6, 0, 1, 2, 3, 4, 5];
+  const dayNames = weekStartsOn === 1 ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] : ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  const togetherPct = board.togetherGoal > 0 ? Math.round((board.togetherDone / board.togetherGoal) * 100) : 0;
+
+  return (
+    <div className="space-y-3 rounded-xl border border-border/50 bg-background/40 p-3" data-testid="habit-compare">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+          <Users className="size-3" aria-hidden="true" />
+          Vergleich
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {lines.map((l) => (
+            <span key={l.m.account} className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-card/70 px-2 py-0.5 text-[11px]">
+              <span className="size-2 rounded-full" style={{ background: l.color }} aria-hidden="true" />
+              <span className="max-w-[90px] truncate">{nameOf(l.m.account)}</span>
+              <span className="font-semibold tabular-nums">{l.m.strength}</span>
+            </span>
+          ))}
+        </div>
+        {delta !== null && me && rival ? (
+          <span
+            className={cn(
+              'ml-auto inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+              delta >= 0 ? 'bg-primary/15 text-primary' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+            )}
+          >
+            {delta >= 0 ? `+${delta} vor ${nameOf(rival.account)}` : `−${Math.abs(delta)} zurück`}
+          </span>
+        ) : null}
+      </div>
+
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-[92px] w-full overflow-visible" role="img" aria-label="Stärke-Vergleich">
+        {[100, 50, 0].map((v) => (
+          <line
+            key={v}
+            x1={padX}
+            x2={W - padX}
+            y1={yOf(v)}
+            y2={yOf(v)}
+            stroke="currentColor"
+            strokeOpacity={v === 0 ? 0.25 : 0.1}
+            strokeDasharray={v === 100 ? '0' : '2 3'}
+            strokeWidth={0.8}
+          />
+        ))}
+        {mineFill ? <polygon points={mineFill} fill="var(--primary)" fillOpacity="0.09" /> : null}
+        {lines.map((l) => (
+          <g key={l.m.account}>
+            <polyline
+              points={l.pts}
+              fill="none"
+              stroke={l.color}
+              strokeWidth={l.own ? 2.3 : 1.8}
+              strokeDasharray={l.own ? undefined : '4 3'}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {l.m.series.length > 0 ? (
+              <circle
+                cx={xOf(l.m.series.length - 1, l.m.series.length)}
+                cy={yOf(l.m.series[l.m.series.length - 1].value)}
+                r={l.own ? 2.6 : 2.2}
+                fill={l.color}
+              />
+            ) : null}
+          </g>
+        ))}
+        <text x={padX} y={H - 2} fontSize="7" fill="currentColor" fillOpacity={0.45}>
+          −8W
+        </text>
+        <text x={W / 2} y={H - 2} fontSize="7" fill="currentColor" fillOpacity={0.45} textAnchor="middle">
+          −4W
+        </text>
+        <text x={W - padX} y={H - 2} fontSize="7" fill="currentColor" fillOpacity={0.45} textAnchor="end">
+          jetzt
+        </text>
+      </svg>
+      {members.length < 2 ? (
+        <p className="text-[11px] text-muted-foreground">Sobald jemand mitschreibt, erscheint die zweite Kurve hier.</p>
+      ) : null}
+
+      {/* Wochen-Duell */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-medium text-muted-foreground">Wochen-Duell</div>
+        <div className="space-y-1">
+          {members.map((m) => (
+            <div key={m.account} className="flex items-center gap-2 text-[11px]">
+              <span className="flex w-[76px] shrink-0 items-center gap-1 truncate">
+                <span className="size-1.5 shrink-0 rounded-full" style={{ background: colorOf(m.account) }} aria-hidden="true" />
+                <span className="truncate">{nameOf(m.account)}</span>
+              </span>
+              <span className="flex items-center gap-[3px]">
+                {dayOrder.map((d) => {
+                  const cell = m.week[d];
+                  return (
+                    <span
+                      key={cell.iso}
+                      title={`${cell.iso}${cell.state === 'done' ? ' ✓' : ''}`}
+                      className={cn(
+                        'flex size-3.5 items-center justify-center rounded-full text-[7px]',
+                        cell.state === 'done' && 'bg-primary text-primary-foreground',
+                        cell.state === 'skip' && 'border border-dashed border-muted-foreground/60',
+                        cell.state === 'miss' && 'bg-destructive/30',
+                        cell.state === 'planned' && 'border border-primary/50',
+                        cell.state === 'future' && 'bg-muted/50',
+                        cell.state === 'off' && 'bg-muted/30 opacity-20',
+                      )}
+                    >
+                      {cell.state === 'done' ? '✓' : ''}
+                    </span>
+                  );
+                })}
+              </span>
+              <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+                <Flame className="inline size-3 text-orange-400" aria-hidden="true" /> {m.streak}
+                <span className="ml-1.5">7T {Math.round(m.rate7 * 100)}%</span>
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 text-[10px] text-muted-foreground" aria-hidden="true">
+          <span className="w-[76px] shrink-0" />
+          <span className="flex items-center gap-[3px]">
+            {dayNames.map((d) => (
+              <span key={d} className="w-3.5 text-center">
+                {d}
+              </span>
+            ))}
+          </span>
+        </div>
+        {members.length >= 2 ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            <span className="font-medium text-foreground">{`Beide ${board.bothDays}/7 Tage ✓`}</span>
+            <span>{`Paar-Streak: ${board.pairStreak} ${board.pairStreak === 1 ? 'Tag' : 'Tage'}`}</span>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Gemeinsam-Balken */}
+      <div className="space-y-1">
+        <div className="flex items-baseline justify-between gap-2 text-[11px]">
+          <span className="font-medium text-muted-foreground">Zusammen diese Woche</span>
+          <span className="tabular-nums font-semibold">
+            {board.togetherDone}/{board.togetherGoal} ({togetherPct}%)
+          </span>
+        </div>
+        <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
+          {members.map((m) => (
+            <span
+              key={m.account}
+              title={`${nameOf(m.account)}: ${m.doneWeek}`}
+              style={{
+                width: `${board.togetherGoal > 0 ? (m.doneWeek / board.togetherGoal) * 100 : 0}%`,
+                background: colorOf(m.account),
+              }}
+              className="h-full"
+            />
+          ))}
+        </div>
+        <div className="text-[10px] text-muted-foreground">
+          davon{' '}
+          {members.map((m, i) => (
+            <span key={m.account}>
+              {i > 0 ? ' · ' : ''}
+              {nameOf(m.account)} {m.doneWeek}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -798,29 +1024,14 @@ export function HabitPanel({
                           </div>
                         </div>
                         {h.calendarId ? (
-                          <div>
-                            <div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                              <Users className="size-3" aria-hidden="true" />
-                              Vergleich
-                            </div>
-                            <ul className="space-y-1">
-                              {compareMembers(h, habitLogs, today).map((m) => {
-                                const me = m.account === accountId;
-                                const name = me ? 'Du' : contacts.find((c) => c.account === m.account)?.name ?? `${m.account.slice(0, 8)}…`;
-                                return (
-                                  <li key={m.account} className="flex items-center justify-between gap-2 rounded-lg bg-muted/30 px-2 py-1.5 text-xs">
-                                    <span className="truncate">{name}</span>
-                                    <span className="shrink-0 tabular-nums text-muted-foreground">
-                                      {Math.round(m.rate7 * 100)}% · 🔥 {m.streak}
-                                    </span>
-                                  </li>
-                                );
-                              })}
-                              {compareMembers(h, habitLogs, today).length === 0 ? (
-                                <li className="text-[11px] text-muted-foreground">Noch keine Logs zum Vergleichen.</li>
-                              ) : null}
-                            </ul>
-                          </div>
+                          <CompareBlock
+                            habit={h}
+                            habitLogs={habitLogs}
+                            accountId={accountId}
+                            contacts={contacts}
+                            today={today}
+                            weekStartsOn={weekStartsOn}
+                          />
                         ) : null}
                         <div className="flex gap-1.5">
                           <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setHabitDialog(h)}>
