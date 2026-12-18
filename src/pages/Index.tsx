@@ -58,8 +58,8 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'calendar', label: 'Kalender', icon: CalendarDays },
   { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
   { key: 'notes', label: 'Notizen', icon: StickyNote },
-  { key: 'contacts', label: 'Kontakte', icon: Users },
   { key: 'habits', label: 'Habits', icon: Flame },
+  { key: 'contacts', label: 'Kontakte', icon: Users },
 ];
 
 // "Woche" is the day-anchored view (7-day strip, Heute/Morgen sections, KW);
