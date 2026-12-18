@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Goal, Habit, HabitLog } from './types';
 import {
   SKIP, RELAPSE, completion, dayState, entriesOf, goalProgress, heatmap, habitStats,
-  isScheduledOn, kpis, streakOf, weekdayRates, weekStrip, compareMembers, compareBoard, scheduleLabel,
+  isScheduledOn, kpis, streakOf, weekdayRates, weekStrip, compareMembers, compareBoard, scheduleLabel, valueStats, forecastDate,
 } from './habits';
 
 function habit(over: Partial<Habit> = {}): Habit {
@@ -163,5 +163,45 @@ describe('compareBoard', () => {
     expect(b.pairStreak).toBe(2); // 17.+18. beide; 16. fehlt Anna
     const wk = b.members[0].week.map((d) => d.state);
     expect(wk).toEqual(['done', 'done', 'done', 'done', 'done', 'future', 'future']);
+  });
+});
+
+
+describe('Messwerte (value)', () => {
+  const baseGoal: Goal = { id: 'gv', title: '', why: '', target: 1, unit: '', linkedHabitId: null, start: null, deadline: null, current: 0, milestones: [], createdAt: 0, updatedAt: 0, position: 0, calendarId: null, createdBy: 'acc1' };
+  const vh = (over: Partial<Habit> = {}): Habit => ({ ...habit(), type: 'value', name: 'Gewicht', unit: 'kg', target: 1, step: 0.1, decimals: 1, direction: 'down', start: 78.9, ...over });
+  it('valueStats: aktuell, ΔStart, 7T, Tempo, Serie', () => {
+    const entries = { '2026-12-10': 78.9, '2026-12-14': 78.9, '2026-12-16': 78.8, '2026-12-18': 78.7 };
+    const vs = valueStats(vh(), entries, '2026-12-18');
+    expect(vs.current).toBe(78.7);
+    expect(vs.start).toBe(78.9);
+    expect(vs.deltaStart).toBe(-0.2);
+    expect(vs.avg7).toBeCloseTo(78.8, 5);
+    expect(vs.pace!).toBeLessThan(0);
+    expect(vs.count7).toBe(3);
+    expect(vs.series.length).toBe(84);
+    expect(vs.series[vs.series.length - 1]).toMatchObject({ iso: '2026-12-18', raw: 78.7 });
+  });
+  it('goalProgress Richtung ↓: Start 78,9 → Ziel 75,0', () => {
+    const h = vh();
+    const g: Goal = { ...baseGoal, title: 'Gewicht Ziel', target: 75, unit: 'kg', linkedHabitId: null, metricHabitId: h.id, direction: 'down', startValue: 78.9 };
+    const logs = [log(h.id, 'me', { '2026-12-10': 78.9, '2026-12-16': 78.8, '2026-12-18': 78.7 })];
+    const p = goalProgress(g, [h], logs, 'me', '2026-12-18');
+    expect(p.metric).toBe(true);
+    expect(p.current).toBe(78.7);
+    expect(p.pct).toBe(5);
+    expect(p.remaining).toBeCloseTo(3.7, 5);
+    expect(p.achieved).toBe(false);
+    expect(p.forecast).not.toBeNull();
+    expect(forecastDate(75, 78.7, 'down', 0.2, '2026-12-18')).toBeNull();
+  });
+  it('Ziel erreicht und nach oben (Sparen)', () => {
+    const h = vh({ name: 'Sparen', unit: '€', decimals: 0, step: 50, direction: 'up', start: 1000 });
+    const g: Goal = { ...baseGoal, title: 'Sparen Ziel', target: 2000, unit: '€', linkedHabitId: null, metricHabitId: h.id, direction: 'up', startValue: 1000 };
+    const logs = [log(h.id, 'me', { '2026-12-10': 1200, '2026-12-18': 2500 })];
+    const p = goalProgress(g, [h], logs, 'me', '2026-12-18');
+    expect(p.pct).toBe(100);
+    expect(p.achieved).toBe(true);
+    expect(p.remaining).toBe(0);
   });
 });

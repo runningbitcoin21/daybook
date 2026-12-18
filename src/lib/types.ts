@@ -387,7 +387,7 @@ export function newId(): string {
 }
 
 // --- Habits / Ziele ---------------------------------------------------------
-export type HabitType = 'yes' | 'count' | 'quit';
+export type HabitType = 'yes' | 'count' | 'quit' | 'value';
 
 export interface HabitSchedule {
   type: 'daily' | 'weekdays' | 'timesPerWeek';
@@ -402,9 +402,15 @@ export interface Habit {
   name: string;
   question: string;
   type: HabitType;
-  /** Zielmenge pro Tag für type=count (>= 1). */
+  /** Zielmenge pro Tag für type=count (>= 1); bei type=value ungenutzt. */
   target: number;
   unit: string;
+  /** Messwert (type=value): Schrittweite, Dezimalstellen, bessere Richtung, Startwert. */
+  step?: number;
+  decimals?: number;
+  direction?: 'up' | 'down';
+  start?: number | null;
+  archivedAt?: string | null;
   color: string;
   schedule: HabitSchedule;
   why: string;
@@ -440,6 +446,10 @@ export interface Goal {
   target: number;
   unit: string;
   linkedHabitId: string | null;
+  /** Alternativ: Ziel hängt an einem Messwert (type=value). */
+  metricHabitId?: string | null;
+  direction?: 'up' | 'down';
+  startValue?: number | null;
   start: string | null;
   deadline: string | null;
   /** Manueller Fortschritt, wenn weder Habit noch Milestones verknüpft sind. */

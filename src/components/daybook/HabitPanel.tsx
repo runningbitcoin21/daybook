@@ -7,32 +7,48 @@ import {
   Flame,
   Minus,
   MoreVertical,
+  Pause,
   Pencil,
+  Play,
   Plus,
+  Upload,
   SkipForward,
+  Table2,
   Target,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { Goal, GoalMilestone, Habit, HabitLog } from '@/lib/types';
 import type { GoalDraft, HabitDraft } from '@/hooks/useDaybook';
+import { parseLoopZip, type LoopHabitImport } from '@/lib/loopImport';
 import {
   compareBoard,
   RELAPSE,
   SKIP,
+  decimalsOf,
   entriesOf,
+  forecastDate,
   goalProgress,
   habitStats,
   heatmap,
+  isDoneValue,
+  isScheduledOn,
   kpis,
+  metricGoalFor,
+  roundTo,
+  stepOf,
   strengthOf,
+  targetOf,
   valueOn,
+  valueStats,
   weekStrip,
   weekdayRates,
   type Entries,
 } from '@/lib/habits';
-import { addDays, formatDateLong } from '@/lib/date';
+import { addDays, formatDateLong, startOfWeekISO } from '@/lib/date';
 import { CALENDAR_COLORS } from '@/lib/calendar-color';
 import { haptic } from '@/lib/haptic';
 import { cn } from '@/lib/utils';
@@ -48,6 +64,7 @@ export interface HabitPanelProps {
   today: string;
   weekStartsOn: 0 | 1;
   onAddHabit: (draft: HabitDraft) => Promise<string>;
+  onImportHabits: (items: LoopHabitImport[]) => Promise<{ habits: number; entries: number }>;
   onUpdateHabit: (id: string, draft: Partial<HabitDraft>) => Promise<void>;
   onRemoveHabit: (id: string) => Promise<void>;
   onSetHabitDay: (habitId: string, iso: string, value: number | null) => Promise<void>;
@@ -165,6 +182,246 @@ function StrengthCurve({ habit, entries, today }: { habit: Habit; entries: Entri
     </svg>
   );
 }
+
+
+
+function MetricChart({ series, goal, decimals }: { series: { iso: string; raw: number | null; ma7: number | null }[]; goal?: number | null; decimals: number }) {
+  const W = 320;
+  const H = 128;
+  const padL = 30;
+  const padR = 8;
+  const padT = 8;
+  const padB = 18;
+  const vals = series.flatMap((s) => [s.raw, s.ma7]).filter((v): v is number => v != null);
+  if (goal != null) vals.push(goal);
+  if (vals.length === 0) return <p className="text-xs text-muted-foreground">Noch keine Werte.</p>;
+  let min = Math.min(...vals);
+  let max = Math.max(...vals);
+  if (max === min) {
+    max += 1;
+    min -= 1;
+  }
+  const pad = (max - min) * 0.08;
+  min -= pad;
+  max += pad;
+  const x = (i: number) => padL + (i / Math.max(1, series.length - 1)) * (W - padL - padR);
+  const y = (v: number) => padT + ((max - v) / (max - min)) * (H - padT - padB);
+  const line: string[] = [];
+  series.forEach((s, i) => {
+    if (s.ma7 != null) line.push(`${x(i).toFixed(1)},${y(s.ma7).toFixed(1)}`);
+  });
+  const ticks = [min + pad, (min + max) / 2, max - pad];
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-[132px] w-full" role="img" aria-label="Messwert-Verlauf">
+      {ticks.map((t, i) => (
+        <g key={i}>
+          <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="currentColor" strokeOpacity={0.1} strokeWidth={0.8} strokeDasharray="2 3" />
+          <text x={padL - 4} y={y(t) + 2.5} fontSize="7" textAnchor="end" fill="currentColor" fillOpacity={0.5} className="tabular-nums">
+            {fmtVal(t, decimals)}
+          </text>
+        </g>
+      ))}
+      {goal != null ? (
+        <>
+          <line x1={padL} x2={W - padR} y1={y(goal)} y2={y(goal)} stroke="var(--cal-7, #f59e0b)" strokeWidth={1.3} strokeDasharray="5 3" />
+          <text x={W - padR} y={y(goal) - 3} fontSize="7.5" textAnchor="end" fill="var(--cal-7, #f59e0b)">
+            Ziel {fmtVal(goal, decimals)}
+          </text>
+        </>
+      ) : null}
+      {series.map((s, i) =>
+        s.raw != null ? <circle key={s.iso} cx={x(i)} cy={y(s.raw)} r={2} fill="currentColor" fillOpacity={0.35} /> : null,
+      )}
+      {line.length > 1 ? (
+        <polyline points={line.join(' ')} fill="none" stroke="var(--primary)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      ) : null}
+      <text x={padL} y={H - 3} fontSize="7.5" fill="currentColor" fillOpacity={0.45}>
+        {fmtDateShort(series[0]?.iso ?? '')}
+      </text>
+      <text x={W - padR} y={H - 3} fontSize="7.5" fill="currentColor" fillOpacity={0.45} textAnchor="end">
+        jetzt
+      </text>
+    </svg>
+  );
+}
+
+function fmtVal(value: number | null | undefined, decimals: number): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value.toLocaleString('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+function fmtDateShort(iso: string): string {
+  const [, m, d] = iso.split('-');
+  return `${d}.${m}.`;
+}
+
+function MiniSpark({ series, width = 78, height = 24, goal }: { series: { iso: string; raw: number | null; ma7: number | null }[]; width?: number; height?: number; goal?: number | null }) {
+  const vals = series.map((s) => s.ma7 ?? s.raw).filter((v): v is number => v != null);
+  if (vals.length < 2) return <span className="text-[10px] text-muted-foreground">—</span>;
+  const all = goal != null ? [...vals, goal] : vals;
+  const min = Math.min(...all);
+  const max = Math.max(...all);
+  const span = max - min || 1;
+  const pad = 2;
+  const x = (i: number) => pad + (i / (series.length - 1)) * (width - pad * 2);
+  const y = (v: number) => pad + ((max - v) / span) * (height - pad * 2);
+  const pts: string[] = [];
+  series.forEach((s, i) => {
+    const v = s.ma7 ?? s.raw;
+    if (v != null) pts.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+  });
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible" aria-label="Verlauf">
+      {goal != null ? (
+        <line x1={pad} x2={width - pad} y1={y(goal)} y2={y(goal)} stroke="var(--cal-7, #f59e0b)" strokeWidth={1} strokeDasharray="3 2" opacity={0.8} />
+      ) : null}
+      <polyline points={pts.join(' ')} fill="none" stroke="var(--primary)" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ValueCard({
+  habit,
+  entries,
+  today,
+  goal,
+  onSet,
+  onEdit,
+}: {
+  habit: Habit;
+  entries: Entries;
+  today: string;
+  goal?: Goal;
+  onSet: (habitId: string, iso: string, value: number | null) => Promise<void>;
+  onEdit?: () => void;
+}) {
+  const dec = decimalsOf(habit);
+  const step = stepOf(habit);
+  const vs = useMemo(() => valueStats(habit, entries, today), [habit, entries, today]);
+  const forecast =
+    goal && vs.current != null
+      ? forecastDate(
+          goal.target,
+          vs.current,
+          goal.direction ?? (goal.target < (goal.startValue ?? vs.start ?? vs.current) ? 'down' : 'up'),
+          vs.pace,
+          today,
+        )
+      : null;
+  // Goal-Fortschritt direkt aus entries rechnen (GoalProgress braucht sonst Logs).
+  const goalPct = goal
+    ? (() => {
+        const start = goal.startValue ?? vs.start ?? vs.current ?? 0;
+        const dir = goal.direction ?? (goal.target < start ? 'down' : 'up');
+        const cur = vs.current ?? start;
+        const denom = dir === 'down' ? start - goal.target : goal.target - start;
+        if (denom <= 0) return cur === goal.target ? 100 : 0;
+        const raw = dir === 'down' ? (start - cur) / denom : (cur - start) / denom;
+        return Math.max(0, Math.min(100, Math.round(raw * 100)));
+      })()
+    : null;
+  const remaining =
+    goal && vs.current != null ? Math.max(0, (goal.direction ?? 'down') === 'down' ? vs.current - goal.target : goal.target - vs.current) : null;
+  const shownText = vs.current != null ? String(roundTo(vs.current, dec)).replace('.', ',') : '';
+  async function commit(raw: string) {
+    const n = Number(raw.trim().replace(',', '.'));
+    if (!Number.isFinite(n) || raw.trim() === '') return;
+    const next = roundTo(n, dec);
+    if (vs.current != null && roundTo(vs.current, dec) === next && vs.currentIso === today) return;
+    await onSet(habit.id, today, next);
+  }
+  async function bump(delta: number) {
+    const base = vs.current ?? 0;
+    const next = roundTo(base + delta, dec);
+    await onSet(habit.id, today, next);
+  }
+  const dot = dotOf(habit.color);
+  return (
+    <li className="rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm" data-testid="value-card">
+      <div className="flex items-center gap-2">
+        <span className={cn('size-2 shrink-0 rounded-full', dot)} aria-hidden="true" />
+        <span className="truncate text-sm font-medium">{habit.name}</span>
+        {habit.calendarId ? <Users className="size-3 text-muted-foreground" aria-hidden="true" /> : null}
+        {onEdit ? (
+          <button
+            type="button"
+            aria-label={`${habit.name} bearbeiten`}
+            onClick={onEdit}
+            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <Pencil className="size-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
+        <span className={cn('inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums', !onEdit && 'ml-auto')}>
+          {vs.delta7 != null ? (
+            <span className={cn(vs.delta7 !== 0 && (habit.direction === 'up' ? vs.delta7 > 0 : vs.delta7 < 0) ? 'text-primary' : 'text-muted-foreground')}>
+              {vs.delta7 > 0 ? '▲' : '▼'} {fmtVal(Math.abs(vs.delta7), dec)}
+            </span>
+          ) : null}
+          {vs.avg7 != null ? <span>7T {fmtVal(vs.avg7, dec)}</span> : null}
+        </span>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={`${habit.name}: weniger`}
+          onClick={() => void bump(-step)}
+          className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+        >
+          <Minus className="size-4" aria-hidden="true" />
+        </button>
+        <div className="flex min-w-0 flex-1 items-baseline justify-center gap-1">
+          <input
+            key={`${habit.id}:${vs.current ?? ''}:${vs.currentIso ?? ''}`}
+            defaultValue={shownText}
+            onBlur={(e) => void commit(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            inputMode="decimal"
+            aria-label={`${habit.name} heute (${habit.unit || 'Wert'})`}
+            placeholder="—"
+            className="w-[5.5rem] border-0 bg-transparent p-0 text-center text-2xl font-semibold tabular-nums shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0"
+          />
+          <span className="text-sm text-muted-foreground">{habit.unit}</span>
+        </div>
+        <button
+          type="button"
+          aria-label={`${habit.name}: mehr`}
+          onClick={() => void bump(step)}
+          className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+        >
+          <Plus className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+      {goal ? (
+        <div className="mt-2 space-y-1">
+          <div className="flex items-baseline justify-between text-[11px] text-muted-foreground tabular-nums">
+            <span>
+              Ziel {fmtVal(goal.target, dec)} {goal.unit}
+              {remaining != null ? ` · noch ${fmtVal(remaining, dec)} ${habit.unit}` : ''}
+            </span>
+            <span className="font-semibold text-foreground">{goalPct ?? 0}%</span>
+          </div>
+          <div className="h-[4px] w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${goalPct ?? 0}%` }} />
+          </div>
+          {forecast ? <div className="text-[10px] text-muted-foreground">Prognose Ziel: {fmtDateShort(forecast)}</div> : null}
+        </div>
+      ) : null}
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <span className="text-[10px] text-muted-foreground">
+          {vs.currentIso ? `zuletzt ${fmtDateShort(vs.currentIso)}` : 'noch kein Eintrag'} · {vs.count7}/7 Tagen
+        </span>
+        <MiniSpark series={vs.series.slice(-14)} goal={goal?.target ?? null} />
+      </div>
+    </li>
+  );
+}
+
 
 const PARTNER_COLORS = ['var(--cal-7)', 'var(--cal-2)', 'var(--cal-9)', 'var(--cal-3)'];
 
@@ -402,6 +659,7 @@ export function HabitPanel({
   today,
   weekStartsOn,
   onAddHabit,
+  onImportHabits,
   onUpdateHabit,
   onRemoveHabit,
   onSetHabitDay,
@@ -409,10 +667,11 @@ export function HabitPanel({
   onUpdateGoal,
   onRemoveGoal,
 }: HabitPanelProps) {
-  const [mode, setModeState] = useState<'today' | 'dashboard'>(() =>
-    localStorage.getItem('daybook4:habitMode') === 'dashboard' ? 'dashboard' : 'today',
-  );
-  const setMode = (m: 'today' | 'dashboard') => {
+  const [mode, setModeState] = useState<'today' | 'week' | 'dashboard'>(() => {
+    const saved = localStorage.getItem('daybook4:habitMode');
+    return saved === 'dashboard' || saved === 'week' ? saved : 'today';
+  });
+  const setMode = (m: 'today' | 'week' | 'dashboard') => {
     setModeState(m);
     try {
       localStorage.setItem('daybook4:habitMode', m);
@@ -423,8 +682,13 @@ export function HabitPanel({
   const [habitDialog, setHabitDialog] = useState<Habit | 'new' | null>(null);
   const [goalDialog, setGoalDialog] = useState<Goal | 'new' | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [metricDetailId, setMetricDetailId] = useState<string | null>(null);
+  const [cellEdit, setCellEdit] = useState<{ habitId: string; iso: string; text: string } | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ habitId: string; iso: string; prev: number | null; name: string } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importInfo, setImportInfo] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement | null>(null);
   const undoTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -446,6 +710,11 @@ export function HabitPanel({
 
   const entriesFor = (habitId: string): Entries => entriesOf(habitLogs, habitId, accountId);
   const active = habits.filter((h) => !h.archived);
+  const archivedHabits = habits.filter((h) => h.archived);
+  const valueHabits = active.filter((h) => h.type === 'value');
+  const routineHabits = active.filter((h) => h.type !== 'value');
+  const dailyHabits = routineHabits.filter((h) => h.schedule.type !== 'timesPerWeek');
+  const weeklyHabits = routineHabits.filter((h) => h.schedule.type === 'timesPerWeek');
   const statsById = useMemo(() => {
     const map = new Map<string, ReturnType<typeof habitStats>>();
     for (const h of habits) map.set(h.id, habitStats(h, entriesFor(h.id), today));
@@ -453,13 +722,13 @@ export function HabitPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [habits, habitLogs, accountId, today]);
 
-  const todays = active
+  const todays = dailyHabits
     .filter((h) => {
       const st = statsById.get(h.id)!;
       return st.dueToday || st.doneToday;
     })
     .sort((a, b) => Number(statsById.get(a.id)!.doneToday) - Number(statsById.get(b.id)!.doneToday));
-  const others = active.filter((h) => !todays.includes(h));
+  const others = dailyHabits.filter((h) => !todays.includes(h));
 
   const k = useMemo(
     () => kpis(active, entriesFor, today, weekStartsOn),
@@ -520,6 +789,30 @@ export function HabitPanel({
 
   const pctToday = k.todayDue > 0 ? k.todayDone / k.todayDue : active.length === 0 ? 0 : 1;
   const allDone = k.todayDue > 0 && k.todayDone === k.todayDue;
+
+  async function onImportFile(file: File) {
+    if (importBusy) return;
+    setImportBusy(true);
+    setImportInfo(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const res = /\.zip$/i.test(file.name)
+        ? await parseLoopZip(buf)
+        : { habits: [], warnings: ['Bitte die ZIP-Datei aus Loop wählen (Habits.csv + Checkmarks.csv).'] };
+      if (res.habits.length === 0) {
+        setImportInfo(res.warnings[0] ?? 'Nichts gefunden.');
+      } else {
+        const out = await onImportHabits(res.habits);
+        setImportInfo(
+          `Importiert: ${out.habits} Gewohnheiten, ${out.entries} Tageswerte${res.warnings.length ? ' · ' + res.warnings.join(' · ') : ''}`,
+        );
+      }
+    } catch (err) {
+      setImportInfo(`Import fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setImportBusy(false);
+    }
+  }
 
   function renderCard(habit: Habit, compact = false) {
     const st = statsById.get(habit.id)!;
@@ -588,8 +881,21 @@ export function HabitPanel({
                 </span>
               ) : null}
               {st.weekTarget ? (
-                <span>
-                  {st.weekCount}/{st.weekTarget} diese Woche
+                <span className="inline-flex items-center gap-1">
+                  <span>
+                    {st.weekCount}/{st.weekTarget} diese Woche
+                  </span>
+                  <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                    {Array.from({ length: st.weekTarget }, (_, i) => (
+                      <span
+                        key={i}
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          i < st.weekCount ? 'bg-primary' : 'border border-muted-foreground/50',
+                        )}
+                      />
+                    ))}
+                  </span>
                 </span>
               ) : null}
             </div>
@@ -668,6 +974,18 @@ export function HabitPanel({
                   role="menuitem"
                   onClick={() => {
                     setOpenMenu(null);
+                    void onUpdateHabit(habit.id, { archived: true });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Pause className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  Pausieren (Archiv)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
                     void deleteHabit(habit);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-destructive hover:bg-muted"
@@ -686,6 +1004,8 @@ export function HabitPanel({
   function renderGoal(goal: Goal) {
     const p = goalProgress(goal, habits, habitLogs, accountId, today);
     const linked = goal.linkedHabitId ? habits.find((h) => h.id === goal.linkedHabitId) : undefined;
+    const metricHabit = goal.metricHabitId ? habits.find((h) => h.id === goal.metricHabitId) : undefined;
+    const gDec = metricHabit ? decimalsOf(metricHabit) : 0;
     const cal = goal.calendarId ? calendars.find((c) => c.id === goal.calendarId) : undefined;
     return (
       <li key={goal.id} className="rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm">
@@ -701,17 +1021,36 @@ export function HabitPanel({
             {goal.why ? <div className="text-[11px] text-muted-foreground">{goal.why}</div> : null}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
               <span className="tabular-nums">
-                {p.current} / {p.target} {goal.unit}
+                {p.metric ? fmtVal(p.current, gDec) : p.current} / {p.metric ? fmtVal(p.target, gDec) : p.target} {goal.unit || metricHabit?.unit || ''}
               </span>
-              {linked ? <span>verknüpft mit {linked.name}</span> : null}
-              {p.onTrack !== null ? (
+              {metricHabit ? <span>verknüpft mit {metricHabit.name}</span> : linked ? <span>verknüpft mit {linked.name}</span> : null}
+              {p.achieved ? (
+                <span className="font-medium text-primary">Ziel erreicht 🎉</span>
+              ) : p.onTrack !== null ? (
                 <span className={p.onTrack ? 'text-primary' : 'text-amber-500'}>
-                  {p.onTrack ? 'im Plan' : `im Rückstand (Soll ${p.expected})`}
+                  {p.onTrack ? 'im Plan' : p.metric ? `im Rückstand (Soll ${fmtVal(p.expected, gDec)})` : `im Rückstand (Soll ${p.expected})`}
                 </span>
               ) : goal.deadline ? (
                 <span>bis {goal.deadline}</span>
               ) : null}
             </div>
+            {p.metric && !p.achieved ? (
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground tabular-nums">
+                {p.remaining != null ? (
+                  <span>
+                    noch {fmtVal(p.remaining, gDec)} {goal.unit || metricHabit?.unit || ''}
+                  </span>
+                ) : null}
+                {p.pace != null ? (
+                  <span>
+                    Tempo {p.pace > 0 ? '+' : '−'}
+                    {fmtVal(Math.abs(p.pace), Math.min(2, Math.max(1, gDec)))}
+                    {goal.unit || metricHabit?.unit || ''}/Wo
+                  </span>
+                ) : null}
+                {p.forecast ? <span>Prognose {fmtDateShort(p.forecast)}</span> : null}
+              </div>
+            ) : null}
             <div className="mt-1.5 h-[4px] w-full overflow-hidden rounded-full bg-muted">
               <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${p.pct}%` }} />
             </div>
@@ -788,6 +1127,149 @@ export function HabitPanel({
     );
   }
 
+  function renderWeek() {
+    const weekStart = startOfWeekISO(today, weekStartsOn);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+    const names = weekStartsOn === 1 ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] : ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+    const rows = [...weeklyHabits, ...dailyHabits, ...valueHabits];
+    async function toggleCell(habit: Habit, iso: string) {
+      const v = valueOn(entriesFor(habit.id), iso);
+      if (isDoneValue(habit, v)) await changeValue(habit, iso, null);
+      else await changeValue(habit, iso, habit.type === 'count' ? targetOf(habit) : 1);
+    }
+    async function commitCell() {
+      if (!cellEdit) return;
+      const { habitId, iso, text } = cellEdit;
+      setCellEdit(null);
+      const n = Number(text.trim().replace(',', '.'));
+      if (!Number.isFinite(n) || text.trim() === '') return;
+      await changeValue(habits.find((h) => h.id === habitId)!, iso, n);
+    }
+    return (
+      <div className="overflow-x-auto rounded-2xl border border-border/60 bg-card/60 p-2">
+        <div className="min-w-[330px]">
+          <div className="mb-1 flex items-center gap-1 px-1 text-[10px] text-muted-foreground">
+            <span className="w-[88px] shrink-0" />
+            {names.map((d) => (
+              <span key={d} className="flex-1 text-center">
+                {d}
+              </span>
+            ))}
+            <span className="w-[42px] shrink-0 text-right">Quote</span>
+          </div>
+          <ul className="space-y-1">
+            {rows.map((habit) => {
+              const st = statsById.get(habit.id)!;
+              const entries = entriesFor(habit.id);
+              const isVal = habit.type === 'value';
+              const dec = decimalsOf(habit);
+              const vs = isVal ? valueStats(habit, entries, today) : null;
+              return (
+                <li key={habit.id} className="flex items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted/30">
+                  <span className="flex w-[88px] shrink-0 items-center gap-1 truncate text-[11px]">
+                    <span className={cn('size-1.5 shrink-0 rounded-full', dotOf(habit.color))} aria-hidden="true" />
+                    <span className="truncate">{habit.name}</span>
+                  </span>
+                  {days.map((iso) => {
+                    const future = iso > today;
+                    const v = entries[iso];
+                    if (isVal) {
+                      const editing = cellEdit?.habitId === habit.id && cellEdit.iso === iso;
+                      return (
+                        <span key={iso} className="flex-1">
+                          {editing ? (
+                            <input
+                              autoFocus
+                              value={cellEdit.text}
+                              onChange={(e) => setCellEdit({ habitId: habit.id, iso, text: e.target.value })}
+                              onBlur={() => void commitCell()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  (e.target as HTMLInputElement).blur();
+                                }
+                              }}
+                              inputMode="decimal"
+                              aria-label={`${habit.name} ${iso}`}
+                              className="h-7 w-full min-w-0 rounded border border-primary/60 bg-background px-0.5 text-center text-[10px] tabular-nums outline-none"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={future}
+                              aria-label={`${habit.name} ${iso}${v != null ? ': ' + fmtVal(v, dec) : ''}`}
+                              onClick={() => {
+                                if (future) return;
+                                setCellEdit({ habitId: habit.id, iso, text: v != null ? String(v).replace('.', ',') : '' });
+                              }}
+                              className={cn(
+                                'h-7 w-full rounded text-[10px] tabular-nums transition-colors',
+                                v != null ? 'bg-primary/15 font-medium text-primary' : 'text-muted-foreground/60 hover:bg-muted',
+                                future && 'opacity-40',
+                              )}
+                            >
+                              {v != null ? (dec === 0 ? String(v) : fmtVal(v, dec)) : '·'}
+                            </button>
+                          )}
+                        </span>
+                      );
+                    }
+                    const done = isDoneValue(habit, v);
+                    const skipped = v === SKIP;
+                    const relapsed = v === RELAPSE;
+                    const off = !isScheduledOn(habit, iso);
+                    return (
+                      <span key={iso} className="flex-1">
+                        <button
+                          type="button"
+                          disabled={future}
+                          aria-label={`${habit.name} ${iso}`}
+                          aria-pressed={done}
+                          onClick={() => void toggleCell(habit, iso)}
+                          className={cn(
+                            'flex h-7 w-full items-center justify-center rounded text-[11px] transition-colors',
+                            done && 'bg-primary text-primary-foreground',
+                            skipped && 'border border-dashed border-muted-foreground/50 text-muted-foreground',
+                            relapsed && 'bg-destructive/20 text-destructive',
+                            !done && !skipped && !relapsed && off && 'text-muted-foreground/30',
+                            !done && !skipped && !relapsed && !off && future && 'text-muted-foreground/30',
+                            !done && !skipped && !relapsed && !off && !future && iso === today && 'border border-primary/40 text-muted-foreground',
+                            !done && !skipped && !relapsed && !off && !future && iso < today && 'text-muted-foreground/50 hover:bg-muted',
+                          )}
+                        >
+                          {done ? '✓' : skipped ? '·' : relapsed ? 'R' : off ? '' : future ? '' : iso === today ? '?' : '–'}
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <span className="flex w-[42px] shrink-0 items-center justify-end gap-0.5 text-[10px] tabular-nums text-muted-foreground">
+                    {st.weekTarget ? (
+                      <>
+                        {st.weekCount}/{st.weekTarget}
+                        <span className="inline-flex flex-col gap-[1px]">
+                          {Array.from({ length: st.weekTarget }, (_, i) => (
+                            <span key={i} className={cn('size-1 rounded-full', i < st.weekCount ? 'bg-primary' : 'bg-muted-foreground/30')} />
+                          ))}
+                        </span>
+                      </>
+                    ) : isVal ? (
+                      <span className="text-[9px]">{vs?.count7 ?? 0}/7</span>
+                    ) : (
+                      <span className="text-[9px]">{st.rate7 > 0 ? Math.round(st.rate7 * 100) + '%' : '0%'}</span>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-1 px-1 text-[10px] text-muted-foreground">
+            Zelle tippen: Haken/Wert setzen oder korrigieren (auch gestern). Messwerte als Zahl.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
       {/* Kopf: Modus */}
@@ -800,6 +1282,7 @@ export function HabitPanel({
           {(
             [
               ['today', 'Heute', Flame],
+              ['week', 'Woche', Table2],
               ['dashboard', 'Dashboard', BarChart3],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -818,13 +1301,43 @@ export function HabitPanel({
             </button>
           ))}
         </div>
-        {mode === 'dashboard' ? (
-          <Button variant="outline" size="sm" className="ml-auto h-9 text-xs" onClick={() => setGoalDialog('new')}>
-            <Target className="size-3.5" aria-hidden="true" />
-            Ziel
+        <div className="ml-auto flex items-center gap-1.5">
+          <input
+            ref={importRef}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            aria-label="Loop-Export Datei"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.currentTarget.value = '';
+              if (f) void onImportFile(f);
+            }}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 px-2 text-xs"
+            disabled={importBusy}
+            aria-label="Loop-Import"
+            onClick={() => importRef.current?.click()}
+          >
+            <Upload className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{importBusy ? 'Importiert …' : 'Import'}</span>
           </Button>
-        ) : null}
+          {mode === 'dashboard' ? (
+            <Button variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => setGoalDialog('new')}>
+              <Target className="size-3.5" aria-hidden="true" />
+              Ziel
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {importInfo ? (
+        <div className="rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground" role="status">
+          {importInfo}
+        </div>
+      ) : null}
 
       {undo ? (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-[11px]" role="status">
@@ -885,21 +1398,93 @@ export function HabitPanel({
             </div>
           </div>
 
-          {todays.length > 0 ? (
-            <ul className="space-y-2" aria-label="Heute fällig">
-              {todays.map((h) => renderCard(h))}
-            </ul>
-          ) : (
-            <p className="px-1 text-xs text-muted-foreground">Heute ist nichts fällig.</p>
-          )}
-
-          {others.length > 0 ? (
-            <div className="space-y-2 pt-1">
-              <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Nicht heute</h3>
-              <ul className="space-y-2">{others.map((h) => renderCard(h, true))}</ul>
+          {valueHabits.length > 0 ? (
+            <div className="space-y-2">
+              <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Messwerte</h3>
+              <ul className="space-y-2" aria-label="Messwerte heute">
+                {valueHabits.map((h) => (
+                  <ValueCard
+                    key={h.id}
+                    habit={h}
+                    entries={entriesFor(h.id)}
+                    today={today}
+                    goal={metricGoalFor(goals, h.id)}
+                    onSet={onSetHabitDay}
+                    onEdit={() => setHabitDialog(h)}
+                  />
+                ))}
+              </ul>
             </div>
           ) : null}
+
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between px-1">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Jeden Tag</h3>
+              <span className="text-[10px] tabular-nums text-muted-foreground">
+                {todays.filter((h) => statsById.get(h.id)!.doneToday).length} / {todays.length}
+              </span>
+            </div>
+            {todays.length > 0 ? (
+              <ul className="space-y-2" aria-label="Heute fällig">
+                {todays.map((h) => renderCard(h))}
+              </ul>
+            ) : (
+              <p className="px-1 text-xs text-muted-foreground">Heute ist nichts fällig.</p>
+            )}
+            {others.length > 0 ? (
+              <div className="space-y-2 pt-1">
+                <h3 className="px-1 text-[10px] uppercase tracking-wider text-muted-foreground">Nicht heute</h3>
+                <ul className="space-y-2">{others.map((h) => renderCard(h, true))}</ul>
+              </div>
+            ) : null}
+          </div>
+
+          {weeklyHabits.length > 0 ? (
+            <div className="space-y-2">
+              <div className="flex items-baseline justify-between px-1">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Diese Woche</h3>
+                <span className="text-[10px] tabular-nums text-muted-foreground">
+                  {(() => {
+                    const open = weeklyHabits.reduce((sum, h) => {
+                      const st = statsById.get(h.id)!;
+                      return sum + Math.max(0, (st.weekTarget ?? 0) - st.weekCount);
+                    }, 0);
+                    return open === 0 ? 'alles geschafft 🎉' : `noch ${open} offen`;
+                  })()}
+                </span>
+              </div>
+              <ul className="space-y-2" aria-label="Diese Woche">
+                {weeklyHabits.map((h) => renderCard(h, true))}
+              </ul>
+            </div>
+          ) : null}
+
+          {archivedHabits.length > 0 ? (
+            <details className="rounded-2xl border border-border/60 bg-card/50 px-3 py-2">
+              <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
+                Pausiert ({archivedHabits.length})
+              </summary>
+              <ul className="mt-2 space-y-1.5">
+                {archivedHabits.map((h) => (
+                  <li key={h.id} className="flex items-center gap-2 text-xs">
+                    <span className={cn('size-2 rounded-full opacity-50', dotOf(h.color))} aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">{h.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateHabit(h.id, { archived: false })}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-primary hover:bg-muted"
+                    >
+                      <Play className="size-3" aria-hidden="true" />
+                      Fortsetzen
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </>
+      ) : mode === 'week' ? (
+        renderWeek()
       ) : (
         <>
           {/* KPI */}
@@ -935,6 +1520,181 @@ export function HabitPanel({
             </div>
           </div>
 
+          {/* Messwerte */}
+          {valueHabits.length > 0 ? (
+            <section className="space-y-2">
+              <h3 className="px-1 text-sm font-semibold">Messwerte</h3>
+              <ul className="space-y-2" aria-label="Messwerte">
+                {valueHabits.map((h) => {
+                  const entries = entriesFor(h.id);
+                  const vs = valueStats(h, entries, today);
+                  const goal = metricGoalFor(goals, h.id);
+                  const gp = goal ? goalProgress(goal, habits, habitLogs, accountId, today) : null;
+                  const dec = decimalsOf(h);
+                  const open = metricDetailId === h.id;
+                  const good = vs.delta7 != null && (h.direction === 'up' ? vs.delta7 > 0 : vs.delta7 < 0);
+                  return (
+                    <li key={h.id} className="overflow-hidden rounded-2xl border border-border/60 bg-card/70 shadow-sm">
+                      <div className="flex items-center gap-2 px-3 py-2.5">
+                        <span className={cn('size-2.5 shrink-0 rounded-full', dotOf(h.color))} aria-hidden="true" />
+                        <button
+                          type="button"
+                          onClick={() => setMetricDetailId(open ? null : h.id)}
+                          aria-expanded={open}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-baseline gap-1.5 truncate text-sm font-medium">
+                              {h.name}
+                              <span className="tabular-nums">
+                                {fmtVal(vs.current, dec)} {h.unit}
+                              </span>
+                              {vs.delta7 != null ? (
+                                <span className={cn('text-[11px] tabular-nums font-normal', good ? 'text-primary' : 'text-muted-foreground')}>
+                                  {vs.delta7 > 0 ? '▲' : '▼'} {fmtVal(Math.abs(vs.delta7), dec)}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground tabular-nums">
+                              {vs.avg7 != null ? <span>7T {fmtVal(vs.avg7, dec)} {h.unit}</span> : <span>noch kein Eintrag</span>}
+                              {goal ? (
+                                <span>
+                                  Ziel {fmtVal(goal.target, dec)} {goal.unit}
+                                </span>
+                              ) : (
+                                <span>kein Ziel</span>
+                              )}
+                              {h.calendarId ? <Users className="size-3" aria-hidden="true" /> : null}
+                            </span>
+                            {goal && gp ? (
+                              <span className="mt-1.5 flex items-center gap-2">
+                                <span className="h-[4px] flex-1 overflow-hidden rounded-full bg-muted">
+                                  <span className="block h-full rounded-full bg-primary" style={{ width: `${gp.pct}%` }} />
+                                </span>
+                                <span className="w-8 shrink-0 text-right text-[10px] font-semibold tabular-nums">{gp.pct}%</span>
+                              </span>
+                            ) : null}
+                          </span>
+                          <MiniSpark series={vs.series.slice(-21)} width={54} height={22} goal={goal?.target ?? null} />
+                          <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${h.name} bearbeiten`}
+                          onClick={() => setHabitDialog(h)}
+                          className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <Pencil className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      {open ? (
+                        <div className="space-y-2 border-t border-border/40 px-3 py-2.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium">
+                              {fmtVal(vs.current, dec)} {h.unit}
+                            </span>
+                            <span className="text-muted-foreground tabular-nums">
+                              {vs.series.some((x) => x.raw != null) ? `seit ${fmtDateShort(vs.startIso ?? today)}` : ''}
+                            </span>
+                          </div>
+                          <MetricChart
+                            series={(() => {
+                              const first = vs.series.findIndex((x) => x.raw != null || x.ma7 != null);
+                              return first > 0 ? vs.series.slice(first) : vs.series;
+                            })()}
+                            goal={goal?.target ?? null}
+                            decimals={dec}
+                          />
+                          <p className="flex items-center gap-3 text-[10px] text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" /> 7T-Schnitt
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="size-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" /> Rohwerte
+                            </span>
+                            {goal ? (
+                              <span className="inline-flex items-center gap-1">
+                                <span className="h-px w-3 border-t border-dashed border-[var(--cal-7)]" aria-hidden="true" /> Ziel
+                              </span>
+                            ) : null}
+                          </p>
+                          <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] sm:grid-cols-3">
+                            <div>
+                              <dt className="text-muted-foreground">Δ seit Start</dt>
+                              <dd className="tabular-nums font-medium">
+                                {vs.deltaStart != null ? `${vs.deltaStart > 0 ? '+' : ''}${fmtVal(vs.deltaStart, dec)} ${h.unit}` : '—'}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-muted-foreground">Δ 7 Tage</dt>
+                              <dd className="tabular-nums font-medium">
+                                {vs.delta7 != null ? `${vs.delta7 > 0 ? '+' : ''}${fmtVal(vs.delta7, dec)} ${h.unit}` : '—'}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-muted-foreground">7T-Schnitt</dt>
+                              <dd className="tabular-nums font-medium">{vs.avg7 != null ? `${fmtVal(vs.avg7, dec)} ${h.unit}` : '—'}</dd>
+                            </div>
+                            <div>
+                              <dt className="text-muted-foreground">Tempo</dt>
+                              <dd className="inline-flex items-center gap-1 tabular-nums font-medium">
+                                {vs.pace != null ? (
+                                  <>
+                                    {vs.pace < 0 ? <TrendingDown className="size-3 text-primary" aria-hidden="true" /> : <TrendingUp className="size-3 text-primary" aria-hidden="true" />}
+                                    {vs.pace > 0 ? '+' : ''}
+                                    {fmtVal(vs.pace, Math.min(2, Math.max(1, dec)))} {h.unit}/Wo
+                                  </>
+                                ) : (
+                                  '—'
+                                )}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-muted-foreground">Min / Max</dt>
+                              <dd className="tabular-nums font-medium">
+                                {vs.min != null && vs.max != null ? `${fmtVal(vs.min, dec)} – ${fmtVal(vs.max, dec)} ${h.unit}` : '—'}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-muted-foreground">Einträge 7T</dt>
+                              <dd className="tabular-nums font-medium">{vs.count7}/7</dd>
+                            </div>
+                          </dl>
+                          {goal && gp ? (
+                            <div className="rounded-xl bg-muted/30 px-2.5 py-2 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <Target className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                                <span className="font-medium">
+                                  Ziel {fmtVal(goal.target, dec)} {goal.unit}
+                                </span>
+                                <span className="text-muted-foreground tabular-nums">
+                                  {gp.startValue != null ? `Start ${fmtVal(gp.startValue, dec)} · ` : ''}
+                                  {gp.remaining != null ? `noch ${fmtVal(gp.remaining, dec)} ${h.unit}` : ''}
+                                </span>
+                                {gp.achieved ? (
+                                  <span className="font-medium text-primary">Ziel erreicht 🎉</span>
+                                ) : gp.onTrack !== null ? (
+                                  <span className={gp.onTrack ? 'text-primary' : 'text-amber-500'}>
+                                    {gp.onTrack ? 'im Plan' : `im Rückstand (Soll ${fmtVal(gp.expected, dec)})`}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {gp.forecast && !gp.achieved ? (
+                                <div className="mt-0.5 text-[10px] text-muted-foreground">
+                                  Prognose: Ziel ca. {fmtDateShort(gp.forecast)} bei {fmtVal(Math.abs(gp.pace ?? 0), Math.min(2, Math.max(1, dec)))} {h.unit}/Woche
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
+
           {/* Heatmap gesamt */}
           <section className="rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm">
             <h3 className="mb-2 text-sm font-semibold">Letzte 12 Wochen</h3>
@@ -967,7 +1727,7 @@ export function HabitPanel({
           <section className="space-y-2">
             <h3 className="px-1 text-sm font-semibold">Gewohnheiten</h3>
             <ul className="space-y-2">
-              {habits.map((h) => {
+              {habits.filter((h) => h.type !== 'value').map((h) => {
                 const st = statsById.get(h.id)!;
                 const open = detailId === h.id;
                 return (
@@ -1090,6 +1850,7 @@ export function HabitPanel({
       {habitDialog ? (
         <HabitDialog
           habit={habitDialog === 'new' ? null : habitDialog}
+          goal={habitDialog === 'new' ? null : metricGoalFor(goals, habitDialog.id) ?? null}
           calendars={calendars}
           onClose={() => setHabitDialog(null)}
           onSave={async (draft) => {

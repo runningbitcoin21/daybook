@@ -823,6 +823,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   today={today}
                   weekStartsOn={weekStartsOn}
                   onAddHabit={daybook.addHabit}
+                  onImportHabits={daybook.importLoopHabits}
                   onUpdateHabit={daybook.updateHabit}
                   onRemoveHabit={daybook.removeHabit}
                   onSetHabitDay={daybook.setHabitDay}

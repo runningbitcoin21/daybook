@@ -18,6 +18,7 @@ import { nextCalendarColor } from '@/lib/calendars';
 import { allTags, cleanTags, inlineTags, toggleCheckbox, type Note, type NoteDraft, repairListLines } from '@/lib/notes';
 import { hasTagInBody, replaceTagInBody } from '@/lib/tagOps';
 import { monthKeyOf } from '@/lib/habits';
+import type { LoopHabitImport } from '@/lib/loopImport';
 
 export interface CalendarDraftShape {
   name: string;
@@ -34,6 +35,12 @@ export interface HabitDraft {
   type: HabitType;
   target: number;
   unit?: string;
+  step?: number;
+  decimals?: number;
+  direction?: 'up' | 'down';
+  start?: number | null;
+  /** Optionales Ziel direkt beim Anlegen/Bearbeiten (wird als Goal gespeichert). */
+  goalTarget?: number | null;
   color: string;
   schedule: HabitSchedule;
   why?: string;
@@ -47,6 +54,9 @@ export interface GoalDraft {
   target: number;
   unit?: string;
   linkedHabitId?: string | null;
+  metricHabitId?: string | null;
+  direction?: 'up' | 'down';
+  startValue?: number | null;
   start?: string | null;
   deadline?: string | null;
   current?: number;
@@ -314,6 +324,11 @@ export function useDaybookState(identity: Identity | null) {
           type: (r.data.type as HabitType | undefined) ?? 'yes',
           target: Number(r.data.target ?? 1) || 1,
           unit: String(r.data.unit ?? ''),
+          step: r.data.step != null ? Number(r.data.step) : undefined,
+          decimals: r.data.decimals != null ? Number(r.data.decimals) : undefined,
+          direction: r.data.direction === 'up' ? ('up' as const) : r.data.direction === 'down' ? ('down' as const) : undefined,
+          start: r.data.start != null ? Number(r.data.start) : null,
+          archivedAt: (r.data.archivedAt as string | null) ?? null,
           color: String(r.data.color ?? 'gruen'),
           schedule: (r.data.schedule as HabitSchedule | undefined) ?? { type: 'daily' },
           why: String(r.data.why ?? ''),
@@ -359,6 +374,9 @@ export function useDaybookState(identity: Identity | null) {
           target: Number(r.data.target ?? 0) || 0,
           unit: String(r.data.unit ?? ''),
           linkedHabitId: (r.data.linkedHabitId as string | null) ?? null,
+          metricHabitId: (r.data.metricHabitId as string | null) ?? null,
+          direction: r.data.direction === 'down' ? ('down' as const) : r.data.direction === 'up' ? ('up' as const) : undefined,
+          startValue: r.data.startValue != null ? Number(r.data.startValue) : null,
           start: (r.data.start as string | null) ?? null,
           deadline: (r.data.deadline as string | null) ?? null,
           current: Number(r.data.current ?? 0) || 0,
@@ -1093,10 +1111,19 @@ export function useDaybookState(identity: Identity | null) {
       type: draft.type,
       target: Math.max(1, Math.round(draft.target || 1)),
       unit: (draft.unit ?? '').trim(),
+      ...(draft.type === 'value'
+        ? {
+            step: Number.isFinite(Number(draft.step)) && Number(draft.step) > 0 ? Number(draft.step) : 1,
+            decimals: Math.max(0, Math.min(3, Math.round(draft.decimals ?? 1))),
+            direction: draft.direction === 'up' ? 'up' : 'down',
+            start: draft.start != null && Number.isFinite(Number(draft.start)) ? Number(draft.start) : null,
+          }
+        : {}),
       color: draft.color,
       schedule: draft.schedule,
       why: (draft.why ?? '').trim(),
       archived: draft.archived ?? Boolean(existing?.data.archived),
+      archivedAt: draft.archived ? (existing?.data.archivedAt ?? new Date().toISOString()) : null,
       createdAt: existing ? existing.data.createdAt : now,
       calendarId,
       createdBy: existing ? existing.data.createdBy : identity?.accountId || '',
@@ -1110,6 +1137,19 @@ export function useDaybookState(identity: Identity | null) {
   async function addHabit(draft: HabitDraft): Promise<string> {
     const id = crypto.randomUUID();
     await putHabit(id, draft);
+    if (draft.type === 'value' && draft.goalTarget != null && Number(draft.goalTarget) > 0) {
+      await putGoal(crypto.randomUUID(), {
+        title: `${draft.name.trim()} Ziel`,
+        why: '',
+        target: Number(draft.goalTarget),
+        unit: draft.unit ?? '',
+        linkedHabitId: null,
+        metricHabitId: id,
+        direction: draft.direction === 'up' ? 'up' : 'down',
+        startValue: draft.start ?? null,
+        calendarId: draft.calendarId ?? null,
+      });
+    }
     return id;
   }
 
@@ -1122,6 +1162,10 @@ export function useDaybookState(identity: Identity | null) {
       type: (row.data.type as HabitType | undefined) ?? 'yes',
       target: Number(row.data.target ?? 1) || 1,
       unit: String(row.data.unit ?? ''),
+      step: row.data.step != null ? Number(row.data.step) : undefined,
+      decimals: row.data.decimals != null ? Number(row.data.decimals) : undefined,
+      direction: row.data.direction === 'up' ? 'up' : row.data.direction === 'down' ? 'down' : undefined,
+      start: row.data.start != null ? Number(row.data.start) : null,
       color: String(row.data.color ?? 'gruen'),
       schedule: (row.data.schedule as HabitSchedule | undefined) ?? { type: 'daily' },
       why: String(row.data.why ?? ''),
@@ -1131,6 +1175,25 @@ export function useDaybookState(identity: Identity | null) {
     const merged: HabitDraft = { ...cur, ...draft };
     const oldRef = row.ref || '';
     const newRef = (merged.calendarId || '') as string;
+    const linkedMetricGoal = goals.find((g) => g.metricHabitId === id);
+    const syncMetricGoal = async (habitIdForGoal: string) => {
+      if (merged.type !== 'value') return;
+      const gt = merged.goalTarget != null ? Number(merged.goalTarget) : NaN;
+      if (!Number.isFinite(gt) || gt <= 0) return;
+      const payload = {
+        title: `${merged.name.trim()} Ziel`,
+        why: linkedMetricGoal?.why ?? '',
+        target: gt,
+        unit: merged.unit ?? '',
+        linkedHabitId: null,
+        metricHabitId: habitIdForGoal,
+        direction: merged.direction === 'up' ? ('up' as const) : ('down' as const),
+        startValue: merged.start ?? null,
+        calendarId: merged.calendarId ?? null,
+      };
+      if (linkedMetricGoal) await updateGoal(linkedMetricGoal.id, payload);
+      else await putGoal(crypto.randomUUID(), payload);
+    };
     if (oldRef && oldRef !== newRef) {
       // Wie bei Notizen: Umzug aus einem Kalender = neue Zeile + Grabstein,
       // sonst behalten alte Mitglieder die Kopie für immer.
@@ -1138,11 +1201,13 @@ export function useDaybookState(identity: Identity | null) {
       await putHabit(newId, { ...merged, calendarId: merged.calendarId || null }, row);
       await sync.queueTombstone('habits', id, oldRef);
       await db.deleteRow('habits', id);
+      await syncMetricGoal(newId);
       await refresh();
       if (identity) void sync.round(identity);
       return;
     }
     await putHabit(id, merged, row);
+    await syncMetricGoal(id);
     // Privat → Kalender: bestehende Monatslogs mit umziehen, damit der
     // Verlauf beim Teilen nicht nur auf dem eigenen Gerät liegt.
     if (!oldRef && newRef) {
@@ -1162,6 +1227,10 @@ export function useDaybookState(identity: Identity | null) {
       await sync.queueTombstone('habitLogs', lg.id, lg.ref);
       await db.deleteRow('habitLogs', lg.id);
     }
+    for (const gr of (await db.allRows('goals')).filter((r) => String(r.data.metricHabitId ?? '') === id)) {
+      await sync.queueTombstone('goals', gr.id, gr.ref);
+      await db.deleteRow('goals', gr.id);
+    }
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -1177,7 +1246,7 @@ export function useDaybookState(identity: Identity | null) {
     const ref = hrow.ref || '';
     const existing = await db.getRow('habitLogs', id);
     const entries: Record<string, number> = { ...(((existing?.data.entries as Record<string, number> | undefined) ?? {})) };
-    if (value === null || value === 0) delete entries[iso];
+    if (value === null || (value === 0 && String(hrow.data.type ?? '') !== 'value')) delete entries[iso];
     else entries[iso] = value;
     const now = Date.now();
     // Auch leere Monatslogs als Zeile behalten: Löschen + sofort neu Abhaken
@@ -1193,7 +1262,95 @@ export function useDaybookState(identity: Identity | null) {
     void sync.round(identity);
   }
 
-  async function putGoal(id: string, draft: GoalDraft, existing?: Row) {
+  /** Loop-Habits-Export übernehmen: Definitionen + Tageswerte + Ziel (Messwert). */
+  async function importLoopHabits(items: LoopHabitImport[]): Promise<{ habits: number; entries: number }> {
+    if (!identity) return { habits: 0, entries: 0 };
+    const acc = identity.accountId;
+    const now = Date.now();
+    let pos = Math.max(-1, ...habits.map((h) => h.position));
+    let gpos = Math.max(-1, ...goals.map((g) => g.position));
+    let entriesCount = 0;
+    for (const item of items) {
+      const id = crypto.randomUUID();
+      pos += 1;
+      const months: Record<string, Record<string, number>> = {};
+      let firstIso: string | null = null;
+      for (const iso of Object.keys(item.entries).sort()) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+        if (!firstIso) firstIso = iso;
+        const month = iso.slice(0, 7);
+        if (!months[month]) months[month] = {};
+        months[month][iso] = item.entries[iso];
+        entriesCount += 1;
+      }
+      const firstVal = firstIso ? item.entries[firstIso] : null;
+      const data: Record<string, unknown> = {
+        name: item.name,
+        question: item.question,
+        type: item.type,
+        target: 1,
+        unit: item.unit,
+        color: item.color,
+        schedule: item.schedule,
+        why: item.why,
+        archived: false,
+        archivedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        calendarId: null,
+        createdBy: acc,
+        position: pos,
+      };
+      if (item.type === 'value') {
+        data.step = item.step;
+        data.decimals = item.decimals;
+        data.direction = item.direction;
+        data.start = firstVal;
+      }
+      await db.putRow({ kind: 'habits', id, ref: '', updatedAt: now, data });
+      for (const [month, entries] of Object.entries(months)) {
+        await db.putRow({
+          kind: 'habitLogs',
+          id: `${id}:${month}:${acc.slice(0, 8)}`,
+          ref: '',
+          updatedAt: now,
+          data: { habitId: id, month, account: acc, entries, updatedAt: now },
+        });
+      }
+      if (item.type === 'value' && item.target != null && firstVal != null) {
+        gpos += 1;
+        await db.putRow({
+          kind: 'goals',
+          id: crypto.randomUUID(),
+          ref: '',
+          updatedAt: now,
+          data: {
+            title: `${item.name} Ziel`,
+            why: '',
+            target: item.target,
+            unit: item.unit,
+            linkedHabitId: null,
+            metricHabitId: id,
+            direction: item.direction,
+            startValue: firstVal,
+            start: null,
+            deadline: null,
+            current: 0,
+            milestones: [],
+            createdAt: now,
+            calendarId: null,
+            createdBy: acc,
+            position: gpos,
+          },
+        });
+      }
+    }
+    await refresh();
+    if (identity) void sync.round(identity);
+    return { habits: items.length, entries: entriesCount };
+  }
+
+  async function putGoal(id: string, draft: GoalDraft, existing?: Row, keepRow = false) {
     const now = Date.now();
     const calendarId = draft.calendarId !== undefined ? (draft.calendarId || null) : existing ? ((existing.data.calendarId as string | null) ?? null) : null;
     const ref = calendarId ?? '';
@@ -1201,9 +1358,12 @@ export function useDaybookState(identity: Identity | null) {
       ...(existing?.data ?? {}),
       title: draft.title.trim(),
       why: (draft.why ?? '').trim(),
-      target: Math.max(0, Math.round(draft.target || 0)),
+      target: Math.max(0, Number(draft.target) || 0),
       unit: (draft.unit ?? '').trim(),
       linkedHabitId: draft.linkedHabitId || null,
+      metricHabitId: draft.metricHabitId || null,
+      direction: draft.direction === 'down' ? 'down' : draft.direction === 'up' ? 'up' : undefined,
+      startValue: draft.startValue != null && Number.isFinite(Number(draft.startValue)) ? Number(draft.startValue) : null,
       start: draft.start || null,
       deadline: draft.deadline || null,
       current: Math.max(0, draft.current ?? 0),
@@ -1213,7 +1373,8 @@ export function useDaybookState(identity: Identity | null) {
       createdBy: existing ? existing.data.createdBy : identity?.accountId || '',
       position: existing ? existing.data.position : Math.max(-1, ...goals.map((g) => g.position)) + 1,
     };
-    await db.putRow({ kind: 'goals', id, ref, updatedAt: now, data });
+    const rowRef = keepRow && existing ? existing.ref : ref;
+    await db.putRow({ kind: 'goals', id, ref: rowRef, updatedAt: now, data });
     await refresh();
     if (identity) void sync.round(identity);
   }
@@ -1233,6 +1394,9 @@ export function useDaybookState(identity: Identity | null) {
       target: Number(row.data.target ?? 0) || 0,
       unit: String(row.data.unit ?? ''),
       linkedHabitId: (row.data.linkedHabitId as string | null) ?? null,
+      metricHabitId: (row.data.metricHabitId as string | null) ?? null,
+      direction: row.data.direction === 'down' ? 'down' : row.data.direction === 'up' ? 'up' : undefined,
+      startValue: row.data.startValue != null ? Number(row.data.startValue) : null,
       start: (row.data.start as string | null) ?? null,
       deadline: (row.data.deadline as string | null) ?? null,
       current: Number(row.data.current ?? 0) || 0,
@@ -1279,6 +1443,7 @@ export function useDaybookState(identity: Identity | null) {
     habitLogs,
     goals,
     addHabit,
+    importLoopHabits,
     updateHabit,
     removeHabit,
     setHabitDay,

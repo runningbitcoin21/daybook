@@ -18,7 +18,7 @@ export function monthKeyOf(iso: string): string {
 }
 
 export function isScheduledOn(habit: Habit, iso: string): boolean {
-  if (habit.type === 'quit') return true;
+  if (habit.type === 'quit' || habit.type === 'value') return true;
   if (habit.schedule.type === 'daily') return true;
   if (habit.schedule.type === 'weekdays') return (habit.schedule.days ?? [1, 2, 3, 4, 5]).includes(weekdayOf(iso));
   return true; // timesPerWeek: jeder Tag darf zählen
@@ -30,6 +30,7 @@ export function targetOf(habit: Habit): number {
 
 export function isDoneValue(habit: Habit, value: number | undefined | null): boolean {
   if (value == null || value < 0) return false;
+  if (habit.type === 'value') return Number.isFinite(value);
   if (habit.type === 'count') return value >= targetOf(habit);
   return value >= 1;
 }
@@ -314,7 +315,7 @@ export function heatmap(
     let done = 0;
     let due = 0;
     for (const h of habits) {
-      if (h.archived) continue;
+      if (h.archived || h.type === 'value') continue;
       const entries = entriesFor(h.id);
       if (h.schedule.type === 'timesPerWeek' || h.type === 'quit') continue;
       if (!isScheduledOn(h, iso) || entries[iso] === SKIP) continue;
@@ -331,7 +332,7 @@ export function weekdayRates(habits: Habit[], entriesFor: (habitId: string) => E
   const from = addDays(today, -(weeks * 7 - 1));
   const sums = Array.from({ length: 7 }, () => ({ done: 0, due: 0 }));
   for (const h of habits) {
-    if (h.archived || h.schedule.type === 'timesPerWeek' || h.type === 'quit') continue;
+    if (h.archived || h.schedule.type === 'timesPerWeek' || h.type === 'quit' || h.type === 'value') continue;
     const entries = entriesFor(h.id);
     let d = from;
     while (d <= today) {
@@ -363,7 +364,7 @@ export function kpis(
   today: string,
   weekStartsOn: 0 | 1 = 1,
 ): Kpis {
-  const active = habits.filter((h) => !h.archived);
+  const active = habits.filter((h) => !h.archived && h.type !== 'value');
   let todayDone = 0;
   let todayDue = 0;
   let bestStreak = 0;
@@ -402,7 +403,7 @@ export function kpis(
     let due = 0;
     let ok = true;
     for (const h of active) {
-      if (h.type === 'quit' || h.schedule.type === 'timesPerWeek') continue;
+      if (h.type === 'quit' || h.type === 'value' || h.schedule.type === 'timesPerWeek') continue;
       const entries = entriesFor(h.id);
       if (!isScheduledOn(h, d) || entries[d] === SKIP) continue;
       due += 1;
@@ -458,6 +459,132 @@ export function compareMembers(habit: Habit, logs: HabitLog[], today: string): M
   return out.sort((a, b) => b.rate7 - a.rate7 || b.streak - a.streak);
 }
 
+
+/* ----------------------------------------------------------- Messwerte (Wert) */
+
+export function decimalsOf(habit: Habit): number {
+  const d = habit.decimals != null ? habit.decimals : habit.step && habit.step < 1 ? 1 : 0;
+  return Math.max(0, Math.min(3, Math.round(d)));
+}
+
+export function stepOf(habit: Habit): number {
+  const st = habit.step != null && habit.step > 0 ? habit.step : 1;
+  return st;
+}
+
+export function roundTo(value: number, decimals: number): number {
+  const f = 10 ** Math.max(0, decimals);
+  return Math.round(value * f) / f;
+}
+
+export interface ValuePoint {
+  iso: string;
+  value: number;
+}
+
+export interface ValueStats {
+  current: number | null;
+  currentIso: string | null;
+  start: number | null;
+  startIso: string | null;
+  deltaStart: number | null;
+  avg7: number | null;
+  delta7: number | null;
+  pace: number | null;
+  min: number | null;
+  max: number | null;
+  count7: number;
+  series: { iso: string; raw: number | null; ma7: number | null }[];
+  points: ValuePoint[];
+}
+
+export function rawPoints(entries: Entries, upTo?: string): ValuePoint[] {
+  const out: ValuePoint[] = [];
+  for (const [iso, v] of Object.entries(entries)) {
+    if (!Number.isFinite(v) || v < 0) continue;
+    if (upTo && iso > upTo) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+    out.push({ iso, value: v });
+  }
+  out.sort((a, b) => a.iso.localeCompare(b.iso));
+  return out;
+}
+
+function mean(nums: number[]): number | null {
+  if (nums.length === 0) return null;
+  return nums.reduce((a, b) => a + b, 0) / nums.length;
+}
+
+/** Messwert-Statistik: aktuell, 7T-Schnitt, Δ, Tempo (Regression, kg/Woche) + Serie. */
+export function valueStats(habit: Habit, entries: Entries, today: string, days = 84): ValueStats {
+  const points = rawPoints(entries, today);
+  const currentPoint = points.length ? points[points.length - 1] : null;
+  const current = currentPoint ? currentPoint.value : null;
+  const first = points.length ? points[0] : null;
+  const inRange = (from: string, to: string) => points.filter((p) => p.iso >= from && p.iso <= to).map((p) => p.value);
+  const avg7Raw = mean(inRange(addDays(today, -6), today));
+  const prev7Raw = mean(inRange(addDays(today, -13), addDays(today, -7)));
+  const avg7 = avg7Raw != null ? roundTo(avg7Raw, 3) : null;
+  const delta7 = current != null && prev7Raw != null ? roundTo(current - prev7Raw, 3) : null;
+  // Tempo: lineare Regression über die letzten 28 Tage (x = Tage seit erstem Punkt, y = Wert)
+  const recent = points.filter((p) => p.iso >= addDays(today, -27));
+  let pace: number | null = null;
+  if (recent.length >= 3) {
+    const t0 = recent[0].iso;
+    const xs = recent.map((p) => diffDays(t0, p.iso));
+    const ys = recent.map((p) => p.value);
+    const mx = mean(xs)!;
+    const my = mean(ys)!;
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < xs.length; i += 1) {
+      num += (xs[i] - mx) * (ys[i] - my);
+      den += (xs[i] - mx) ** 2;
+    }
+    if (den > 0) pace = roundTo((num / den) * 7, 3);
+  }
+  const series: { iso: string; raw: number | null; ma7: number | null }[] = [];
+  const rawMap = new Map(points.map((p) => [p.iso, p.value]));
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const iso = addDays(today, -i);
+    const m = mean(inRange(addDays(iso, -6), iso));
+    series.push({ iso, raw: rawMap.get(iso) ?? null, ma7: m != null ? roundTo(m, 2) : null });
+  }
+  return {
+    current,
+    currentIso: currentPoint ? currentPoint.iso : null,
+    start: first ? first.value : null,
+    startIso: first ? first.iso : null,
+    deltaStart: current != null && first ? roundTo(current - first.value, 3) : null,
+    avg7,
+    delta7,
+    pace,
+    min: points.length ? Math.min(...points.map((p) => p.value)) : null,
+    max: points.length ? Math.max(...points.map((p) => p.value)) : null,
+    count7: points.filter((p) => p.iso >= addDays(today, -6)).length,
+    series,
+    points,
+  };
+}
+
+/** Prognose-Datum: Ziel in X Wochen beim aktuellen Tempo (nur wenn Richtung passt). */
+export function forecastDate(target: number, current: number, direction: 'up' | 'down', pace: number | null, today: string): string | null {
+  if (pace == null || pace === 0) return null;
+  const remaining = direction === 'down' ? current - target : target - current;
+  if (remaining <= 0) return null;
+  const good = direction === 'down' ? pace < 0 : pace > 0;
+  if (!good) return null;
+  const weeks = remaining / Math.abs(pace);
+  if (weeks > 104) return null;
+  return addDays(today, Math.ceil(weeks * 7));
+}
+
+/** Ziel, das an einem Messwert hängt. */
+export function metricGoalFor(goals: Goal[], habitId: string): Goal | undefined {
+  return goals.find((g) => g.metricHabitId === habitId);
+}
+
+
 export interface GoalProgress {
   current: number;
   target: number;
@@ -468,13 +595,66 @@ export interface GoalProgress {
   milestonesTotal: number;
   /** true = Fortschritt kommt aus Habit-Logs automatisch. */
   auto: boolean;
+  achieved: boolean;
+  /** true = Fortschritt aus einem Messwert (type=value). */
+  metric: boolean;
+  direction: 'up' | 'down';
+  startValue: number | null;
+  remaining: number | null;
+  pace: number | null;
+  forecast: string | null;
 }
 
 export function goalProgress(goal: Goal, habits: Habit[], logs: HabitLog[], accountId: string, today: string): GoalProgress {
   const habit = goal.linkedHabitId ? habits.find((h) => h.id === goal.linkedHabitId) : undefined;
   let current = 0;
   let target = Math.max(0, goal.target || 0);
-  let auto = false;
+  let auto: boolean;
+  const metricHabit = goal.metricHabitId ? habits.find((h) => h.id === goal.metricHabitId) : undefined;
+  if (metricHabit) {
+    const entries = entriesOf(logs, metricHabit.id, accountId);
+    const vs = valueStats(metricHabit, entries, today);
+    const cur = vs.current ?? 0;
+    const startValue = goal.startValue ?? vs.start ?? cur;
+    const direction: 'up' | 'down' = goal.direction ?? (target < startValue ? 'down' : 'up');
+    const denom = direction === 'down' ? startValue - target : target - startValue;
+    let pct = 0;
+    if (denom > 0) {
+      const raw = direction === 'down' ? (startValue - cur) / denom : (cur - startValue) / denom;
+      pct = Math.max(0, Math.min(100, Math.round(raw * 100)));
+    } else if (vs.current != null && (direction === 'down' ? cur <= target : cur >= target)) {
+      pct = 100;
+    }
+    const achieved = vs.current != null && (direction === 'down' ? cur <= target : cur >= target);
+    const remaining = vs.current == null ? null : Math.max(0, direction === 'down' ? cur - target : target - cur);
+    let expected: number | null = null;
+    let onTrack: boolean | null = null;
+    if (goal.start && goal.deadline) {
+      const total = diffDays(goal.start, goal.deadline) + 1;
+      if (total > 0) {
+        const elapsed = Math.min(total, Math.max(0, diffDays(goal.start, today) + 1));
+        expected = startValue + ((target - startValue) * elapsed) / total;
+        onTrack = achieved || (direction === 'down' ? cur <= expected : cur >= expected);
+      }
+    }
+    return {
+      current: vs.current ?? 0,
+      target,
+      pct,
+      onTrack,
+      expected,
+      milestonesDone: goal.milestones.filter((m) => m.done).length,
+      milestonesTotal: goal.milestones.length,
+      auto: true,
+      achieved,
+      metric: true,
+      direction,
+      startValue,
+      remaining,
+      pace: vs.pace,
+      forecast: achieved ? null : forecastDate(target, cur, direction, vs.pace, today),
+    };
+  }
   if (habit) {
     auto = true;
     const entries = entriesOf(logs, habit.id, accountId);
@@ -491,6 +671,7 @@ export function goalProgress(goal: Goal, habits: Habit[], logs: HabitLog[], acco
     if (target <= 0) target = goal.milestones.length;
     current = done;
   } else {
+    auto = false;
     current = Math.max(0, goal.current || 0);
   }
   const pct = target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 0;
@@ -513,6 +694,13 @@ export function goalProgress(goal: Goal, habits: Habit[], logs: HabitLog[], acco
     milestonesDone: goal.milestones.filter((m) => m.done).length,
     milestonesTotal: goal.milestones.length,
     auto,
+    achieved: target > 0 && current >= target,
+    metric: false,
+    direction: 'up',
+    startValue: null,
+    remaining: target > 0 ? Math.max(0, target - current) : null,
+    pace: null,
+    forecast: null,
   };
 }
 

@@ -15,6 +15,27 @@ export interface HabitCalendarOpt {
 }
 
 const DAY_LABELS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+/** Zahl aus deutschem/englischem Tipp („78,7" oder „78.7"). */
+function parseNum(raw: string): number | null {
+  const n = Number(String(raw).trim().replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+function decimalsForStep(step: number): number {
+  if (step >= 1) return 0;
+  if (step >= 0.1) return 1;
+  if (step >= 0.01) return 2;
+  return 3;
+}
+
+const VALUE_PRESETS: { label: string; name: string; unit: string; step: number }[] = [
+  { label: 'Gewicht', name: 'Gewicht', unit: 'kg', step: 0.1 },
+  { label: 'Schlaf', name: 'Schlaf', unit: 'h', step: 0.5 },
+  { label: 'Stimmung', name: 'Stimmung', unit: '/10', step: 1 },
+  { label: 'Sparen', name: 'Sparen', unit: '€', step: 50 },
+  { label: 'Schritte', name: 'Schritte', unit: 'S.', step: 500 },
+];
 const DAY_VALUES = [1, 2, 3, 4, 5, 6, 0];
 
 function ColorDots({ value, onChange }: { value: string; onChange: (key: string) => void }) {
@@ -91,11 +112,14 @@ function SharedHint({ calendarId, calendars }: { calendarId: string; calendars: 
 
 export function HabitDialog({
   habit,
+  goal,
   calendars,
   onClose,
   onSave,
 }: {
   habit: Habit | null;
+  /** Bestehendes Ziel für diesen Messwert (für Vorbelegung). */
+  goal?: Goal | null;
   calendars: HabitCalendarOpt[];
   onClose: () => void;
   onSave: (draft: HabitDraft) => void | Promise<void>;
@@ -105,6 +129,10 @@ export function HabitDialog({
   const [type, setType] = useState<HabitType>(habit?.type ?? 'yes');
   const [target, setTarget] = useState(String(habit?.target ?? 1));
   const [unit, setUnit] = useState(habit?.unit ?? '');
+  const [step, setStep] = useState(String(habit?.step ?? 0.1));
+  const [direction, setDirection] = useState<'up' | 'down'>(goal?.direction ?? habit?.direction ?? 'down');
+  const [startVal, setStartVal] = useState(habit?.start != null ? String(habit.start) : '');
+  const [goalTarget, setGoalTarget] = useState(goal ? String(goal.target) : '');
   const [schedType, setSchedType] = useState<HabitSchedule['type']>(habit?.schedule.type ?? 'daily');
   const [days, setDays] = useState<number[]>(habit?.schedule.days ?? [1, 2, 3, 4, 5]);
   const [times, setTimes] = useState(String(habit?.schedule.times ?? 3));
@@ -118,15 +146,23 @@ export function HabitDialog({
     if (!valid || saving) return;
     setSaving(true);
     try {
+      const valueStep = Math.max(0.01, parseNum(step) ?? 0.1);
+      const parsedStart = parseNum(startVal);
+      const parsedGoal = parseNum(goalTarget);
       await onSave({
         name: name.trim(),
         question: '',
         type,
         target: type === 'count' ? Math.max(1, parseInt(target, 10) || 1) : 1,
-        unit: type === 'count' ? unit.trim() : '',
+        unit: type === 'count' || type === 'value' ? unit.trim() : '',
+        step: type === 'value' ? valueStep : undefined,
+        decimals: type === 'value' ? decimalsForStep(valueStep) : undefined,
+        direction: type === 'value' ? direction : undefined,
+        start: type === 'value' ? parsedStart : null,
+        goalTarget: type === 'value' && parsedGoal != null && parsedGoal > 0 ? parsedGoal : null,
         color,
         schedule:
-          schedType === 'daily' || type === 'quit'
+          schedType === 'daily' || type === 'quit' || type === 'value'
             ? { type: 'daily' }
             : schedType === 'weekdays'
               ? { type: 'weekdays', days: days.slice().sort() }
@@ -165,12 +201,13 @@ export function HabitDialog({
 
           <div>
             <div className="mb-1 text-[11px] font-medium text-muted-foreground">Art</div>
-            <div role="group" aria-label="Art" className="grid grid-cols-3 gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5">
+            <div role="group" aria-label="Art" className="grid grid-cols-4 gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5">
               {(
                 [
                   ['yes', 'Ja/Nein'],
                   ['count', 'Menge'],
-                  ['quit', 'Verzichten'],
+                  ['value', 'Wert'],
+                  ['quit', 'Verzicht'],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -215,7 +252,106 @@ export function HabitDialog({
             </div>
           ) : null}
 
-          {type !== 'quit' ? (
+          {type === 'value' ? (
+            <div className="space-y-2">
+              {!habit ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {VALUE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        if (!name.trim() || VALUE_PRESETS.some((x) => x.name === name.trim())) setName(preset.name);
+                        setUnit(preset.unit);
+                        setStep(String(preset.step));
+                      }}
+                      className="rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-[11px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex gap-2">
+                <label className="flex-1 text-[11px] text-muted-foreground">
+                  Einheit
+                  <input
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    placeholder="kg, €, h …"
+                    aria-label="Einheit Wert"
+                    className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+                  />
+                </label>
+                <label className="flex-1 text-[11px] text-muted-foreground">
+                  Schritt
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0.01}
+                    value={step}
+                    onChange={(e) => setStep(e.target.value)}
+                    aria-label="Schrittweite"
+                    className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+                  />
+                </label>
+              </div>
+              <div className="flex gap-2">
+                <label className="flex-1 text-[11px] text-muted-foreground">
+                  Startwert (optional)
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={startVal}
+                    onChange={(e) => setStartVal(e.target.value)}
+                    placeholder="z. B. 78,9"
+                    aria-label="Startwert"
+                    className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+                  />
+                </label>
+                <label className="flex-1 text-[11px] text-muted-foreground">
+                  Zielwert (optional)
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={goalTarget}
+                    onChange={(e) => setGoalTarget(e.target.value)}
+                    placeholder="z. B. 75,0"
+                    aria-label="Zielwert des Messwerts"
+                    className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+                  />
+                </label>
+              </div>
+              {goalTarget.trim() ? (
+                <div role="group" aria-label="Richtung" className="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5">
+                  {(
+                    [
+                      ['down', 'Weniger ist besser'],
+                      ['up', 'Mehr ist besser'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={direction === id}
+                      onClick={() => setDirection(id)}
+                      className={cn(
+                        'h-8 rounded-md px-1 text-[11px] transition-colors',
+                        direction === id ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <p className="text-[11px] text-muted-foreground">
+                Ein Wert pro Tag (Zahl eintragen, überschreibt den Tag). Zählt nicht in die Routine-Quote; Ziel wird im Dashboard als Linie/Prognose gezeigt.
+              </p>
+            </div>
+          ) : null}
+
+          {type !== 'quit' && type !== 'value' ? (
             <div>
               <div className="mb-1 text-[11px] font-medium text-muted-foreground">Plan</div>
               <div role="group" aria-label="Plan" className="grid grid-cols-3 gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5">
@@ -319,10 +455,17 @@ export function GoalDialog({
   const [why, setWhy] = useState(goal?.why ?? '');
   const [target, setTarget] = useState(String(goal?.target ?? 20));
   const [unit, setUnit] = useState(goal?.unit ?? '×');
-  const [linkedHabitId, setLinkedHabitId] = useState(goal?.linkedHabitId ?? '');
+  const [link, setLink] = useState(
+    goal?.metricHabitId ? `m:${goal.metricHabitId}` : goal?.linkedHabitId ? `h:${goal.linkedHabitId}` : '',
+  );
+  const [direction, setDirection] = useState<'up' | 'down'>(goal?.direction ?? 'down');
+  const [startValue, setStartValue] = useState(goal?.startValue != null ? String(goal.startValue) : '');
   const [start, setStart] = useState(goal?.start ?? today);
   const [deadline, setDeadline] = useState(goal?.deadline ?? '');
   const [calId, setCalId] = useState(goal?.calendarId ?? '');
+  const linkedHabitId = link.startsWith('h:') ? link.slice(2) : '';
+  const metricHabitId = link.startsWith('m:') ? link.slice(2) : '';
+  const metricHabit = metricHabitId ? habits.find((h) => h.id === metricHabitId && h.type === 'value') : undefined;
   const [milestones, setMilestones] = useState<GoalMilestone[]>(goal?.milestones ?? []);
   const [msInput, setMsInput] = useState('');
   const [saving, setSaving] = useState(false);
@@ -338,12 +481,16 @@ export function GoalDialog({
     if (!title.trim() || saving) return;
     setSaving(true);
     try {
+      const parsedTarget = parseNum(target);
       await onSave({
         title: title.trim(),
         why: why.trim(),
-        target: Math.max(0, parseInt(target, 10) || 0),
-        unit: unit.trim(),
+        target: Math.max(0, parsedTarget ?? 0),
+        unit: (unit.trim() || metricHabit?.unit || '').trim(),
         linkedHabitId: linkedHabitId || null,
+        metricHabitId: metricHabitId || null,
+        direction: metricHabitId ? direction : undefined,
+        startValue: metricHabitId ? parseNum(startValue) : null,
         start: start || null,
         deadline: deadline || null,
         current: goal?.current ?? 0,
@@ -382,6 +529,8 @@ export function GoalDialog({
               Zielwert
               <input
                 type="number"
+                inputMode="decimal"
+                step="any"
                 min={0}
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
@@ -400,21 +549,87 @@ export function GoalDialog({
             </label>
           </div>
           <label className="block text-[11px] text-muted-foreground">
-            Mit Gewohnheit verknüpfen (Fortschritt automatisch)
+            Fortschritt automatisch aus …
             <select
-              value={linkedHabitId}
-              onChange={(e) => setLinkedHabitId(e.target.value)}
+              value={link}
+              onChange={(e) => {
+                const val = e.target.value;
+                setLink(val);
+                if (val.startsWith('m:')) {
+                  const mh = habits.find((h) => h.id === val.slice(2));
+                  if (mh) {
+                    setUnit(mh.unit || '');
+                    if (mh.name.toLowerCase().includes('gewicht') && !title.trim()) setTitle('Gewicht Ziel');
+                  }
+                }
+              }}
               aria-label="Mit Gewohnheit verknüpfen"
               className="mt-1 h-9 w-full rounded-lg border border-border/60 bg-background px-2 text-xs text-foreground"
             >
               <option value="">Keine — manuell / Meilensteine</option>
-              {habits.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
+              {habits.filter((h) => h.type !== 'value').length > 0 ? (
+                <optgroup label="Gewohnheit (erfüllte Tage zählen)">
+                  {habits
+                    .filter((h) => h.type !== 'value')
+                    .map((h) => (
+                      <option key={h.id} value={`h:${h.id}`}>
+                        {h.name}
+                      </option>
+                    ))}
+                </optgroup>
+              ) : null}
+              {habits.filter((h) => h.type === 'value').length > 0 ? (
+                <optgroup label="Messwert (Zahl)">
+                  {habits
+                    .filter((h) => h.type === 'value')
+                    .map((h) => (
+                      <option key={h.id} value={`m:${h.id}`}>
+                        {h.name}
+                        {h.unit ? ` (${h.unit})` : ''}
+                      </option>
+                    ))}
+                </optgroup>
+              ) : null}
             </select>
           </label>
+          {metricHabit ? (
+            <div className="space-y-2">
+              <div role="group" aria-label="Zielrichtung" className="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5">
+                {(
+                  [
+                    ['down', 'Weniger ist besser'],
+                    ['up', 'Mehr ist besser'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={direction === id}
+                    onClick={() => setDirection(id)}
+                    className={cn(
+                      'h-8 rounded-md px-1 text-[11px] transition-colors',
+                      direction === id ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="block text-[11px] text-muted-foreground">
+                Startwert für Fortschritt (optional — sonst erster Eintrag)
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  value={startValue}
+                  onChange={(e) => setStartValue(e.target.value)}
+                  placeholder="z. B. 78,9"
+                  aria-label="Startwert Ziel"
+                  className="mt-1 h-9 w-full rounded-lg border border-border/60 bg-background px-2 text-xs text-foreground"
+                />
+              </label>
+            </div>
+          ) : null}
           <div className="flex gap-2">
             <label className="flex-1 text-[11px] text-muted-foreground">
               Start
