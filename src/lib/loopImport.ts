@@ -95,6 +95,10 @@ function parseDate(iso: string): string | null {
   return s.slice(0, 10);
 }
 
+const isYesValue = (raw: string): boolean => /^(yes|true|1)/i.test(raw.trim()) && !/^no$/i.test(raw.trim());
+
+const normName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9äöüß]+/g, '');
+
 /** Kern: aus Datei-Texten (Name → Inhalt) generische Habits bauen. */
 export function parseLoopFiles(files: { name: string; text: string }[]): LoopImportResult {
   const warnings: string[] = [];
@@ -185,7 +189,7 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
           if (def.type === 'value') {
             const v = numericScale(raw);
             if (v != null) def.entries[iso] = Math.round(v * 1000) / 1000;
-          } else if (/^(yes|true|1)$/i.test(raw) || Number(raw) > 0) {
+          } else if (isYesValue(raw) || Number(raw) > 0) {
             def.entries[iso] = 1;
           }
         }
@@ -197,7 +201,10 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
   for (const f of files) {
     if (!/\/Checkmarks\.csv$/i.test(f.name)) continue;
     const folder = f.name.split('/').slice(0, -1).join('/');
-    const def = defs.find((d) => folder === `${d.pos} ${d.name}` || folder === d.name || folder.startsWith(`${d.pos} `) || folder.includes(d.name));
+    const folderName = folder.replace(/^\d+[\s_-]*/, '');
+    const def =
+      defs.find((d) => normName(folderName) === normName(d.name)) ??
+      defs.find((d) => folder === `${d.pos} ${d.name}` || folder === d.name || folder.startsWith(`${d.pos} `));
     if (!def) continue;
     const cr = parseCsv(f.text);
     if (cr.length < 2) continue;
@@ -213,7 +220,7 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
       if (def.type === 'value') {
         const v = numericScale(raw);
         if (v != null) def.entries[iso] = Math.round(v * 1000) / 1000;
-      } else if (/^(yes|true|1)$/i.test(raw) || Number(raw) > 0) {
+      } else if (isYesValue(raw) || Number(raw) > 0) {
         def.entries[iso] = 1;
       }
     }

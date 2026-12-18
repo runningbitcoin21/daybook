@@ -10,6 +10,10 @@ const CHECK = `Date,Gewicht,
 2026-12-18,78700,
 2026-12-17,78800,
 2026-12-01,UNKNOWN,`;
+const FOLDER = `Date,Value,Notes
+2026-12-14,YES_AUTO,
+2026-12-13,YES_MANUAL,
+2026-12-15,UNKNOWN,`;
 
 describe('Loop-Import', () => {
   it('mappt Habits.csv: Frequenz, Farbe, Typ, Ziel, Richtung; Werte /1000', () => {
@@ -29,6 +33,25 @@ describe('Loop-Import', () => {
     expect(w.step).toBeCloseTo(0.1);
     expect(w.direction).toBe('down');
     expect(w.entries).toEqual({ '2026-12-17': 78.8, '2026-12-18': 78.7 });
+  });
+  it('liest YES_AUTO/YES_MANUAL aus Ordner-Checkmarks (sanitized Ordnername)', () => {
+    const r = parseLoopFiles([
+      { name: 'Habits.csv', text: HABITS },
+      { name: '001 Fitness  Klettern/Checkmarks.csv', text: FOLDER },
+    ]);
+    expect(r.habits[0].entries).toEqual({ '2026-12-13': 1, '2026-12-14': 1 });
+  });
+  it('liest den echten Loop-ZIP-Export (voller Export mit YES-Historie)', async () => {
+    const p = '/opt/data/cache/documents/native-inputs/bfd27943d23d71b0ede9896bf2404f0dce164dafbc2c02c8ba27c433fcc6014f/5dd725ea4c844f88a6a200c1d58fe46a-Loop Habits CSV 2026-12-18 (1).zip';
+    const buf = readFileSync(p);
+    const r = await parseLoopZip(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    expect(r.habits.length).toBe(11);
+    const fit = r.habits.find((h) => h.name === 'Fitness / Klettern')!;
+    expect(Object.keys(fit.entries).length).toBe(69); // 1× NO = Lücke
+    const med = r.habits.find((h) => h.name === 'Meditation')!;
+    expect(Object.keys(med.entries).length).toBe(25);
+    const total = r.habits.reduce((n, h) => n + Object.keys(h.entries).length, 0);
+    expect(total).toBe(472); // 428 YES + 44 Gewicht
   });
   it('liest den echten Loop-ZIP-Export', async () => {
     const p = '/opt/data/cache/documents/native-inputs/dc21ccc72ccff65e6036b2192ac1bd5f23a744539faddd76ff79946ef19041a3/0302ea5fd42046589a3b8a5d346bfd75-Loop Habits CSV 2026-12-18.zip';
