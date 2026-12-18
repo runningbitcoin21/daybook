@@ -1556,8 +1556,12 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const checkAllRow = hasChecks ? (
     <div className="flex items-center gap-2">
       <div className="min-w-0 flex-1">
-        <span className="text-[11px] tabular-nums text-muted-foreground">
-          {checks.checked} von {checks.total} erledigt
+        <span
+          className={`text-[11px] tabular-nums ${
+            checks.checked === checks.total ? 'font-medium text-primary' : 'text-muted-foreground'
+          }`}
+        >
+          {checks.checked === checks.total ? 'Alles erledigt' : `${checks.checked} von ${checks.total} erledigt`}
         </span>
         <div className="mt-1 h-[3px] w-full max-w-[120px] overflow-hidden rounded-full bg-muted" aria-hidden="true">
           <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${checkPct}%` }} />
