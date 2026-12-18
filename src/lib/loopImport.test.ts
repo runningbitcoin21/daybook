@@ -34,12 +34,13 @@ describe('Loop-Import', () => {
     expect(w.direction).toBe('down');
     expect(w.entries).toEqual({ '2026-12-17': 78.8, '2026-12-18': 78.7 });
   });
-  it('liest YES_AUTO/YES_MANUAL aus Ordner-Checkmarks (sanitized Ordnername)', () => {
+  it('nimmt nur YES_MANUAL als Tag; YES_AUTO wird Auto-Liste', () => {
     const r = parseLoopFiles([
       { name: 'Habits.csv', text: HABITS },
       { name: '001 Fitness  Klettern/Checkmarks.csv', text: FOLDER },
     ]);
-    expect(r.habits[0].entries).toEqual({ '2026-12-13': 1, '2026-12-14': 1 });
+    expect(r.habits[0].entries).toEqual({ '2026-12-13': 1 });
+    expect(r.habits[0].autoDays).toEqual(['2026-12-14']);
   });
   it('liest den echten Loop-ZIP-Export (voller Export mit YES-Historie)', async () => {
     const p = '/opt/data/cache/documents/native-inputs/bfd27943d23d71b0ede9896bf2404f0dce164dafbc2c02c8ba27c433fcc6014f/5dd725ea4c844f88a6a200c1d58fe46a-Loop Habits CSV 2026-12-18 (1).zip';
@@ -47,11 +48,14 @@ describe('Loop-Import', () => {
     const r = await parseLoopZip(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     expect(r.habits.length).toBe(11);
     const fit = r.habits.find((h) => h.name === 'Fitness / Klettern')!;
-    expect(Object.keys(fit.entries).length).toBe(69); // 1× NO = Lücke
+    expect(Object.keys(fit.entries).length).toBe(32); // nur echte (manuelle) Tage
+    expect(fit.autoDays.length).toBe(37); // YES_AUTO = Loop-Soll, keine Tage
     const med = r.habits.find((h) => h.name === 'Meditation')!;
-    expect(Object.keys(med.entries).length).toBe(25);
+    expect(Object.keys(med.entries).length).toBe(14);
     const total = r.habits.reduce((n, h) => n + Object.keys(h.entries).length, 0);
-    expect(total).toBe(472); // 428 YES + 44 Gewicht
+    expect(total).toBe(285); // 241 manuelle YES + 44 Gewicht
+    const auto = r.habits.reduce((n, h) => n + h.autoDays.length, 0);
+    expect(auto).toBe(187); // 428 YES − 241 manuell
   });
   it('liest den echten Loop-ZIP-Export', async () => {
     const p = '/opt/data/cache/documents/native-inputs/dc21ccc72ccff65e6036b2192ac1bd5f23a744539faddd76ff79946ef19041a3/0302ea5fd42046589a3b8a5d346bfd75-Loop Habits CSV 2026-12-18.zip';

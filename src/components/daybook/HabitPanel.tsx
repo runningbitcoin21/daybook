@@ -68,7 +68,7 @@ export interface HabitPanelProps {
   today: string;
   weekStartsOn: 0 | 1;
   onAddHabit: (draft: HabitDraft) => Promise<string>;
-  onImportHabits: (items: LoopHabitImport[]) => Promise<{ habits: number; entries: number; goals: number }>;
+  onImportHabits: (items: LoopHabitImport[]) => Promise<{ habits: number; entries: number; goals: number; removed: number }>;
   onUpdateHabit: (id: string, draft: Partial<HabitDraft>) => Promise<void>;
   onRemoveHabit: (id: string) => Promise<void>;
   onSetHabitDay: (habitId: string, iso: string, value: number | null) => Promise<void>;
@@ -883,6 +883,7 @@ export function HabitPanel({
         const parts = [
           out.habits > 0 ? `${out.habits} neu` : null,
           out.entries > 0 ? `${out.entries} Werte ergänzt` : null,
+          out.removed > 0 ? `${out.removed} Auto-Haken entfernt` : null,
           out.goals > 0 ? `${out.goals} Ziel angelegt` : null,
         ].filter(Boolean);
         setImportInfo(

@@ -15,6 +15,8 @@ export interface LoopHabitImport {
   color: string;
   schedule: HabitSchedule;
   entries: Record<string, number>;
+  /** Loop-Auto-Haken (YES_AUTO): nur „Soll erfüllt“, keine echten Tage. */
+  autoDays: string[];
 }
 
 export interface LoopImportResult {
@@ -95,7 +97,11 @@ function parseDate(iso: string): string | null {
   return s.slice(0, 10);
 }
 
-const isYesValue = (raw: string): boolean => /^(yes|true|1)/i.test(raw.trim()) && !/^no$/i.test(raw.trim());
+const isManualYes = (raw: string): boolean => {
+  const v = raw.trim().toUpperCase();
+  return v === 'YES_MANUAL' || v === 'YES' || v === 'TRUE' || v === '1';
+};
+const isAutoYes = (raw: string): boolean => raw.trim().toUpperCase() === 'YES_AUTO';
 
 const normName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9äöüß]+/g, '');
 
@@ -135,6 +141,7 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
     targetType: string;
     archived: boolean;
     entries: Record<string, number>;
+    auto: Set<string>;
   }
   const defs: Def[] = [];
   for (const r of rows.slice(1)) {
@@ -159,6 +166,7 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
       targetType: iTargetType >= 0 ? (r[iTargetType] ?? '').trim().toUpperCase() : '',
       archived: false,
       entries: {},
+      auto: new Set<string>(),
     });
   }
 
@@ -189,7 +197,9 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
           if (def.type === 'value') {
             const v = numericScale(raw);
             if (v != null) def.entries[iso] = Math.round(v * 1000) / 1000;
-          } else if (isYesValue(raw) || Number(raw) > 0) {
+          } else if (isAutoYes(raw)) {
+            def.auto.add(iso);
+          } else if (isManualYes(raw) || Number(raw) > 0) {
             def.entries[iso] = 1;
           }
         }
@@ -220,7 +230,9 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
       if (def.type === 'value') {
         const v = numericScale(raw);
         if (v != null) def.entries[iso] = Math.round(v * 1000) / 1000;
-      } else if (isYesValue(raw) || Number(raw) > 0) {
+      } else if (isAutoYes(raw)) {
+        def.auto.add(iso);
+      } else if (isManualYes(raw) || Number(raw) > 0) {
         def.entries[iso] = 1;
       }
     }
@@ -250,6 +262,7 @@ export function parseLoopFiles(files: { name: string; text: string }[]): LoopImp
       color: d.color,
       schedule: d.schedule,
       entries: d.entries,
+      autoDays: [...d.auto].filter((iso) => d.entries[iso] === undefined).sort(),
     };
   });
   return { habits, warnings };

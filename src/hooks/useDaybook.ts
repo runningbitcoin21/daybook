@@ -1264,8 +1264,8 @@ export function useDaybookState(identity: Identity | null) {
 
   /** Loop-Habits-Export übernehmen (idempotent): vorhandene Habit-Namen werden
    *  ergänzt statt doppelt angelegt; fehlendes Messwert-Ziel wird angelegt. */
-  async function importLoopHabits(items: LoopHabitImport[]): Promise<{ habits: number; entries: number; goals: number }> {
-    if (!identity) return { habits: 0, entries: 0, goals: 0 };
+  async function importLoopHabits(items: LoopHabitImport[]): Promise<{ habits: number; entries: number; goals: number; removed: number }> {
+    if (!identity) return { habits: 0, entries: 0, goals: 0, removed: 0 };
     const acc = identity.accountId;
     const now = Date.now();
     const allRows = await db.allRows('habits');
@@ -1276,6 +1276,7 @@ export function useDaybookState(identity: Identity | null) {
     let createdHabits = 0;
     let addedEntries = 0;
     let createdGoals = 0;
+    let removedAuto = 0;
     for (const item of items) {
       const existing = allRows.find((r) => String(r.data.name ?? '') === item.name && String(r.data.type ?? '') === item.type);
       let id: string;
@@ -1327,10 +1328,26 @@ export function useDaybookState(identity: Identity | null) {
         (months[month] ??= {})[iso] = item.entries[iso];
         addedEntries += 1;
       }
-      for (const [month, entries] of Object.entries(months)) {
+      // Alte Importe haben Loop-Auto-Haken (YES_AUTO) als echte Tage gespeichert:
+      // genau diese Tage wieder entfernen (manuelle Tage/Auto+Manuell bleiben).
+      const staleAuto: Record<string, string[]> = {};
+      if (item.type !== 'value') {
+        for (const iso of item.autoDays ?? []) {
+          if (item.entries[iso] !== undefined || have[iso] === undefined) continue;
+          (staleAuto[iso.slice(0, 7)] ??= []).push(iso);
+        }
+      }
+      for (const month of new Set([...Object.keys(months), ...Object.keys(staleAuto)])) {
+        const entries = months[month] ?? {};
         const logId = `${id}:${month}:${acc.slice(0, 8)}`;
         const oldLog = allLogs.find((r) => r.kind === 'habitLogs' && r.id === logId);
         const mergedEntries = { ...(((oldLog?.data.entries as Record<string, number> | undefined) ?? {})), ...entries };
+        for (const iso of staleAuto[month] ?? []) {
+          if (mergedEntries[iso] === 1) {
+            delete mergedEntries[iso];
+            removedAuto += 1;
+          }
+        }
         await db.putRow({
           kind: 'habitLogs',
           id: logId,
@@ -1382,7 +1399,7 @@ export function useDaybookState(identity: Identity | null) {
     }
     await refresh();
     if (identity) void sync.round(identity);
-    return { habits: createdHabits, entries: addedEntries, goals: createdGoals };
+    return { habits: createdHabits, entries: addedEntries, goals: createdGoals, removed: removedAuto };
   }
 
   async function putGoal(id: string, draft: GoalDraft, existing?: Row, keepRow = false) {

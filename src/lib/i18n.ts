@@ -76,6 +76,11 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^Beide (\d+)\/7 Tage ✓$/, (_, n) => `Both ${n}/7 days ✓`],
   [/^Paar-Streak: (\d+) (Tag|Tage)$/, (_, n, u) => `Together streak: ${n} ${u === 'Tag' ? 'day' : 'days'}`],
   [/^Pausiert \((\d+)\)$/, (_, n) => `Paused (${n})`],
+  [/^Import: (.+)$/, (_, body: string) => 'Import: ' + body.split(' · ').map((seg) => seg
+    .replace(/^(\d+) neu$/, '$1 new')
+    .replace(/^(\d+) Werte ergänzt$/, '$1 values added')
+    .replace(/^(\d+) Auto-Haken entfernt$/, '$1 auto checks removed')
+    .replace(/^(\d+) Ziel angelegt$/, '$1 goal added')).join(' · ')],
   [/^Import: (\d+) neu$/, (_, a) => `Import: ${a} new`],
   [/^Import: (\d+) neu · (\d+) Werte ergänzt$/, (_, a, b) => `Import: ${a} new · ${b} values added`],
   [/^Import: (\d+) neu · (\d+) Ziel angelegt$/, (_, a, c) => `Import: ${a} new · ${c} goal added`],
