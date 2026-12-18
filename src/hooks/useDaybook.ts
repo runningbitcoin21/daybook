@@ -1139,7 +1139,7 @@ export function useDaybookState(identity: Identity | null) {
     await putHabit(id, draft);
     if (draft.type === 'value' && draft.goalTarget != null && Number(draft.goalTarget) > 0) {
       await putGoal(crypto.randomUUID(), {
-        title: `${draft.name.trim()} Ziel`,
+        title: draft.name.trim(),
         why: '',
         target: Number(draft.goalTarget),
         unit: draft.unit ?? '',
@@ -1181,7 +1181,7 @@ export function useDaybookState(identity: Identity | null) {
       const gt = merged.goalTarget != null ? Number(merged.goalTarget) : NaN;
       if (!Number.isFinite(gt) || gt <= 0) return;
       const payload = {
-        title: `${merged.name.trim()} Ziel`,
+        title: merged.name.trim(),
         why: linkedMetricGoal?.why ?? '',
         target: gt,
         unit: merged.unit ?? '',
@@ -1262,92 +1262,127 @@ export function useDaybookState(identity: Identity | null) {
     void sync.round(identity);
   }
 
-  /** Loop-Habits-Export übernehmen: Definitionen + Tageswerte + Ziel (Messwert). */
-  async function importLoopHabits(items: LoopHabitImport[]): Promise<{ habits: number; entries: number }> {
-    if (!identity) return { habits: 0, entries: 0 };
+  /** Loop-Habits-Export übernehmen (idempotent): vorhandene Habit-Namen werden
+   *  ergänzt statt doppelt angelegt; fehlendes Messwert-Ziel wird angelegt. */
+  async function importLoopHabits(items: LoopHabitImport[]): Promise<{ habits: number; entries: number; goals: number }> {
+    if (!identity) return { habits: 0, entries: 0, goals: 0 };
     const acc = identity.accountId;
     const now = Date.now();
+    const allRows = await db.allRows('habits');
+    const allLogs = await db.allRows('habitLogs');
+    const allGoals = await db.allRows('goals');
     let pos = Math.max(-1, ...habits.map((h) => h.position));
     let gpos = Math.max(-1, ...goals.map((g) => g.position));
-    let entriesCount = 0;
+    let createdHabits = 0;
+    let addedEntries = 0;
+    let createdGoals = 0;
     for (const item of items) {
-      const id = crypto.randomUUID();
-      pos += 1;
+      const existing = allRows.find((r) => String(r.data.name ?? '') === item.name && String(r.data.type ?? '') === item.type);
+      let id: string;
+      if (existing) {
+        id = existing.id;
+      } else {
+        id = crypto.randomUUID();
+        pos += 1;
+        const firstIso0 = Object.keys(item.entries).sort().find((iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso));
+        const firstVal0 = firstIso0 ? item.entries[firstIso0] : null;
+        const data: Record<string, unknown> = {
+          name: item.name,
+          question: item.question,
+          type: item.type,
+          target: 1,
+          unit: item.unit,
+          color: item.color,
+          schedule: item.schedule,
+          why: item.why,
+          archived: false,
+          archivedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          calendarId: null,
+          createdBy: acc,
+          position: pos,
+        };
+        if (item.type === 'value') {
+          data.step = item.step;
+          data.decimals = item.decimals;
+          data.direction = item.direction;
+          data.start = firstVal0;
+        }
+        await db.putRow({ kind: 'habits', id, ref: '', updatedAt: now, data });
+        createdHabits += 1;
+      }
+      // Fehlende Tageswerte je Monat ergänzen (nie bestehende überschreiben).
+      const have: Record<string, number> = {};
+      for (const lg of allLogs) {
+        if (lg.kind === 'habitLogs' && String(lg.data.habitId ?? '') === id && String(lg.data.account ?? '') === acc) {
+          Object.assign(have, (lg.data.entries as Record<string, number> | undefined) ?? {});
+        }
+      }
       const months: Record<string, Record<string, number>> = {};
-      let firstIso: string | null = null;
       for (const iso of Object.keys(item.entries).sort()) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
-        if (!firstIso) firstIso = iso;
+        if (have[iso] !== undefined) continue;
         const month = iso.slice(0, 7);
-        if (!months[month]) months[month] = {};
-        months[month][iso] = item.entries[iso];
-        entriesCount += 1;
+        (months[month] ??= {})[iso] = item.entries[iso];
+        addedEntries += 1;
       }
-      const firstVal = firstIso ? item.entries[firstIso] : null;
-      const data: Record<string, unknown> = {
-        name: item.name,
-        question: item.question,
-        type: item.type,
-        target: 1,
-        unit: item.unit,
-        color: item.color,
-        schedule: item.schedule,
-        why: item.why,
-        archived: false,
-        archivedAt: null,
-        createdAt: now,
-        updatedAt: now,
-        calendarId: null,
-        createdBy: acc,
-        position: pos,
-      };
-      if (item.type === 'value') {
-        data.step = item.step;
-        data.decimals = item.decimals;
-        data.direction = item.direction;
-        data.start = firstVal;
-      }
-      await db.putRow({ kind: 'habits', id, ref: '', updatedAt: now, data });
       for (const [month, entries] of Object.entries(months)) {
+        const logId = `${id}:${month}:${acc.slice(0, 8)}`;
+        const oldLog = allLogs.find((r) => r.kind === 'habitLogs' && r.id === logId);
+        const mergedEntries = { ...(((oldLog?.data.entries as Record<string, number> | undefined) ?? {})), ...entries };
         await db.putRow({
           kind: 'habitLogs',
-          id: `${id}:${month}:${acc.slice(0, 8)}`,
-          ref: '',
-          updatedAt: now,
-          data: { habitId: id, month, account: acc, entries, updatedAt: now },
-        });
-      }
-      if (item.type === 'value' && item.target != null && firstVal != null) {
-        gpos += 1;
-        await db.putRow({
-          kind: 'goals',
-          id: crypto.randomUUID(),
-          ref: '',
+          id: logId,
+          ref: oldLog?.ref ?? existing?.ref ?? '',
           updatedAt: now,
           data: {
-            title: `${item.name} Ziel`,
-            why: '',
-            target: item.target,
-            unit: item.unit,
-            linkedHabitId: null,
-            metricHabitId: id,
-            direction: item.direction,
-            startValue: firstVal,
-            start: null,
-            deadline: null,
-            current: 0,
-            milestones: [],
-            createdAt: now,
-            calendarId: null,
-            createdBy: acc,
-            position: gpos,
+            ...(oldLog?.data ?? {}),
+            habitId: id,
+            month,
+            account: acc,
+            entries: mergedEntries,
+            updatedAt: now,
           },
         });
+      }
+      if (item.type === 'value' && item.target != null) {
+        const hasGoal = allGoals.some((g) => g.kind === 'goals' && String(g.data.metricHabitId ?? '') === id);
+        if (!hasGoal) {
+          const firstIso = Object.keys(have).sort()[0] ?? Object.keys(item.entries).sort()[0];
+          const firstVal = existing ? (existing.data.start != null ? Number(existing.data.start) : firstIso ? (have[firstIso] ?? item.entries[firstIso]) : null) : firstIso ? item.entries[firstIso] : null;
+          gpos += 1;
+          await db.putRow({
+            kind: 'goals',
+            id: crypto.randomUUID(),
+            ref: existing?.ref ?? '',
+            updatedAt: now,
+            data: {
+              title: item.name,
+              why: '',
+              target: item.target,
+              unit: item.unit,
+              linkedHabitId: null,
+              metricHabitId: id,
+              direction: item.direction,
+              startValue: firstVal,
+              start: null,
+              deadline: null,
+              current: 0,
+              milestones: [],
+              createdAt: now,
+              calendarId: null,
+              createdBy: acc,
+              position: gpos,
+            },
+          });
+          createdGoals += 1;
+        }
       }
     }
     await refresh();
     if (identity) void sync.round(identity);
-    return { habits: items.length, entries: entriesCount };
+    return { habits: createdHabits, entries: addedEntries, goals: createdGoals };
   }
 
   async function putGoal(id: string, draft: GoalDraft, existing?: Row, keepRow = false) {

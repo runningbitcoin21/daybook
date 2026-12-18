@@ -64,7 +64,7 @@ export interface HabitPanelProps {
   today: string;
   weekStartsOn: 0 | 1;
   onAddHabit: (draft: HabitDraft) => Promise<string>;
-  onImportHabits: (items: LoopHabitImport[]) => Promise<{ habits: number; entries: number }>;
+  onImportHabits: (items: LoopHabitImport[]) => Promise<{ habits: number; entries: number; goals: number }>;
   onUpdateHabit: (id: string, draft: Partial<HabitDraft>) => Promise<void>;
   onRemoveHabit: (id: string) => Promise<void>;
   onSetHabitDay: (habitId: string, iso: string, value: number | null) => Promise<void>;
@@ -400,21 +400,18 @@ function ValueCard({
       {goal ? (
         <div className="mt-2 space-y-1">
           <div className="flex items-baseline justify-between text-[11px] text-muted-foreground tabular-nums">
-            <span>
-              Ziel {fmtVal(goal.target, dec)} {goal.unit}
-              {remaining != null ? ` · noch ${fmtVal(remaining, dec)} ${habit.unit}` : ''}
-            </span>
+            <span>{`Ziel ${fmtVal(goal.target, dec)} ${goal.unit}${remaining != null ? ` · noch ${fmtVal(remaining, dec)} ${habit.unit}` : ''}`}</span>
             <span className="font-semibold text-foreground">{goalPct ?? 0}%</span>
           </div>
           <div className="h-[4px] w-full overflow-hidden rounded-full bg-muted">
             <div className="h-full rounded-full bg-primary" style={{ width: `${goalPct ?? 0}%` }} />
           </div>
-          {forecast ? <div className="text-[10px] text-muted-foreground">Prognose Ziel: {fmtDateShort(forecast)}</div> : null}
+          {forecast ? <div className="text-[10px] text-muted-foreground">{`Prognose Ziel: ${fmtDateShort(forecast)}`}</div> : null}
         </div>
       ) : null}
       <div className="mt-1 flex items-center justify-between gap-2">
         <span className="text-[10px] text-muted-foreground">
-          {vs.currentIso ? `zuletzt ${fmtDateShort(vs.currentIso)}` : 'noch kein Eintrag'} · {vs.count7}/7 Tagen
+          {`${vs.currentIso ? `zuletzt ${fmtDateShort(vs.currentIso)}` : 'noch kein Eintrag'} · ${vs.count7}/7 Tagen`}
         </span>
         <MiniSpark series={vs.series.slice(-14)} goal={goal?.target ?? null} />
       </div>
@@ -681,6 +678,7 @@ export function HabitPanel({
   };
   const [habitDialog, setHabitDialog] = useState<Habit | 'new' | null>(null);
   const [goalDialog, setGoalDialog] = useState<Goal | 'new' | null>(null);
+  const [goalPrefill, setGoalPrefill] = useState<Habit | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [metricDetailId, setMetricDetailId] = useState<string | null>(null);
   const [cellEdit, setCellEdit] = useState<{ habitId: string; iso: string; text: string } | null>(null);
@@ -803,8 +801,15 @@ export function HabitPanel({
         setImportInfo(res.warnings[0] ?? 'Nichts gefunden.');
       } else {
         const out = await onImportHabits(res.habits);
+        const parts = [
+          out.habits > 0 ? `${out.habits} neu` : null,
+          out.entries > 0 ? `${out.entries} Werte ergänzt` : null,
+          out.goals > 0 ? `${out.goals} Ziel angelegt` : null,
+        ].filter(Boolean);
         setImportInfo(
-          `Importiert: ${out.habits} Gewohnheiten, ${out.entries} Tageswerte${res.warnings.length ? ' · ' + res.warnings.join(' · ') : ''}`,
+          parts.length > 0
+            ? `Import: ${parts.join(' · ')}${res.warnings.length ? ' · ' + res.warnings.join(' · ') : ''}`
+            : `Alles schon vorhanden${res.warnings.length ? ' · ' + res.warnings.join(' · ') : ''}`,
         );
       }
     } catch (err) {
@@ -1037,18 +1042,14 @@ export function HabitPanel({
             {p.metric && !p.achieved ? (
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground tabular-nums">
                 {p.remaining != null ? (
-                  <span>
-                    noch {fmtVal(p.remaining, gDec)} {goal.unit || metricHabit?.unit || ''}
-                  </span>
+                  <span>{`noch ${fmtVal(p.remaining, gDec)} ${goal.unit || metricHabit?.unit || ''}`}</span>
                 ) : null}
                 {p.pace != null ? (
                   <span>
-                    Tempo {p.pace > 0 ? '+' : '−'}
-                    {fmtVal(Math.abs(p.pace), Math.min(2, Math.max(1, gDec)))}
-                    {goal.unit || metricHabit?.unit || ''}/Wo
+                    {`Tempo ${p.pace > 0 ? '+' : '−'}${fmtVal(Math.abs(p.pace), Math.min(2, Math.max(1, gDec)))} ${goal.unit || metricHabit?.unit || ''}/Wo`}
                   </span>
                 ) : null}
-                {p.forecast ? <span>Prognose {fmtDateShort(p.forecast)}</span> : null}
+                {p.forecast ? <span>{`Prognose ${fmtDateShort(p.forecast)}`}</span> : null}
               </div>
             ) : null}
             <div className="mt-1.5 h-[4px] w-full overflow-hidden rounded-full bg-muted">
@@ -1326,7 +1327,7 @@ export function HabitPanel({
             <span className="hidden sm:inline">{importBusy ? 'Importiert …' : 'Import'}</span>
           </Button>
           {mode === 'dashboard' ? (
-            <Button variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => setGoalDialog('new')}>
+            <Button variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => { setGoalPrefill(null); setGoalDialog('new'); }}>
               <Target className="size-3.5" aria-hidden="true" />
               Ziel
             </Button>
@@ -1578,6 +1579,19 @@ export function HabitPanel({
                           <MiniSpark series={vs.series.slice(-21)} width={54} height={22} goal={goal?.target ?? null} />
                           <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden="true" />
                         </button>
+                        {!goal ? (
+                          <button
+                            type="button"
+                            aria-label={`Ziel setzen für ${h.name}`}
+                            onClick={() => {
+                              setGoalPrefill(h);
+                              setGoalDialog('new');
+                            }}
+                            className="rounded-md p-1 text-primary hover:bg-muted"
+                          >
+                            <Target className="size-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           aria-label={`${h.name} bearbeiten`}
@@ -1668,8 +1682,7 @@ export function HabitPanel({
                                   Ziel {fmtVal(goal.target, dec)} {goal.unit}
                                 </span>
                                 <span className="text-muted-foreground tabular-nums">
-                                  {gp.startValue != null ? `Start ${fmtVal(gp.startValue, dec)} · ` : ''}
-                                  {gp.remaining != null ? `noch ${fmtVal(gp.remaining, dec)} ${h.unit}` : ''}
+                                  {`${gp.startValue != null ? `Start ${fmtVal(gp.startValue, dec)} · ` : ''}${gp.remaining != null ? `noch ${fmtVal(gp.remaining, dec)} ${h.unit}` : ''}`}
                                 </span>
                                 {gp.achieved ? (
                                   <span className="font-medium text-primary">Ziel erreicht 🎉</span>
@@ -1681,7 +1694,7 @@ export function HabitPanel({
                               </div>
                               {gp.forecast && !gp.achieved ? (
                                 <div className="mt-0.5 text-[10px] text-muted-foreground">
-                                  Prognose: Ziel ca. {fmtDateShort(gp.forecast)} bei {fmtVal(Math.abs(gp.pace ?? 0), Math.min(2, Math.max(1, dec)))} {h.unit}/Woche
+                                  {`Prognose: Ziel ca. ${fmtDateShort(gp.forecast)} bei ${fmtVal(Math.abs(gp.pace ?? 0), Math.min(2, Math.max(1, dec)))} ${h.unit}/Woche`}
                                 </div>
                               ) : null}
                             </div>
@@ -1819,7 +1832,7 @@ export function HabitPanel({
               <h3 className="text-sm font-semibold">Ziele</h3>
               <button
                 type="button"
-                onClick={() => setGoalDialog('new')}
+                onClick={() => { setGoalPrefill(null); setGoalDialog('new'); }}
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:opacity-80"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
@@ -1866,11 +1879,16 @@ export function HabitPanel({
           habits={active}
           calendars={calendars}
           today={today}
-          onClose={() => setGoalDialog(null)}
+          prefillMetric={goalDialog === 'new' ? goalPrefill : null}
+          onClose={() => {
+            setGoalDialog(null);
+            setGoalPrefill(null);
+          }}
           onSave={async (draft) => {
             if (goalDialog === 'new') await onAddGoal(draft);
             else await onUpdateGoal(goalDialog.id, draft);
             setGoalDialog(null);
+            setGoalPrefill(null);
           }}
         />
       ) : null}

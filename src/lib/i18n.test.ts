@@ -22,4 +22,15 @@ describe('translateText', () => {
     expect(translateText('Dunkel · Deutsch', 'en')).toBe('Dark · Deutsch');
     expect(translateText('Montag · ausgeblendet', 'en')).toBe('Monday · hidden');
   });
+  it('Messwert-Texte', () => {
+    expect(translateText('Ziel 75,0 kg · noch 3,7 kg', 'en')).toBe('Goal 75,0 kg · 3,7 kg left');
+    expect(translateText('noch 10 offen', 'en')).toBe('10 left');
+    expect(translateText('noch 3,7 kg', 'en')).toBe('3,7 kg left');
+    expect(translateText('Prognose Ziel: 22.02.', 'en')).toBe('Goal forecast: 22.02.');
+    expect(translateText('Prognose: Ziel ca. 22.02. bei 0,4 kg/Woche', 'en')).toBe('Forecast: goal around 22.02. at 0,4 kg/week');
+    expect(translateText('Pausiert (2)', 'en')).toBe('Paused (2)');
+    expect(translateText('Import: 11 neu · 44 Werte ergänzt · 1 Ziel angelegt', 'en')).toBe('Import: 11 new · 44 values added · 1 goal added');
+    expect(translateText('Gewicht bearbeiten', 'en')).toBe('Edit Gewicht');
+    expect(translateText('Freitag, 18. Dezember 2026', 'en')).toBe('Friday, December 18, 2026');
+  });
 });

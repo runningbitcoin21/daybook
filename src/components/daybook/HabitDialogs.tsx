@@ -441,6 +441,7 @@ export function GoalDialog({
   habits,
   calendars,
   today,
+  prefillMetric,
   onClose,
   onSave,
 }: {
@@ -448,17 +449,25 @@ export function GoalDialog({
   habits: Habit[];
   calendars: HabitCalendarOpt[];
   today: string;
+  /** „Ziel setzen" aus einem Messwert heraus: Felder vorbelegen. */
+  prefillMetric?: Habit | null;
   onClose: () => void;
   onSave: (draft: GoalDraft) => void | Promise<void>;
 }) {
-  const [title, setTitle] = useState(goal?.title ?? '');
+  const [title, setTitle] = useState(goal?.title ?? (prefillMetric ? prefillMetric.name : ''));
   const [why, setWhy] = useState(goal?.why ?? '');
-  const [target, setTarget] = useState(String(goal?.target ?? 20));
-  const [unit, setUnit] = useState(goal?.unit ?? '×');
+  const [target, setTarget] = useState(goal?.target != null ? String(goal.target) : '');
+  const [unit, setUnit] = useState(goal?.unit ?? prefillMetric?.unit ?? '×');
   const [link, setLink] = useState(
-    goal?.metricHabitId ? `m:${goal.metricHabitId}` : goal?.linkedHabitId ? `h:${goal.linkedHabitId}` : '',
+    goal?.metricHabitId
+      ? `m:${goal.metricHabitId}`
+      : goal?.linkedHabitId
+        ? `h:${goal.linkedHabitId}`
+        : prefillMetric
+          ? `m:${prefillMetric.id}`
+          : '',
   );
-  const [direction, setDirection] = useState<'up' | 'down'>(goal?.direction ?? 'down');
+  const [direction, setDirection] = useState<'up' | 'down'>(goal?.direction ?? prefillMetric?.direction ?? 'down');
   const [startValue, setStartValue] = useState(goal?.startValue != null ? String(goal.startValue) : '');
   const [start, setStart] = useState(goal?.start ?? today);
   const [deadline, setDeadline] = useState(goal?.deadline ?? '');
