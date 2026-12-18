@@ -102,15 +102,17 @@ function Inner({ initialValue, onChange, apiRef }: NoteRichEditorProps) {
       if (!li) return;
       me.preventDefault();
       me.stopPropagation();
+      // Nur den Haken kippen — Auswahl/Cursor bleiben exakt stehen, damit
+      // weder Schreibmarke noch Scrollposition springen.
+      const sel = editor.getEditorState().read(() => {
+        const s = $getSelection();
+        return $isRangeSelection(s) ? s.clone() : null;
+      });
       editor.update(() => {
         const n = $getNearestNodeFromDOMNode(li);
         if (!$isListItemNode(n)) return;
         n.toggleChecked();
-        // Schreibmarke an das Ende genau dieses Punktes legen — sonst bleibt
-        // die alte Auswahl (Listenanfang) stehen und der Cursor springt hoch.
-        const last = n.getLastDescendant();
-        if ($isTextNode(last)) last.selectEnd();
-        else n.selectEnd();
+        if (sel) $setSelection(sel);
       });
     };
     return editor.registerRootListener((root, prev) => {
