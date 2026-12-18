@@ -1,8 +1,8 @@
 // Service Worker: App-Hülle offline verfügbar halten.
 // Regeln: Sync-API immer ans Netz (frische Daten bzw. Fehler), Hülle aus dem
 // Cache, sobald das Netz fehlt. HTML network-first, damit neue Builds ankommen.
-const SHELL = 'daybook-shell-v5';
-const SHELL_FILES = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+const SHELL = 'daybook-shell-v6';
+const SHELL_FILES = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-180.png', '/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
