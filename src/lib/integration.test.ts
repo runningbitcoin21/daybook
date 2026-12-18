@@ -625,3 +625,51 @@ describe('Aufgaben: Umordnen überlebt Schließen/Neuladen', () => {
     expect(rows.map((r) => r.data.title)).toEqual(['Drei', 'Eins', 'Zwei']);
   });
 });
+
+describe('Geteilte Notizen heilen', () => {
+  it('Vollabgleich holt verpasste Notiz; Zukunfts-Zeitstempel blockt nicht', { timeout: 40_000 }, async () => {
+    device();
+    const owner = await newAccount();
+    const calId = await addCalendar(owner);
+    await db.putRow({ kind: 'notes', id: 'n1', ref: calId, updatedAt: Date.now(), data: { title: 'Urlaubsliste', body: 'alt' } });
+    await sync.round(owner);
+    const code = await sync.createInvite(owner, calId, 'write');
+
+    device();
+    const guest = await newAccount('ein anderes langes Passwort');
+    await sync.redeemInvite(guest, code);
+    await sync.round(guest);
+    await sync.pullForeign(guest, await sync.joinedShares());
+    expect((await db.getRow('notes', 'n1'))?.data.body).toBe('alt');
+
+    // Besitzer ändert; Gast-Cursor zeigt schon dahinter (hängender Cursor).
+    device();
+    const owner2 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner2);
+    await db.putRow({ kind: 'notes', id: 'n1', ref: calId, updatedAt: Date.now() + 1000, data: { title: 'Urlaubsliste', body: 'neu' } });
+    await sync.round(owner2);
+    const rev = store.revOf(owner.accountId);
+
+    device();
+    const guest2 = await deriveIdentity('ein anderes langes Passwort', guest.salt);
+    await sync.login(guest2);
+    await db.setMeta(`cursor:${owner.accountId}:${calId}`, rev);
+    await db.setMeta(`fullpull:${owner.accountId}:${calId}`, 1); // >6h alt → Vollabgleich
+    await sync.pullForeign(guest2, await sync.joinedShares());
+    expect((await db.getRow('notes', 'n1'))?.data.body).toBe('neu');
+
+    // Kaputte Geräteuhr: lokaler Zeitstempel 24 h in der Zukunft darf Server nicht blocken.
+    await db.putRow({ kind: 'notes', id: 'n1', ref: calId, updatedAt: Date.now() + 24 * 3600 * 1000, data: { title: 'Urlaubsliste', body: 'alt-future' } });
+    device();
+    const owner3 = await deriveIdentity('ein sehr langes Passwort', owner.salt);
+    await sync.login(owner3);
+    await db.putRow({ kind: 'notes', id: 'n1', ref: calId, updatedAt: Date.now() + 5000, data: { title: 'Urlaubsliste', body: 'neu2' } });
+    await sync.round(owner3);
+    device();
+    const guest3 = await deriveIdentity('ein anderes langes Passwort', guest.salt);
+    await sync.login(guest3);
+    await db.putRow({ kind: 'notes', id: 'n1', ref: calId, updatedAt: Date.now() + 24 * 3600 * 1000, data: { title: 'Urlaubsliste', body: 'alt-future' } });
+    await sync.pullForeign(guest3, await sync.joinedShares());
+    expect((await db.getRow('notes', 'n1'))?.data.body).toBe('neu2');
+  });
+});

@@ -333,11 +333,15 @@ export async function round(identity: Identity): Promise<RoundResult> {
     }
     const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref)).catch(() => null);
     if (!row) {
+      // Unlesbar (Schlüssel fehlt noch) → weiter, Cursor mitziehen; ein
+      // späterer Voll-Abgleich (6 h) holt die Zeile nach.
       lastRev = change.rev ?? lastRev;
       continue;
     }
     const local = cache.get(`${change.stream}:${change.id}`);
-    if (local && local.updatedAt > change.updatedAt) continue;
+    // Lokal neuer = eigener Edit gewinnt. Aber ein Zeitstempel in der Zukunft
+    // (kaputte Geräteuhr) darf Server-Updates nicht für immer blockieren.
+    if (local && local.updatedAt > change.updatedAt && local.updatedAt <= Date.now() + 5 * 60_000) continue;
     const next: Row = {
       kind: change.stream,
       id: change.id,
@@ -566,11 +570,21 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
     }
     if (!(await getKey(identity, link.stream))) continue;
     const slot = `cursor:${link.owner}:${link.stream}`;
+    // Voll-Abgleich alle 6 h: heilt hängende Cursor/alte Kopien (z. B. wenn
+    // eine frühere Runde eine fremde Zeile nicht lesen konnte und vorher
+    // blind weitergespult hat). Kosten: ein Stream-Pull, ~1 MB/57 ms.
+    const fullKey = `fullpull:${link.owner}:${link.stream}`;
+    const lastFull = (await getMeta<number>(fullKey)) ?? 0;
+    if (Date.now() - lastFull > 6 * 3600 * 1000) {
+      await setMeta(slot, 0);
+      await setMeta(fullKey, Date.now());
+    }
     const since = (await getMeta<number>(slot)) ?? 0;
     const res = await call<{ rev: number; changes: Change[] }>(
       'GET',
       `/pull?cursor=${since}&ref=${link.stream}&owner=${link.owner}`,
     );
+    let streamRev = since;
     // Lokale Zeilen aus dem gemeinsamen Schnappschuss (spart einen Vollscan).
     const cache = shared;
     const puts: Row[] = [];
@@ -580,16 +594,31 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
     };
 
     for (const change of res.changes) {
-      if (pending.has(`${change.stream}:${change.id}`)) continue;
+      if (pending.has(`${change.stream}:${change.id}`)) {
+        streamRev = change.rev ?? streamRev;
+        continue;
+      }
       // Kalender-Stammdaten gehören dem Besitzer: die Kopie aus dem
       // Gast-Konto darf meinen eigenen Kalender nie überschreiben/entfremden.
-      if (link.guestStream && change.stream === 'calendars') continue;
+      if (link.guestStream && change.stream === 'calendars') {
+        streamRev = change.rev ?? streamRev;
+        continue;
+      }
+      // Schlüssel-Zeilen sind für den Besitzer mit dem Master verpackt und
+      // für Gäste unlesbar — Gäste holen ihren Key über memberKey/recoverKey.
+      if (change.stream === 'keys') {
+        streamRev = change.rev ?? streamRev;
+        continue;
+      }
       const local = cache.get(`${change.stream}:${change.id}`);
       if (change.deleted) {
         // Termine gelten gemeinsam: eine Löschung wirkt überall. Ein fremder
         // Kalender dagegen verschwindet nur als Kopie (der Besitzer behält ihn).
         const foreign = foreignKnown.has(change.id);
-        if (!foreign && change.stream === 'calendars') continue;
+        if (!foreign && change.stream === 'calendars') {
+          streamRev = change.rev ?? streamRev;
+          continue;
+        }
         if (change.stream === 'calendars') {
           // Termine dieses Kalenders verschwinden mit und gelten nicht mehr als fremd.
           const own = [...cache.values()].filter((r) => r.kind === 'events' && r.ref === change.id);
@@ -608,18 +637,27 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
         // lebt erneut auf.
         await queueTombstone(change.stream, change.id, change.ref);
         n += 1;
+        streamRev = change.rev ?? streamRev;
         continue;
       }
       const key = await memoKey(change.ref);
-      const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref));
-      if (!row) continue;
+      const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref)).catch(() => null);
+      if (!row) {
+        // Unlesbar → überspringen und Cursor mitziehen; der 6-h-Vollabgleich
+        // holt die Zeile später nach, wenn der Schlüssel da ist.
+        streamRev = change.rev ?? streamRev;
+        continue;
+      }
       if (local && !foreignKnown.has(change.id)) {
         // Eigene Kopie eines fremden Kalenders: als fremd merken und dann
         // normal weiterverarbeiten, sonst kämen Änderungen des Besitzers nie an.
         enqueueForeign(change.id);
         foreignKnown.add(change.id);
       }
-      if (local && local.updatedAt > change.updatedAt) continue;
+      if (local && local.updatedAt > change.updatedAt && local.updatedAt <= Date.now() + 5 * 60_000) {
+        streamRev = change.rev ?? streamRev;
+        continue;
+      }
       const data = change.stream === 'calendars' ? { ...row, sharedFrom: link.owner } : row;
       const next: Row = { kind: change.stream, id: change.id, ref: change.ref, data, updatedAt: change.updatedAt };
       cache.set(`${change.stream}:${change.id}`, next);
@@ -627,11 +665,12 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       enqueueForeign(change.id);
       foreignKnown.add(change.id);
       n += 1;
+      streamRev = change.rev ?? streamRev;
       await flush();
     }
     await flush(true);
     await flushForeign();
-    await setMeta(slot, res.rev);
+    await setMeta(slot, streamRev || res.rev);
   }
   return n;
 }
