@@ -33,6 +33,10 @@ export interface TaskPanelProps {
   tagPool?: { tag: string; count: number }[];
   onRenameTag?: (from: string, to: string) => Promise<void>;
   onDeleteTag?: (tag: string) => Promise<void>;
+  /** Aktiver Bucket (Heute/Morgen/Irgendwann) — vom Elternteil gehalten, damit
+   *  der Plus-Knopf das passende Datum voreinstellen kann. */
+  activeBucket?: Bucket;
+  onActiveBucketChange?: (bucket: Bucket) => void;
 }
 
 interface TaskFilters {
@@ -71,8 +75,15 @@ export function TaskPanel({
   tagPool = [],
   onRenameTag,
   onDeleteTag,
+  activeBucket,
+  onActiveBucketChange,
 }: TaskPanelProps) {
-  const [active, setActive] = useState<Bucket>('today');
+  const [activeLocal, setActiveLocal] = useState<Bucket>('today');
+  const active = activeBucket ?? activeLocal;
+  const setActive = (b: Bucket) => {
+    setActiveLocal(b);
+    onActiveBucketChange?.(b);
+  };
   const [filters, setFilters] = useState<TaskFilters>(() => loadFilters());
 
   useEffect(() => {

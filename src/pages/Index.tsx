@@ -36,7 +36,7 @@ import { draftFromManualEvent, draftFromOccurrence, type EventDraft } from '@/li
 import { addDays, monthOf, shiftMonth, todayISO } from '@/lib/date';
 import { tasksToIcs } from '@/lib/ics';
 import { filterCompleted } from '@/lib/tasks';
-import type { Calendar, CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
+import type { Bucket, Calendar, CalEvent, ManualEvent, Recurrence, Subtask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface DialogDraft {
@@ -153,6 +153,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<Task | null>(null);
   const [dialogDue, setDialogDue] = useState<string | null>(null);
+  /** Zuletzt gewählter Aufgaben-Bucket (Heute/Morgen/Irgendwann) fürs Plus-Datum. */
+  const [taskBucket, setTaskBucket] = useState<Bucket>('today');
 
   const openEdit = (task: Task) => {
     setDialogTask(task);
@@ -739,6 +741,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 <TaskPanel
                   tasks={visibleTasks}
                   today={today}
+                  activeBucket={taskBucket}
+                  onActiveBucketChange={setTaskBucket}
                   onToggle={daybook.toggleTaskDone}
                   onEdit={openEdit}
                   onRemove={daybook.removeTask}
@@ -1101,7 +1105,9 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               // Aufgaben-Tab: ein Tipp öffnet direkt die Aufgabe, keine Zwischenauswahl.
               if (activePane === 'tasks') {
                 setFabOpen(false);
-                openNew(null);
+                // Datum passend zum gewählten Bucket: Heute → heute, Morgen →
+                // morgen, Irgendwann → kein Datum.
+                openNew(taskBucket === 'today' ? today : taskBucket === 'tomorrow' ? addDays(today, 1) : null);
                 return;
               }
               setFabOpen((v) => !v);
