@@ -1,0 +1,468 @@
+import { useEffect, useState } from 'react';
+import {
+  Bell,
+  CalendarDays,
+  Check,
+  Copy,
+  Database,
+  Info,
+  Languages,
+  Monitor,
+  Moon,
+  Palette,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+  Trash2,
+  CloudDownload,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useToast } from '@/hooks/useToast';
+import type { DaybookState } from '@/hooks/useDaybook';
+import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
+import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
+import * as sync from '@/lib/sync';
+import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
+import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+
+interface SettingsPaneProps {
+  daybook: DaybookState;
+  onLogout: () => void;
+  onClearDevice: () => void;
+  weekStartsOn: 0 | 1;
+  onWeekStartChange: (value: 0 | 1) => void;
+  showCompleted: boolean;
+  onShowCompletedChange: (value: boolean) => void;
+  eventCounts: Record<string, number>;
+}
+
+function Section({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: typeof Palette;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/70 shadow-sm">
+      <h2 className="flex items-center gap-2 border-b border-border/50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <Icon className="size-3.5" aria-hidden="true" />
+        {title}
+      </h2>
+      <div className="divide-y divide-border/40">{children}</div>
+    </section>
+  );
+}
+
+function Row({
+  icon: Icon,
+  label,
+  hint,
+  children,
+}: {
+  icon?: typeof Palette;
+  label: string;
+  hint?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        {Icon ? <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+        <div className="min-w-0">
+          <div className="text-sm font-medium leading-tight">{label}</div>
+          {hint ? <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{hint}</div> : null}
+        </div>
+      </div>
+      {children ? <div className="flex shrink-0 items-center gap-1.5">{children}</div> : null}
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+  ariaLabel,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { id: T; label: string; icon?: typeof Palette }[];
+  ariaLabel: string;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="inline-flex items-center rounded-lg border border-border/60 bg-muted/50 p-0.5"
+    >
+      {options.map((o) => {
+        const active = value === o.id;
+        return (
+          <button
+            key={o.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(o.id)}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors',
+              active ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {o.icon ? <o.icon className="size-3.5" aria-hidden="true" /> : null}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Switch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        'relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors',
+        checked ? 'border-primary bg-primary' : 'border-border/70 bg-muted',
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'inline-block size-4 rounded-full bg-background shadow transition-transform',
+          checked ? 'translate-x-[1.25rem]' : 'translate-x-[0.15rem]',
+        )}
+      />
+    </button>
+  );
+}
+
+export function SettingsPane({
+  daybook,
+  onLogout,
+  onClearDevice,
+  weekStartsOn,
+  onWeekStartChange,
+  showCompleted,
+  onShowCompletedChange,
+  eventCounts,
+}: SettingsPaneProps) {
+  const { toast } = useToast();
+  const lang = useLang();
+  const theme = useThemeSetting();
+  const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [showAllDevices, setShowAllDevices] = useState(false);
+  const [notifyOn, setNotifyOn] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [quotaText, setQuotaText] = useState('—');
+  const [nowTs, setNowTs] = useState(() => Date.now());
+
+  const refreshDevices = () => {
+    void listDevices().then(setDevices).catch(() => setDevices([]));
+  };
+
+  useEffect(() => {
+    refreshDevices();
+    void active().then(setNotifyOn);
+    const timer = window.setInterval(() => setNowTs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!daybook.accountId) return;
+    void sync
+      .quota()
+      .then((q) => {
+        const pct = q.used / q.limit;
+        setQuotaText(`${(q.used / 1048576).toFixed(1)} von ${Math.round(q.limit / 1048576)} MB${pct > 0.8 ? ' — fast voll' : ''}`);
+      })
+      .catch(() => setQuotaText('—'));
+  }, [daybook.accountId, daybook.status]);
+
+  const perm = permission();
+  const connected = /^(Stand|läuft)/.test(daybook.status);
+  const statusText =
+    /^Stand/.test(daybook.status) && daybook.lastSync
+      ? (() => {
+          const min = Math.floor((nowTs - daybook.lastSync) / 60000);
+          return min < 1 ? 'gerade abgeglichen' : `vor ${min} Min abgeglichen`;
+        })()
+      : daybook.status || 'noch nicht gelaufen';
+
+  const dateLocale = lang === 'de' ? 'de-DE' : 'en-GB';
+
+  return (
+    <div className="mx-auto w-full max-w-2xl space-y-4 pb-6 sm:space-y-5" id="settings-root">
+      <header className="space-y-1 px-1">
+        <h1 className="text-xl font-semibold tracking-tight">Einstellungen</h1>
+        <p className="text-xs text-muted-foreground">Darstellung, Sprache, Daten und Sicherheit</p>
+      </header>
+
+      <Section icon={Palette} title="Darstellung">
+        <Row icon={Sun} label="Erscheinungsbild">
+          <Segmented<ThemeSetting>
+            ariaLabel="Erscheinungsbild"
+            value={theme}
+            onChange={setThemeSetting}
+            options={[
+              { id: 'dark', label: 'Dunkel', icon: Moon },
+              { id: 'light', label: 'Hell', icon: Sun },
+              { id: 'system', label: 'System', icon: Monitor },
+            ]}
+          />
+        </Row>
+        <Row icon={Languages} label="Sprache" hint="Weitere Sprachen folgen später.">
+          <Segmented<Lang>
+            ariaLabel="Sprache"
+            value={lang}
+            onChange={(l) => setLang(l)}
+            options={LANGS.map((l) => ({ id: l.id, label: l.label }))}
+          />
+        </Row>
+      </Section>
+
+      <Section icon={CalendarDays} title="Kalender & Aufgaben">
+        <Row icon={CalendarDays} label="Woche beginnt">
+          <Segmented<'1' | '0'>
+            ariaLabel="Woche beginnt"
+            value={String(weekStartsOn) as '1' | '0'}
+            onChange={(v) => onWeekStartChange(v === '1' ? 1 : 0)}
+            options={[
+              { id: '1', label: 'Montag' },
+              { id: '0', label: 'Sonntag' },
+            ]}
+          />
+        </Row>
+        <Row icon={Check} label="Erledigte Aufgaben anzeigen" hint="In Listen und Suchen mit anzeigen.">
+          <Switch
+            checked={showCompleted}
+            onChange={onShowCompletedChange}
+            label="Erledigte Aufgaben anzeigen"
+          />
+        </Row>
+      </Section>
+
+      <Section icon={Bell} title="Erinnerungen">
+        <Row icon={Bell} label="Erinnerungen" hint="Meldet fällige Aufgaben mit Uhrzeit — auch bei geschlossener App.">
+          <Button
+            variant={notifyOn ? 'secondary' : 'outline'}
+            size="sm"
+            className="h-8"
+            onClick={() => {
+              if (notifyOn) {
+                void unsubscribe().then(() => {
+                  setNotifyOn(false);
+                  toast({ title: 'Erinnerungen aus' });
+                });
+                return;
+              }
+              void subscribe()
+                .then(async (err) => {
+                  if (err) {
+                    toast({ title: err });
+                    return;
+                  }
+                  setNotifyOn(await active());
+                                toast({ title: 'Erinnerungen an' });
+                  void resync(daybook.tasks);
+                })
+                .catch((err: Error) => toast({ title: err.message || 'Erinnerungen nicht möglich' }));
+            }}
+          >
+            {notifyOn ? 'Erinnerungen aktiv' : 'Erinnerungen erlauben'}
+          </Button>
+          {notifyOn ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8"
+              onClick={() => {
+                void testNotification().then((ok) =>
+                  toast({ title: ok ? 'Testmeldung gezeigt' : 'Testmeldung fehlgeschlagen' }),
+                );
+              }}
+            >
+              Test
+            </Button>
+          ) : null}
+        </Row>
+        {perm === 'denied' ? (
+          <Row label="Browser-Berechtigung" hint="im Browser blockiert — in den Website-Einstellungen erlauben." />
+        ) : null}
+      </Section>
+
+      <Section icon={Database} title="Synchronisation & Daten">
+        <Row label="Verbindung">
+          <span className="flex items-center gap-1.5 text-xs">
+            <span aria-hidden className={cn('size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />
+            {statusText}
+          </span>
+        </Row>
+        <Row label="Meine Kennung">
+          <span className="flex items-center gap-1 font-mono text-xs">
+            <span title={daybook.accountId}>{daybook.accountId.slice(0, 12) || '—'}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-1.5 text-[11px]"
+              onClick={() => {
+                void navigator.clipboard?.writeText(daybook.accountId);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              <Copy className="size-3" aria-hidden="true" />
+              {copied ? 'kopiert' : 'kopieren'}
+            </Button>
+          </span>
+        </Row>
+        <Row label="Kalender lokal">
+          <span className="text-xs tabular-nums">{daybook.calendars.length}</span>
+        </Row>
+        <Row label="Speicher">
+          <span className="text-xs tabular-nums">{quotaText}</span>
+        </Row>
+        <div className="space-y-2 px-4 py-3">
+          <div className="flex flex-wrap gap-1.5">
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.syncNow()}>
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              Jetzt abgleichen
+            </Button>
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.refetchAll()}>
+              Alles neu holen
+            </Button>
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.exportBackup()}>
+              <CloudDownload className="size-3.5" aria-hidden="true" />
+              Sicherung laden
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => {
+                const empty = daybook.calendars.filter((c) => (eventCounts[c.id] ?? 0) === 0);
+                if (empty.length === 0) {
+                  toast({ title: 'Keine leeren Kalender' });
+                  return;
+                }
+                for (const c of empty) daybook.removeCalendar(c.id, false);
+                toast({ title: `${empty.length} leere Kalender entfernt` });
+              }}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Leere Kalender löschen
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => {
+                void sync.dropEmptyAccounts().then((n) =>
+                  toast({ title: n ? `${n} leere Konten entfernt` : 'Keine leeren Konten' }),
+                );
+              }}
+            >
+              Leere Konten aufräumen
+            </Button>
+          </div>
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt.
+            „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät.
+          </p>
+        </div>
+      </Section>
+
+      <Section icon={ShieldCheck} title="Sicherheit & Geräte">
+        <Row
+          icon={Smartphone}
+          label="Vertrauenswürdige Geräte"
+          hint="Geräte in dieser Liste entsperren ohne Passphrase. Ein verlorenes Gerät hier entfernen."
+        />
+        <div className="space-y-1 px-4 py-3">
+          <ul className="space-y-1">
+            {devices.slice(0, showAllDevices ? devices.length : 4).map((device) => (
+              <li key={device.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/30 px-2.5 py-1.5 text-xs">
+                <span className="flex min-w-0 items-center gap-2">
+                  <Smartphone className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="truncate">{device.name}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {new Date(device.seen).toLocaleDateString(dateLocale)}
+                  </span>
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    void removeDevice(device.id).then(() => refreshDevices());
+                  }}
+                >
+                  entfernen
+                </Button>
+              </li>
+            ))}
+            {devices.length === 0 ? (
+              <li className="px-1 text-xs text-muted-foreground">Keine hinterlegt.</li>
+            ) : null}
+          </ul>
+          {devices.length > 4 ? (
+            <button
+              type="button"
+              className="px-1 text-[11px] text-muted-foreground underline decoration-dotted"
+              onClick={() => setShowAllDevices((v) => !v)}
+            >
+              {showAllDevices ? 'weniger anzeigen' : `alle anzeigen (${devices.length})`}
+            </button>
+          ) : null}
+        </div>
+        <div className="space-y-2 px-4 py-3">
+          <div className="flex flex-wrap gap-1.5">
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={onLogout}>
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              Sperren
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs text-red-400 hover:text-red-300"
+              onClick={onClearDevice}
+            >
+              Gerät leeren
+            </Button>
+          </div>
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es
+            zurück.
+          </p>
+        </div>
+      </Section>
+
+      <Section icon={Info} title="Über Daybook">
+        <Row icon={Info} label="Version">
+          <span className="font-mono text-xs">{window.__daybookBuild || '—'}</span>
+        </Row>
+        <Row
+          label="Gerät oder Person?"
+          hint="Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase, dann Kalender per Code dazuholen."
+        />
+      </Section>
+    </div>
+  );
+}

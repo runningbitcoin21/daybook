@@ -43,7 +43,6 @@ export default function App() {
   const daybook = useDaybookState(identity);
 
   useEffect(() => {
-    document.documentElement.classList.add('dark');
     const params = new URLSearchParams(window.location.search);
     if (params.get('reset') === '1' || window.location.search.includes('frisch=')) {
       localStorage.removeItem('daybook4:token');

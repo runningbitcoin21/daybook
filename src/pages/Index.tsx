@@ -1,6 +1,4 @@
-import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
-import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,6 +9,7 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 import { CalendarDialog, type CalendarDraft } from '@/components/daybook/CalendarDialog';
+import { SettingsPane } from '@/components/daybook/SettingsPane';
 import { CalendarList } from '@/components/daybook/CalendarList';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { EventDialog } from '@/components/daybook/EventDialog';
@@ -28,7 +27,6 @@ import { TaskDialog } from '@/components/daybook/TaskDialog';
 import { TaskPanel } from '@/components/daybook/TaskPanel';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { DaybookState } from '@/hooks/useDaybook';
-import * as sync from '@/lib/sync';
 import { useToast } from '@/hooks/useToast';
 import { baseEventCounts } from '@/lib/base-events';
 import { nextCalendarColor, defaultCalendarForEntry } from '@/lib/calendars';
@@ -60,7 +58,6 @@ const NAV_ITEMS: { key: Pane; label: string; icon: typeof CalendarDays }[] = [
   { key: 'tasks', label: 'Aufgaben', icon: ListChecks },
   { key: 'notes', label: 'Notizen', icon: StickyNote },
   { key: 'contacts', label: 'Kontakte', icon: Users },
-  { key: 'settings', label: 'Einstellungen', icon: Settings },
 ];
 
 // "Woche" is the day-anchored view (7-day strip, Heute/Morgen sections, KW);
@@ -83,16 +80,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     (task) => !task.calendarId || visibleCalendarIds.has(task.calendarId),
   );
 
-  const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
-  const [devices, setDevices] = useState<DeviceInfo[]>([]);
-  const [nowTs, setNowTs] = useState(() => Date.now());
-  const [showAllDevices, setShowAllDevices] = useState(false);
-  const [notifyOn, setNotifyOn] = useState(false);
-  const refreshDevices = () => {
-    void listDevices().then(setDevices).catch(() => setDevices([]));
-  };
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(() =>
     localStorage.getItem('daybook4:weekStart') === '0' ? 0 : 1,
   );
@@ -109,17 +98,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const runSearch = () => {
     if (query.trim().length >= 2) setSubmittedQuery(query.trim());
   };
-  const [quotaText, setQuotaText] = useState('—');
-  useEffect(() => {
-    if (!daybook.accountId) return;
-    void sync
-      .quota()
-      .then((q) => {
-        const pct = q.used / q.limit;
-        setQuotaText(`${(q.used / 1048576).toFixed(1)} von ${Math.round(q.limit / 1048576)} MB${pct > 0.8 ? ' — fast voll' : ''}`);
-      })
-      .catch((e) => { (window as unknown as { __qerr?: string }).__qerr = String(e); setQuotaText('—'); });
-  }, [daybook.accountId, daybook.status]);
   // Rückgängig-Leiste nach 7 s von selbst schließen.
   const deletedItem = daybook.lastDeleted;
   const dismissDeleted = daybook.dismissDeleted;
@@ -133,23 +111,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [view, setView] = useState<CalendarView>('week');
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(today));
   const [activePane, setActivePane] = useState<Pane>('calendar');
-  useEffect(() => {
-    if (activePane !== 'settings') return;
-    const timer = window.setInterval(() => setNowTs(Date.now()), 30_000);
-    const kick = window.setTimeout(() => setNowTs(Date.now()), 0);
-    return () => {
-      window.clearInterval(timer);
-      window.clearTimeout(kick);
-    };
-  }, [activePane]);
-
-  useEffect(() => {
-    if (activePane === 'settings') {
-      refreshDevices();
-      void active().then(setNotifyOn);
-      void permission();
-    }
-  }, [activePane]);
+  const lastPaneRef = useRef<Pane>('calendar');
+  const selectPaneWithMemory = (pane: Pane) => {
+    if (pane !== 'settings') lastPaneRef.current = pane;
+    selectPane(pane);
+  };
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<Task | null>(null);
   const [dialogDue, setDialogDue] = useState<string | null>(null);
@@ -464,7 +430,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               <button
                 key={item.key}
                 type="button"
-                onClick={() => selectPane(item.key)}
+                onClick={() => selectPaneWithMemory(item.key)}
                 aria-current={activePane === item.key ? 'page' : undefined}
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
@@ -558,6 +524,26 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   </>
                 )}
 
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn(
+                    'h-10 w-10',
+                    activePane === 'settings' && 'bg-primary/10 text-primary',
+                  )}
+                  onClick={() => {
+                    if (activePane === 'settings') selectPane(lastPaneRef.current);
+                    else {
+                      lastPaneRef.current = activePane;
+                      selectPane('settings');
+                    }
+                  }}
+                  aria-label="Einstellungen"
+                  title="Einstellungen"
+                  aria-pressed={activePane === 'settings'}
+                >
+                  <Settings className="size-4" aria-hidden="true" />
+                </Button>
                 <Button
                   variant="ghost"
                   size="icon"
@@ -793,239 +779,21 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
               <div
                 id="pane-settings"
-                className={cn('min-w-0 space-y-4', activePane === 'settings' ? 'block' : 'hidden')}
+                className={cn('min-w-0', activePane === 'settings' ? 'block' : 'hidden')}
               >
-                <section className="space-y-3 rounded-xl border border-border/60 bg-card/40 p-4">
-                  <h2 className="text-sm font-semibold">Einstellungen</h2>
-                  <dl className="space-y-1 text-xs text-muted-foreground">
-                    <div className="flex justify-between"><dt>Version</dt><dd className="font-mono">{window.__daybookBuild || '—'}</dd></div>
-                    <div className="flex items-center justify-between gap-2">
-                      <dt>Verbindung</dt>
-                      <dd className="flex items-center gap-1">
-                        <span
-                          aria-hidden
-                          className={cn(
-                            'h-2 w-2 rounded-full',
-                            /^(Stand|läuft)/.test(daybook.status) ? 'bg-emerald-500' : 'bg-red-500',
-                          )}
-                        />
-                        <span>
-                          {/^Stand/.test(daybook.status) && daybook.lastSync
-                            ? (() => {
-                                const min = Math.floor((nowTs - daybook.lastSync) / 60000);
-                                return min < 1 ? 'gerade abgeglichen' : `vor ${min} Min abgeglichen`;
-                              })()
-                            : daybook.status || 'noch nicht gelaufen'}
-                        </span>
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt>Meine Kennung</dt>
-                      <dd className="flex items-center gap-1 font-mono">
-                        <span title={daybook.accountId}>{daybook.accountId.slice(0, 12) || '—'}</span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-1 text-[11px]"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(daybook.accountId);
-                            setCopied(true);
-                            window.setTimeout(() => setCopied(false), 1500);
-                          }}
-                        >
-                          {copied ? 'kopiert' : 'kopieren'}
-                        </Button>
-                      </dd>
-                    </div>
-                    <div className="flex justify-between"><dt>Kalender lokal</dt><dd>{daybook.calendars.length}</dd></div>
-                    <div className="flex justify-between"><dt>Speicher</dt><dd>{quotaText}</dd></div>
-                    <div className="flex items-center justify-between">
-                      <dt>Woche beginnt</dt>
-                      <dd className="flex gap-1">
-                        {([1, 0] as const).map((value) => (
-                          <button
-                            key={value}
-                            type="button"
-                            aria-pressed={weekStartsOn === value}
-                            onClick={() => setWeekStart(value)}
-                            className={cn(
-                              'h-7 rounded-full px-2.5 text-xs',
-                              weekStartsOn === value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
-                            )}
-                          >
-                            {value === 1 ? 'Montag' : 'Sonntag'}
-                          </button>
-                        ))}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <dt>Erledigte Aufgaben</dt>
-                      <dd>
-                        <button
-                          type="button"
-                          aria-pressed={showCompleted}
-                          className={cn(
-                            'h-7 rounded-full px-2.5 text-xs',
-                            showCompleted ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
-                          )}
-                          onClick={() => {
-                            const next = !showCompleted;
-                            setShowCompleted(next);
-                            localStorage.setItem('daybook4:showCompleted', next ? '1' : '0');
-                          }}
-                        >
-                          {showCompleted ? 'anzeigen' : 'ausgeblendet'}
-                        </button>
-                      </dd>
-                    </div>
-                  </dl>
-                  <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Gerät oder Person?
-                  </h3>
-                  <div className="space-y-1 rounded border border-border/60 p-2 text-xs">
-                    <p className="text-muted-foreground">
-                      Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase, dann Kalender per Code dazuholen.
-                    </p>
-                  </div>
-                  <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Daten
-                  </h3>
-                  <div className="flex flex-wrap gap-1">
-                    <Button variant="outline" size="sm" onClick={() => void daybook.syncNow()}>Jetzt abgleichen</Button>
-                    <Button variant="outline" size="sm" onClick={() => void daybook.refetchAll()}>Alles neu holen</Button>
-                    <Button variant="outline" size="sm" onClick={() => void daybook.exportBackup()}>Sicherung laden</Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        const empty = daybook.calendars.filter((c) => (eventCounts[c.id] ?? 0) === 0);
-                        if (empty.length === 0) {
-                          toast({ title: 'Keine leeren Kalender' });
-                          return;
-                        }
-                        for (const c of empty) daybook.removeCalendar(c.id, false);
-                        toast({ title: `${empty.length} leere Kalender entfernt` });
-                      }}
-                    >
-                      Leere Kalender löschen
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        void sync.dropEmptyAccounts().then((n) =>
-                          toast({ title: n ? `${n} leere Konten entfernt` : 'Keine leeren Konten' }),
-                        );
-                      }}
-                    >
-                      Leere Konten aufräumen
-                    </Button>
-                  </div>
-                  <h3 className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Sicherheit
-                  </h3>
-                  <div className="flex flex-wrap gap-1">
-                    <Button variant="outline" size="sm" onClick={onLogout}>Sperren</Button>
-                    <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-300" onClick={onClearDevice}>
-                      Gerät leeren
-                    </Button>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät. „Gerät leeren" löscht Passphrase-Schlüssel und lokale Daten. Der Server behält alles — anmelden holt es zurück.
-                  </p>
-                </section>
-
-                <section className="space-y-2 rounded-lg border border-border/60 p-3">
-                  <h3 className="text-sm font-semibold">Erinnerungen</h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    Meldet fällige Aufgaben mit Uhrzeit — auch bei geschlossener App.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant={notifyOn ? 'secondary' : 'outline'}
-                      size="sm"
-                      onClick={() => {
-                        if (notifyOn) {
-                          void unsubscribe().then(() => {
-                            setNotifyOn(false);
-                            toast({ title: 'Erinnerungen aus' });
-                          });
-                          return;
-                        }
-                        void subscribe()
-                          .then(async (err) => {
-                            if (err) {
-                              toast({ title: err });
-                              return;
-                            }
-                            setNotifyOn(await active());
-                            toast({ title: 'Erinnerungen an' });
-                            void resync(daybook.tasks);
-                          })
-                          .catch((err: Error) => toast({ title: err.message || 'Erinnerungen nicht möglich' }));
-                      }}
-                    >
-                      {notifyOn ? 'Erinnerungen aktiv' : 'Erinnerungen erlauben'}
-                    </Button>
-                    {notifyOn ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          void testNotification().then((ok) =>
-                            toast({ title: ok ? 'Testmeldung gezeigt' : 'Testmeldung fehlgeschlagen' }),
-                          );
-                        }}
-                      >
-                        Test
-                      </Button>
-                    ) : null}
-                    {permission() === 'denied' ? (
-                      <span className="text-[11px] text-muted-foreground">im Browser blockiert</span>
-                    ) : null}
-                  </div>
-                </section>
-
-                <section className="space-y-2 rounded-lg border border-border/60 p-3">
-                  <h3 className="text-sm font-semibold">Vertrauenswürdige Geräte</h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    Geräte in dieser Liste entsperren ohne Passphrase. Ein verlorenes Gerät hier entfernen.
-                  </p>
-                  <ul className="space-y-1">
-                    {devices.slice(0, showAllDevices ? devices.length : 4).map((device) => (
-                      <li key={device.id} className="flex items-center justify-between gap-2 text-xs">
-                        <span>
-                          {device.name}
-                          <span className="ml-1 text-muted-foreground">
-                            {new Date(device.seen).toLocaleDateString('de-DE')}
-                          </span>
-                        </span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => {
-                            void removeDevice(device.id).then(() => refreshDevices());
-                          }}
-                        >
-                          entfernen
-                        </Button>
-                      </li>
-                    ))}
-                    {devices.length === 0 ? (
-                      <li className="text-xs text-muted-foreground">Keine hinterlegt.</li>
-                    ) : null}
-                  </ul>
-                  {devices.length > 4 ? (
-                    <button
-                      type="button"
-                      className="text-[11px] text-muted-foreground underline decoration-dotted"
-                      onClick={() => setShowAllDevices((v) => !v)}
-                    >
-                      {showAllDevices ? 'weniger anzeigen' : `alle anzeigen (${devices.length})`}
-                    </button>
-                  ) : null}
-                </section>
+                <SettingsPane
+                  daybook={daybook}
+                  onLogout={onLogout}
+                  onClearDevice={onClearDevice}
+                  weekStartsOn={weekStartsOn}
+                  onWeekStartChange={setWeekStart}
+                  showCompleted={showCompleted}
+                  onShowCompletedChange={(next) => {
+                    setShowCompleted(next);
+                    localStorage.setItem('daybook4:showCompleted', next ? '1' : '0');
+                  }}
+                  eventCounts={eventCounts}
+                />
               </div>
             </div>
           </main>
@@ -1047,7 +815,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
               <button
                 key={item.key}
                 type="button"
-                onClick={() => selectPane(item.key)}
+                onClick={() => selectPaneWithMemory(item.key)}
                 aria-current={active ? 'page' : undefined}
                 className="flex flex-1 flex-col items-center gap-1 py-2"
               >
