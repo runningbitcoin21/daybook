@@ -19,5 +19,7 @@ describe('translateText', () => {
     expect(translateText('1 leere Kalender entfernt', 'en')).toBe('1 empty calendars removed');
     expect(translateText('12,3 von 100 MB — fast voll', 'en')).toBe('12,3 of 100 MB — almost full');
     expect(translateText('alle anzeigen (7)', 'en')).toBe('show all (7)');
+    expect(translateText('Dunkel · Deutsch', 'en')).toBe('Dark · Deutsch');
+    expect(translateText('Montag · ausgeblendet', 'en')).toBe('Monday · hidden');
   });
 });

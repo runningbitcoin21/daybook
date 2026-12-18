@@ -69,6 +69,7 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^Alle (\d+) (Tage|Wochen|Monate)$/, (_, n, unit) => `All ${n} ${(unit as string).toLowerCase()}`],
   [/^(\d+) offen · (\d+) heute fällig$/, (_, a, b) => `${a} open · ${b} due today`],
   [/^Heute nichts fällig · (\d+) irgendwann$/, (_, n) => `Nothing due today · ${n} someday`],
+  [/^(\d+) (Gerät|Geräte)$/, (_, n) => `${n} ${n === '1' ? 'device' : 'devices'}`],
   [/^Fällig: (.+)$/, (_, d) => `Due: ${d}`],
 ];
 
@@ -81,6 +82,12 @@ export function translateText(raw: string, lang: Lang = current): string {
   for (const [re, fn] of PATTERNS_EN) {
     const m = re.exec(raw);
     if (m) return fn(...m);
+  }
+  // Zusammengesetzte Zusammenfassungen („Dunkel · Deutsch") stückweise.
+  if (raw.includes(' · ')) {
+    const parts = raw.split(' · ');
+    const mapped = parts.map((p) => dict[p] ?? p);
+    if (mapped.some((p, i) => p !== parts[i])) return mapped.join(' · ');
   }
   return raw;
 }

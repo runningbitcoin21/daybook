@@ -427,6 +427,18 @@ const en: Record<string, string> = {
   "„Alles neu holen\" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt. „Sperren\" beendet nur die Sitzung — Passphrase bleibt im Gerät.": "“Refetch everything” only discards the local cache and reloads it from the server — sign-in stays. “Lock” ends only the session — the passphrase stays on the device.",
   "alle aus": "all off",
   "alle an": "all on",
+  "Design und Sprache": "Design & language",
+  "Woche und Sichtbarkeit": "Week & visibility",
+  "Hinweise für fällige Aufgaben": "Notifications for due tasks",
+  "Status, Sicherung, Speicher": "Status, backup, storage",
+  "Vertraute Geräte, Sperren": "Trusted devices, lock",
+  "Version und Hinweise": "Version & notes",
+  "aktiv": "active",
+  "aus": "off",
+  "Geräte": "Devices",
+  "Hell, dunkel oder wie das Gerät eingestellt ist.": "Light, dark or matching the device setting.",
+  "Einstellungs-Kategorien": "Settings categories",
+  "offline": "offline",
 };
 
 export default en;
