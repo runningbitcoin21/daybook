@@ -286,6 +286,13 @@ export async function round(identity: Identity): Promise<RoundResult> {
     }
   };
 
+  const keyMemo = new Map<string, CryptoKey | undefined>();
+  const memoKey = async (ref: string): Promise<CryptoKey | undefined> => {
+    if (keyMemo.has(ref)) return keyMemo.get(ref);
+    const k = await getKey(identity, ref).catch(() => undefined);
+    keyMemo.set(ref, k);
+    return k;
+  };
   for (const change of ordered) {
     if (pending.has(`${change.stream}:${change.id}`)) {
       lastRev = change.rev ?? lastRev;
@@ -317,7 +324,7 @@ export async function round(identity: Identity): Promise<RoundResult> {
     }
     const key = change.stream === 'contacts' || (change.stream === 'notes' && !change.ref) || (change.stream === 'tasks' && !change.ref)
       ? identity.master
-      : await getKey(identity, change.ref || change.id).catch(() => null);
+      : await memoKey(change.ref || change.id);
     if (!key) {
       lastRev = change.rev ?? lastRev;
       continue;
@@ -520,6 +527,14 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
   // Alle lokalen Zeilen EINMAL laden — nicht pro geteiltem Kalender erneut.
   const shared = new Map<string, Row>();
   for (const row of await allRows()) shared.set(`${row.kind}:${row.id}`, row);
+  const foreignKnown = new Set(Object.keys(await foreignIds()));
+  const keyMemo = new Map<string, CryptoKey | undefined>();
+  const memoKey = async (ref: string): Promise<CryptoKey | undefined> => {
+    if (keyMemo.has(ref)) return keyMemo.get(ref);
+    const k = await getKey(identity, ref).catch(() => undefined);
+    keyMemo.set(ref, k);
+    return k;
+  };
   for (const link of joined) {
     if (link.guestStream) {
       // Der Gast hat den Kalender nur als Kopie — Besitzer bleiben Besitzer:
@@ -571,7 +586,7 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       if (change.deleted) {
         // Termine gelten gemeinsam: eine Löschung wirkt überall. Ein fremder
         // Kalender dagegen verschwindet nur als Kopie (der Besitzer behält ihn).
-        const foreign = Boolean((await foreignIds())[change.id]);
+        const foreign = foreignKnown.has(change.id);
         if (!foreign && change.stream === 'calendars') continue;
         if (change.stream === 'calendars') {
           // Termine dieses Kalenders verschwinden mit und gelten nicht mehr als fremd.
@@ -593,13 +608,14 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
         n += 1;
         continue;
       }
-      const key = await getKey(identity, change.ref);
+      const key = await memoKey(change.ref);
       const row = await open<Record<string, unknown>>(key, { ct: change.ct ?? '', nonce: change.nonce ?? '' }, rowAad(change.stream, change.id, change.ref));
       if (!row) continue;
-      if (local && !(await foreignIds())[change.id]) {
+      if (local && !foreignKnown.has(change.id)) {
         // Eigene Kopie eines fremden Kalenders: als fremd merken und dann
         // normal weiterverarbeiten, sonst kämen Änderungen des Besitzers nie an.
         enqueueForeign(change.id);
+        foreignKnown.add(change.id);
       }
       if (local && local.updatedAt > change.updatedAt) continue;
       const data = change.stream === 'calendars' ? { ...row, sharedFrom: link.owner } : row;
@@ -607,6 +623,7 @@ export async function pullForeign(identity: Identity, joined: Joined[]): Promise
       cache.set(`${change.stream}:${change.id}`, next);
       puts.push(next);
       enqueueForeign(change.id);
+      foreignKnown.add(change.id);
       n += 1;
       await flush();
     }

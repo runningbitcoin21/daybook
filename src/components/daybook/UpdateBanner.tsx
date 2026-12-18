@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { loadedBundleName, servedBundleName } from '@/lib/updateCheck';
+import { report } from '@/lib/sync';
 
 const SNOOZE_KEY = 'daybook4:updateSnooze';
 const SNOOZE_MS = 30 * 60 * 1000;
@@ -27,7 +28,10 @@ export function UpdateBanner({ pollMs = 5 * 60 * 1000 }: { pollMs?: number }) {
       if (document.visibilityState !== 'visible') return;
       const served = await servedBundleName();
       const loaded = loadedBundleName();
-      if (!cancelled && served && loaded && served !== loaded && !snoozed(served)) setStale(served);
+      if (!cancelled && served && loaded && served !== loaded && !snoozed(served)) {
+        report('banner', { loaded, served });
+        setStale(served);
+      }
     };
     void check();
     const timer = window.setInterval(() => void check(), pollMs);
