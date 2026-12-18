@@ -1735,15 +1735,21 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
 
   return (
     <section className="space-y-3 rounded-2xl border border-border/70 bg-card p-3 sm:p-5" aria-label="Notiz">
-      <div className="flex items-center gap-1">
-        <Button variant="ghost" size="sm" className="h-9 px-2" onClick={() => void close()} aria-label="Zurück zur Liste">
+      <div className="flex min-w-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-9 shrink-0 px-2"
+          onClick={() => void close()}
+          aria-label="Zurück zur Liste"
+        >
           <ChevronLeft className="size-5" aria-hidden="true" />
-          Zurück
+          <span className="hidden sm:inline">Zurück</span>
         </Button>
-        <span className="text-[11px] text-muted-foreground" aria-live="polite">
+        <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" aria-live="polite">
           {shareMsg || (saved === 'saved' ? 'gespeichert' : saved === 'dirty' ? 'speichert …' : '')}
         </span>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <div className="relative" data-note-menu>
             <Button
               variant="ghost"
