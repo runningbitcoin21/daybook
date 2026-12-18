@@ -1305,7 +1305,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     }
   }
   /** Offenes Dropdown oben (Kalender) bzw. Checklisten-Ansicht. */
-  const [noteMenu, setNoteMenu] = useState<'cal' | 'view' | null>(null);
+  const [noteMenu, setNoteMenu] = useState<'cal' | 'view' | 'all' | null>(null);
   /** „Alle abhaken"-Hinweis mit Rückgängig (5 s bzw. bis zur nächsten Änderung). */
   const [undoAll, setUndoAll] = useState<{ prev: string; next: string; count: number } | null>(null);
   useEffect(() => {
@@ -1523,14 +1523,14 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const checks = countCheckboxes(body);
   const hasChecks = checks.total > 0;
   const allChecked = hasChecks && checks.checked === checks.total;
-  function toggleAllChecks() {
+  function setAllChecks(target: boolean) {
     const prev = body;
-    const next = setAllCheckboxes(body, !allChecked);
+    const next = setAllCheckboxes(body, target);
     if (next === prev) return;
     setBody(next);
     setEditorKey((k) => k + 1);
     void onUpdate(note.id, { body: next });
-    setUndoAll(allChecked ? null : { prev, next, count: checks.total });
+    setUndoAll(target ? { prev, next, count: checks.total } : null);
   }
   function undoAllChecks() {
     if (!undoAll) return;
@@ -1605,15 +1605,54 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           </div>
         )}
       </div>
-      <button
-        type="button"
-        onClick={toggleAllChecks}
-        aria-label={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
-        title={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
-        className="inline-flex size-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        {allChecked ? <SquareMinus className="size-4" aria-hidden="true" /> : <ListChecks className="size-4" aria-hidden="true" />}
-      </button>
+      <div className="relative" data-note-menu>
+        <button
+          type="button"
+          onClick={() => setNoteMenu(noteMenu === 'all' ? null : 'all')}
+          aria-haspopup="menu"
+          aria-expanded={noteMenu === 'all'}
+          aria-label="Alle Haken"
+          title="Alle Haken"
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/60 px-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          {allChecked ? <SquareMinus className="size-4" aria-hidden="true" /> : <ListChecks className="size-4" aria-hidden="true" />}
+          <ChevronDown className="size-3" aria-hidden="true" />
+        </button>
+        {noteMenu === 'all' && (
+          <div
+            role="menu"
+            aria-label="Alle Haken"
+            className="absolute right-0 top-full z-50 mt-1 w-48 rounded-xl border border-border bg-popover p-1 shadow-lg"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              disabled={allChecked}
+              onClick={() => {
+                setNoteMenu(null);
+                setAllChecks(true);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
+            >
+              <ListChecks className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="flex-1">Alle abhaken</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={checks.checked === 0}
+              onClick={() => {
+                setNoteMenu(null);
+                setAllChecks(false);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
+            >
+              <SquareMinus className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="flex-1">Alle Haken entfernen</span>
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   ) : null;
 
