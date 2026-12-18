@@ -1257,6 +1257,14 @@ interface EditorProps {
   allTags: string[];
 }
 
+type CheckView = 'all' | 'open' | 'bottom';
+const CHECK_VIEW_KEY = 'daybook4:checkView';
+
+function loadCheckView(): CheckView {
+  const v = localStorage.getItem(CHECK_VIEW_KEY);
+  return v === 'open' || v === 'bottom' ? v : 'all';
+}
+
 function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote, onReplaced, onRemove, onTogglePin, onToggleCheckbox, allTags }: EditorProps) {
   const [title, setTitle] = useState(note.title);
   // Nackte Zeilen in Listen (mehrzeilig diktiert/gepastet) zu eigenen Punkten machen.
@@ -1283,6 +1291,16 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const richApi = useRef<RichApi | null>(null);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [html, setHtml] = useState('');
+  /** Checklisten-Ansicht: Liste / Nur offen / Erledigt unten (Cookiedo). */
+  const [checkView, setCheckViewState] = useState<CheckView>(loadCheckView);
+  function setCheckView(v: CheckView) {
+    setCheckViewState(v);
+    try {
+      localStorage.setItem(CHECK_VIEW_KEY, v);
+    } catch {
+      /* egal */
+    }
+  }
   const [saved, setSaved] = useState<'idle' | 'dirty' | 'saved'>('idle');
   const [shareMsg, setShareMsg] = useState('');
   const [calendarId, setCalendarId] = useState(note.calendarId ?? '');
@@ -1395,13 +1413,13 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     let alive = true;
     void import('@/lib/markdown')
       .then(({ renderMarkdown }) => {
-        if (alive) setHtml(renderMarkdown(body));
+        if (alive) setHtml(renderMarkdown(body, checkView));
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [mode, body]);
+  }, [mode, body, checkView]);
 
   async function close() {
     if (timer.current) {
@@ -1493,7 +1511,32 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     void onUpdate(note.id, { body: next });
   }
   const checkAllRow = hasChecks ? (
-    <div className="flex items-center justify-end gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+      <div
+        role="group"
+        aria-label="Checklisten-Ansicht"
+        className="inline-flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5"
+      >
+        {(
+          [
+            ['all', 'Liste'],
+            ['open', 'Nur offen'],
+            ['bottom', 'Unten'],
+          ] as const
+        ).map(([v, label]) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => setCheckView(v)}
+            aria-pressed={checkView === v}
+            className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
+              checkView === v ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <span className="text-[11px] tabular-nums text-muted-foreground">
         {checks.checked} von {checks.total} erledigt
       </span>
@@ -1684,7 +1727,11 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           )}
           <TagPicker value={tags} onChange={handleTags} options={allTags} ariaLabel="Tags" />
           {checkAllRow}
-          <div className="relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60">
+          <div
+            className={`relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60 ${
+              checkView === 'open' ? 'view-open' : checkView === 'bottom' ? 'view-bottom' : ''
+            }`}
+          >
             <EditorLoadBoundary key={editorKey}>
               <Suspense
                 fallback={<div className="min-h-[50dvh] p-3 text-sm text-muted-foreground">Editor lädt …</div>}
@@ -1782,9 +1829,17 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             </div>
           )}
           {checkAllRow}
+          {checkView === 'open' && checks.total > 0 && checks.checked === checks.total ? (
+            <p className="text-xs text-muted-foreground">
+              Alles erledigt ({checks.total}).{' '}
+              <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setCheckView('all')}>
+                Liste zeigen
+              </button>
+            </p>
+          ) : null}
           {body.trim() ? (
             <div
-              className="md-body text-sm"
+              className={`md-body text-sm${checkView === 'open' ? ' view-open' : ''}`}
               onClick={(e) => {
                 const el = (e.target as HTMLElement).closest<HTMLElement>('button.md-check');
                 if (!el) return;

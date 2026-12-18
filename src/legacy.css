@@ -261,6 +261,16 @@
 .md-body li:has(> .md-check[aria-checked='true']) { color: var(--muted-foreground); text-decoration: line-through; }
 .md-body li:has(> .md-check[aria-checked='true']) ul, .md-body li:has(> .md-check[aria-checked='true']) ol, .md-body li:has(> .md-check[aria-checked='true']) li { text-decoration: none; color: var(--foreground); }
 
+/* Checklisten-Ansichten: „Nur offen" & „Erledigt unten" */
+.md-body.view-open li:has(> .md-check[aria-checked='true']) { display: none; }
+.view-open .rn-checklist .rn-li[aria-checked='true'] { display: none; }
+.view-bottom .rn-checklist { display: flex; flex-direction: column; }
+.view-bottom .rn-checklist .rn-li[aria-checked='true'] { order: 9; }
+.md-done { margin-top: .9rem; border-top: 1px solid var(--line, #2a323b); padding-top: .5rem; }
+.md-done-title { margin: 0 0 .35rem; font-size: .8rem; font-weight: 600; color: var(--muted-foreground); }
+.md-done-list { list-style: none; padding-left: 0; margin: 0; display: flex; flex-direction: column; gap: .25rem; }
+.md-done-sec { color: var(--muted-foreground); font-size: .8em; }
+
 /* Notizen: live-formatierter Editor (Lexical) */
 .rn-input { min-height: 50dvh; }
 .rn-p { margin: 0 0 .35em; }
