@@ -1,12 +1,13 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Archive, Bold, Bookmark, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Upload, X } from 'lucide-react';
+import { Archive, ArrowDownToLine, Bold, Bookmark, CalendarDays, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, EyeOff, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Undo2, Upload, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { allTags, cleanTag, countCheckboxes, inlineTags, mergeNoteTags, normalizeListIndent, parseSearch, periodCutoff, relDate, repairListLines, setAllCheckboxes, splitHits, toggleCheckbox as toggleBox, type Note } from '@/lib/notes';
 import { replaceTagInBody } from '@/lib/tagOps';
+import { CALENDAR_COLORS } from '@/lib/calendar-color';
 import { ConfirmDialog, PromptDialog } from './PromptDialog';
 import { downloadBlob, exportZip, readImportFiles } from '@/lib/notesIO';
 import * as sync from '@/lib/sync';
@@ -94,6 +95,8 @@ export interface NoteCalendar {
   id: string;
   name: string;
   shared: boolean;
+  /** Palette-Key aus lib/calendar-color; fehlt bei Altaufrufern. */
+  color?: string;
 }
 
 export interface NotesPaneProps {
@@ -1301,6 +1304,23 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
       /* egal */
     }
   }
+  /** Offenes Dropdown oben (Kalender) bzw. Checklisten-Ansicht. */
+  const [noteMenu, setNoteMenu] = useState<'cal' | 'view' | null>(null);
+  /** „Alle abhaken"-Hinweis mit Rückgängig (5 s bzw. bis zur nächsten Änderung). */
+  const [undoAll, setUndoAll] = useState<{ prev: string; next: string; count: number } | null>(null);
+  useEffect(() => {
+    if (!noteMenu) return;
+    const h = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest('[data-note-menu]')) setNoteMenu(null);
+    };
+    document.addEventListener('pointerdown', h);
+    return () => document.removeEventListener('pointerdown', h);
+  }, [noteMenu]);
+  useEffect(() => {
+    if (!undoAll) return;
+    const t = window.setTimeout(() => setUndoAll(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [undoAll]);
   const [saved, setSaved] = useState<'idle' | 'dirty' | 'saved'>('idle');
   const [shareMsg, setShareMsg] = useState('');
   const [calendarId, setCalendarId] = useState(note.calendarId ?? '');
@@ -1504,50 +1524,109 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const hasChecks = checks.total > 0;
   const allChecked = hasChecks && checks.checked === checks.total;
   function toggleAllChecks() {
+    const prev = body;
     const next = setAllCheckboxes(body, !allChecked);
-    if (next === body) return;
+    if (next === prev) return;
     setBody(next);
     setEditorKey((k) => k + 1);
     void onUpdate(note.id, { body: next });
+    setUndoAll(allChecked ? null : { prev, next, count: checks.total });
   }
+  function undoAllChecks() {
+    if (!undoAll) return;
+    const { prev, next } = undoAll;
+    setUndoAll(null);
+    // Zwischenzeitlich weitergetippt? Dann nichts zurückdrehen.
+    if (body !== next) return;
+    setBody(prev);
+    setEditorKey((k) => k + 1);
+    void onUpdate(note.id, { body: prev });
+  }
+  const curCal = calendars.find((c) => c.id === calendarId);
+  const curCalDot = curCal ? curCal.color ? CALENDAR_COLORS.find((c) => c.key === curCal.color)?.dotClass : undefined : undefined;
+  const calLabel = curCal ? `${curCal.name}${curCal.shared ? ' (geteilt)' : ''}` : 'Nur ich (privat)';
+  const VIEW_OPTS = [
+    { id: 'all' as const, label: 'Liste', icon: List },
+    { id: 'open' as const, label: 'Nur offen', icon: EyeOff },
+    { id: 'bottom' as const, label: 'Erledigt unten', icon: ArrowDownToLine },
+  ];
+  const curView = VIEW_OPTS.find((v) => v.id === checkView) ?? VIEW_OPTS[0];
+  const ViewIcon = curView.icon;
+  const checkPct = checks.total > 0 ? Math.round((checks.checked / checks.total) * 100) : 0;
   const checkAllRow = hasChecks ? (
-    <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-      <div
-        role="group"
-        aria-label="Checklisten-Ansicht"
-        className="inline-flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5"
-      >
-        {(
-          [
-            ['all', 'Liste'],
-            ['open', 'Nur offen'],
-            ['bottom', 'Unten'],
-          ] as const
-        ).map(([v, label]) => (
-          <button
-            key={v}
-            type="button"
-            onClick={() => setCheckView(v)}
-            aria-pressed={checkView === v}
-            className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
-              checkView === v ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <span className="text-[11px] tabular-nums text-muted-foreground">
+          {checks.checked} von {checks.total} erledigt
+        </span>
+        <div className="mt-1 h-[3px] w-full max-w-[120px] overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${checkPct}%` }} />
+        </div>
       </div>
-      <span className="text-[11px] tabular-nums text-muted-foreground">
-        {checks.checked} von {checks.total} erledigt
-      </span>
+      <div className="relative" data-note-menu>
+        <button
+          type="button"
+          onClick={() => setNoteMenu(noteMenu === 'view' ? null : 'view')}
+          aria-haspopup="menu"
+          aria-expanded={noteMenu === 'view'}
+          aria-label={`Checklisten-Ansicht: ${curView.label}`}
+          title={`Ansicht: ${curView.label}`}
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/60 px-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <ViewIcon className="size-4" aria-hidden="true" />
+          <ChevronDown className="size-3" aria-hidden="true" />
+        </button>
+        {noteMenu === 'view' && (
+          <div
+            role="menu"
+            aria-label="Checklisten-Ansicht"
+            className="absolute right-0 top-full z-50 mt-1 w-44 rounded-xl border border-border bg-popover p-1 shadow-lg"
+          >
+            {VIEW_OPTS.map((v) => {
+              const Icon = v.icon;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={checkView === v.id}
+                  onClick={() => {
+                    setCheckView(v.id);
+                    setNoteMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  <span className="flex-1">{v.label}</span>
+                  <Check className={'size-3.5 ' + (checkView === v.id ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
       <button
         type="button"
         onClick={toggleAllChecks}
         aria-label={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
-        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        title={allChecked ? 'Alle Haken entfernen' : 'Alle abhaken'}
+        className="inline-flex size-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        {allChecked ? <SquareMinus className="size-3" aria-hidden="true" /> : <ListChecks className="size-3" aria-hidden="true" />}
-        {allChecked ? 'Alle abwählen' : 'Alle abhaken'}
+        {allChecked ? <SquareMinus className="size-4" aria-hidden="true" /> : <ListChecks className="size-4" aria-hidden="true" />}
+      </button>
+    </div>
+  ) : null;
+
+  const undoAllRow = undoAll ? (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-[11px]" role="status">
+      <span>Alle {undoAll.count} abgehakt</span>
+      <button
+        type="button"
+        onClick={undoAllChecks}
+        className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2 hover:opacity-80"
+      >
+        <Undo2 className="size-3" aria-hidden="true" />
+        Rückgängig
       </button>
     </div>
   ) : null;
@@ -1626,6 +1705,66 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           {shareMsg || (saved === 'saved' ? 'gespeichert' : saved === 'dirty' ? 'speichert …' : '')}
         </span>
         <div className="ml-auto flex items-center gap-1">
+          <div className="relative" data-note-menu>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="relative size-9"
+              onClick={() => setNoteMenu(noteMenu === 'cal' ? null : 'cal')}
+              aria-label={`Kalender: ${calLabel}`}
+              title={`Kalender: ${calLabel}`}
+              aria-haspopup="menu"
+              aria-expanded={noteMenu === 'cal'}
+            >
+              <CalendarDays className="size-4" aria-hidden="true" />
+              {curCalDot ? (
+                <span className={`absolute bottom-1 right-1 size-2 rounded-full ring-2 ring-card ${curCalDot}`} aria-hidden="true" />
+              ) : null}
+            </Button>
+            {noteMenu === 'cal' && (
+              <div
+                role="menu"
+                aria-label="Kalender wählen"
+                className="absolute right-0 top-full z-50 mt-1 w-56 rounded-xl border border-border bg-popover p-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={calendarId === ''}
+                  onClick={() => {
+                    setNoteMenu(null);
+                    chooseCalendar('');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Check className={'size-3.5 shrink-0 ' + (calendarId === '' ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
+                  <span className="size-2 shrink-0 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+                  <span className="flex-1 truncate">Nur ich (privat)</span>
+                </button>
+                {calendars.map((cal) => {
+                  const dot = cal.color ? CALENDAR_COLORS.find((c) => c.key === cal.color)?.dotClass : undefined;
+                  return (
+                    <button
+                      key={cal.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={calendarId === cal.id}
+                      onClick={() => {
+                        setNoteMenu(null);
+                        chooseCalendar(cal.id);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                    >
+                      <Check className={'size-3.5 shrink-0 ' + (calendarId === cal.id ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
+                      <span className={`size-2 shrink-0 rounded-full ${dot ?? 'bg-muted-foreground/40'}`} aria-hidden="true" />
+                      <span className="flex-1 truncate">{cal.name}</span>
+                      {cal.shared ? <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <Button
             variant="ghost"
             size="icon"
@@ -1679,6 +1818,23 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
         </div>
       </div>
 
+      {pendingCalendar !== null && (
+        <div className="rounded-xl border border-primary/40 bg-primary/10 p-3 text-xs" role="alert">
+          <p>
+            „{calendars.find((c) => c.id === pendingCalendar)?.name}" ist geteilt — diese Notiz wird für alle sichtbar,
+            die den Kalender sehen.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" className="h-8 px-3 text-xs" onClick={() => void applyCalendar(pendingCalendar)}>
+              Umstellen
+            </Button>
+            <Button size="sm" variant="outline" className="h-8 px-3 text-xs" onClick={() => setPendingCalendar(null)}>
+              Abbrechen
+            </Button>
+          </div>
+        </div>
+      )}
+
       {mode === 'edit' ? (
         <>
           <Input
@@ -1688,45 +1844,9 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             aria-label="Titel"
             className="border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:ring-0"
           />
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="shrink-0">Kalender</span>
-            <select
-              value={calendarId}
-              onChange={(e) => chooseCalendar(e.target.value)}
-              aria-label="Kalender für diese Notiz"
-              className="h-9 min-w-0 flex-1 rounded-lg border border-border/60 bg-background px-2 text-xs text-foreground"
-            >
-              <option value="">Nur ich (privat)</option>
-              {calendars.map((cal) => (
-                <option key={cal.id} value={cal.id}>
-                  {cal.name}{cal.shared ? ' (geteilt)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {pendingCalendar !== null && (
-            <div className="rounded-xl border border-primary/40 bg-primary/10 p-3 text-xs" role="alert">
-              <p>
-                „{calendars.find((c) => c.id === pendingCalendar)?.name}" ist geteilt — diese Notiz wird für alle
-                sichtbar, die den Kalender sehen.
-              </p>
-              <div className="mt-2 flex gap-2">
-                <Button size="sm" className="h-8 px-3 text-xs" onClick={() => void applyCalendar(pendingCalendar)}>
-                  Umstellen
-                </Button>
-                <Button size="sm" variant="outline" className="h-8 px-3 text-xs" onClick={() => setPendingCalendar(null)}>
-                  Abbrechen
-                </Button>
-              </div>
-            </div>
-          )}
-          {calendarId && calendars.find((c) => c.id === calendarId)?.shared && (
-            <p className="text-[11px] text-muted-foreground">
-              Sichtbar für alle, die „{calendars.find((c) => c.id === calendarId)?.name}" sehen.
-            </p>
-          )}
           <TagPicker value={tags} onChange={handleTags} options={allTags} ariaLabel="Tags" />
           {checkAllRow}
+          {undoAllRow}
           <div
             className={`relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60 ${
               checkView === 'open' ? 'view-open' : checkView === 'bottom' ? 'view-bottom' : ''
@@ -1829,6 +1949,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             </div>
           )}
           {checkAllRow}
+          {undoAllRow}
           {checkView === 'open' && checks.total > 0 && checks.checked === checks.total ? (
             <p className="text-xs text-muted-foreground">
               Alles erledigt ({checks.total}).{' '}
