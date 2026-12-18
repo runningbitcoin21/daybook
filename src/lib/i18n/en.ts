@@ -573,6 +573,9 @@ const en: Record<string, string> = {
   "Komfort": "Comfort",
   "Kompakt": "Compact",
   "Dichte umschalten": "Toggle density",
+  "Woche zurück": "Previous week",
+  "Woche vor": "Next week",
+  "Zurück zu dieser Woche": "Back to this week",
 };
 
 export default en;

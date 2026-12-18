@@ -4,6 +4,8 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   LayoutList,
   Minus,
@@ -35,6 +37,7 @@ import {
   goalProgress,
   habitStats,
   heatmap,
+  isDoneOn,
   isDoneValue,
   isScheduledOn,
   kpis,
@@ -49,7 +52,7 @@ import {
   weekdayRates,
   type Entries,
 } from '@/lib/habits';
-import { addDays, formatDateLong, startOfWeekISO } from '@/lib/date';
+import { addDays, formatDateLong, formatWeekRange, isoWeekNumber, startOfWeekISO } from '@/lib/date';
 import { CALENDAR_COLORS } from '@/lib/calendar-color';
 import { haptic } from '@/lib/haptic';
 import { cn } from '@/lib/utils';
@@ -748,6 +751,7 @@ export function HabitPanel({
   const [detailId, setDetailId] = useState<string | null>(null);
   const [metricDetailId, setMetricDetailId] = useState<string | null>(null);
   const [cellEdit, setCellEdit] = useState<{ habitId: string; iso: string; text: string } | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ habitId: string; iso: string; prev: number | null; name: string } | null>(null);
   const [importBusy, setImportBusy] = useState(false);
@@ -1285,7 +1289,7 @@ export function HabitPanel({
   }
 
   function renderWeek() {
-    const weekStart = startOfWeekISO(today, weekStartsOn);
+    const weekStart = startOfWeekISO(addDays(today, weekOffset * 7), weekStartsOn);
     const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
     const names = weekStartsOn === 1 ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] : ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
     const rows = [...weeklyHabits, ...dailyHabits, ...valueHabits];
@@ -1305,6 +1309,42 @@ export function HabitPanel({
     return (
       <div className="overflow-x-auto rounded-2xl border border-border/60 bg-card/60 p-2">
         <div className="min-w-[330px]">
+          <div className="mb-2 flex items-center gap-2 px-1">
+            <button
+              type="button"
+              aria-label="Woche zurück"
+              onClick={() => setWeekOffset((o) => o - 1)}
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <ChevronLeft className="size-4" aria-hidden="true" />
+            </button>
+            <div className="min-w-0 flex-1 text-center leading-tight">
+              <div className="text-xs font-semibold tabular-nums">
+                {weekOffset === 0 ? `Diese Woche · KW ${isoWeekNumber(weekStart)}` : `KW ${isoWeekNumber(weekStart)}`}
+              </div>
+              <div className="text-[10px] text-muted-foreground tabular-nums">{formatWeekRange(weekStart, days[6])}</div>
+            </div>
+            <button
+              type="button"
+              aria-label="Woche vor"
+              disabled={weekOffset >= 0}
+              onClick={() => setWeekOffset((o) => Math.min(0, o + 1))}
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+            >
+              <ChevronRight className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+          {weekOffset !== 0 ? (
+            <div className="mb-1.5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setWeekOffset(0)}
+                className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-[10px] font-medium text-primary"
+              >
+                Zurück zu dieser Woche
+              </button>
+            </div>
+          ) : null}
           <div className="mb-1 flex items-center gap-1 px-1 text-[10px] text-muted-foreground">
             <span className={cn('shrink-0', compact ? 'w-[78px]' : 'w-[88px]')} />
             {names.map((d) => (
@@ -1316,11 +1356,13 @@ export function HabitPanel({
           </div>
           <ul className="space-y-1">
             {rows.map((habit) => {
-              const st = statsById.get(habit.id)!;
               const entries = entriesFor(habit.id);
               const isVal = habit.type === 'value';
               const dec = decimalsOf(habit);
-              const vs = isVal ? valueStats(habit, entries, today) : null;
+              const pastDays = days.filter((iso) => iso <= today);
+              const viewDone = pastDays.filter((iso) => isDoneOn(habit, entries, iso)).length;
+              const viewDue = pastDays.filter((iso) => isScheduledOn(habit, iso) && entries[iso] !== SKIP).length;
+              const viewTarget = habit.schedule.type === 'timesPerWeek' && habit.type !== 'quit' ? Math.max(1, Math.round(habit.schedule.times || 3)) : null;
               return (
                 <li key={habit.id} className={cn('flex items-center gap-1 rounded-lg px-1 hover:bg-muted/30', compact ? 'py-0.5' : 'py-1')}>
                   <span className={cn('flex shrink-0 items-center gap-1 truncate text-[11px]', compact ? 'w-[78px]' : 'w-[88px]')}>
@@ -1400,19 +1442,19 @@ export function HabitPanel({
                     );
                   })}
                   <span className={cn('flex shrink-0 items-center justify-end gap-0.5 text-[10px] tabular-nums text-muted-foreground', compact ? 'w-[36px]' : 'w-[42px]')}>
-                    {st.weekTarget ? (
+                    {viewTarget ? (
                       <>
-                        {st.weekCount}/{st.weekTarget}
+                        {viewDone}/{viewTarget}
                         <span className="inline-flex flex-col gap-[1px]">
-                          {Array.from({ length: st.weekTarget }, (_, i) => (
-                            <span key={i} className={cn('size-1 rounded-full', i < st.weekCount ? 'bg-primary' : 'bg-muted-foreground/30')} />
+                          {Array.from({ length: viewTarget }, (_, i) => (
+                            <span key={i} className={cn('size-1 rounded-full', i < viewDone ? 'bg-primary' : 'bg-muted-foreground/30')} />
                           ))}
                         </span>
                       </>
                     ) : isVal ? (
-                      <span className="text-[9px]">{vs?.count7 ?? 0}/7</span>
+                      <span className="text-[9px]">{viewDone}/7</span>
                     ) : (
-                      <span className="text-[9px]">{st.rate7 > 0 ? Math.round(st.rate7 * 100) + '%' : '0%'}</span>
+                      <span className="text-[9px]">{viewDue > 0 ? Math.round((viewDone / viewDue) * 100) + '%' : '–'}</span>
                     )}
                   </span>
                 </li>

@@ -32,5 +32,8 @@ describe('translateText', () => {
     expect(translateText('Import: 11 neu · 44 Werte ergänzt · 1 Ziel angelegt', 'en')).toBe('Import: 11 new · 44 values added · 1 goal added');
     expect(translateText('Gewicht bearbeiten', 'en')).toBe('Edit Gewicht');
     expect(translateText('Freitag, 18. Dezember 2026', 'en')).toBe('Friday, December 18, 2026');
+    expect(translateText('Diese Woche · KW 51', 'en')).toBe('This week · W51');
+    expect(translateText('14.–20. Dezember 2026', 'en')).toBe('14.–20. December 2026');
+    expect(translateText('28. Sep. 2026 – 4. Okt. 2026', 'en')).toBe('28. Sep. 2026 – 4. Oct. 2026');
   });
 });

@@ -110,6 +110,14 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^(.+) heute \((.+)\)$/, (_, n, u) => `${n} today (${u})`],
   [/^Aktionen für (.+)$/, (_, n) => `Actions for ${n}`],
   [/^(\d+)% · Ziel ([\d.,]+) · noch ([\d.,]+) (.*)$/, (_, p, v, rem, u) => `${p}% · Goal ${v} · ${rem} ${u} left`],
+  [/^Diese Woche · KW (\d+)$/, (_, n) => `This week · W${n}`],
+  [/^(\d{1,2}\.)–(\d{1,2}\.) (Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) (\d{4})$/, (_, a, b, mo, y) => `${a}–${b} ${({ Januar: 'January', Februar: 'February', März: 'March', April: 'April', Mai: 'May', Juni: 'June', Juli: 'July', August: 'August', September: 'September', Oktober: 'October', November: 'November', Dezember: 'December' } as Record<string, string>)[mo]} ${y}`],
+  [/^(\d{1,2}\. [A-Za-zÄÖÜäöüß.]+\.? \d{4}) – (\d{1,2}\. [A-Za-zÄÖÜäöüß.]+\.? \d{4})$/, (_, a, b) => {
+    const short: Record<string, string> = { Januar: 'January', Februar: 'February', März: 'March', April: 'April', Mai: 'May', Juni: 'June', Juli: 'July', August: 'August', September: 'September', Oktober: 'October', November: 'November', Dezember: 'December', Jan: 'Jan', Feb: 'Feb', Mär: 'Mar', Apr: 'Apr', Jun: 'Jun', Jul: 'Jul', Aug: 'Aug', Sep: 'Sep', Okt: 'Oct', Nov: 'Nov', Dez: 'Dec' };
+    const tr = (x: string) => x.replace(/(Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember|Jan|Feb|Mär|Apr|Jun|Jul|Aug|Sep|Okt|Nov|Dez)/, (m0) => short[m0] ?? m0);
+    return `${tr(a)} – ${tr(b)}`;
+  }],
+  [/^KW (\d+)$/, (_, n) => `W${n}`],
   [/^noch (\d+) offen$/, (_, n) => `${n} left`],
   [/^(\d+) beste Streak$/, (_, n) => `${n} best streak`],
   [/^Stärke (\d+)$/, (_, n) => `Strength ${n}`],

@@ -99,6 +99,11 @@ describe('habits: stats + dashboard', () => {
     const wr = weekdayRates([h], () => entries, today, 2);
     expect(wr.length).toBe(7);
     expect(wr[5].due).toBeGreaterThan(0); // Freitag
+    // Wochen-Habit (3×/Woche) färbt erfüllte Tage, zählt Resttage nicht als Lücke.
+    const wh = habit({ id: 'w1', schedule: { type: 'timesPerWeek', times: 3 } });
+    const wcells = heatmap([wh], () => ({ '2026-12-16': 1 }), today, 2, 1);
+    expect(wcells.find((c) => c.iso === '2026-12-16')).toMatchObject({ done: 1, due: 1, ratio: 1 });
+    expect(wcells.find((c) => c.iso === '2026-12-15')).toMatchObject({ done: 0, due: 0 });
   });
   it('compareMembers sortiert nach Quote', () => {
     const h = habit();

@@ -315,9 +315,16 @@ export function heatmap(
     let done = 0;
     let due = 0;
     for (const h of habits) {
-      if (h.archived || h.type === 'value') continue;
+      if (h.archived || h.type === 'value' || h.type === 'quit') continue;
       const entries = entriesFor(h.id);
-      if (h.schedule.type === 'timesPerWeek' || h.type === 'quit') continue;
+      if (h.schedule.type === 'timesPerWeek') {
+        // Wochen-Habits: nur erfüllte Tage färben (Resttage sind kein „versäumt“).
+        if (isDoneOn(h, entries, iso)) {
+          due += 1;
+          done += 1;
+        }
+        continue;
+      }
       if (!isScheduledOn(h, iso) || entries[iso] === SKIP) continue;
       due += 1;
       if (isDoneOn(h, entries, iso)) done += 1;
