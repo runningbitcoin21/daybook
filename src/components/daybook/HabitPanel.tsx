@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   Flame,
+  LayoutList,
   Minus,
   MoreVertical,
   Pause,
@@ -287,6 +288,7 @@ function ValueCard({
   goal,
   onSet,
   onEdit,
+  compact = false,
 }: {
   habit: Habit;
   entries: Entries;
@@ -294,6 +296,7 @@ function ValueCard({
   goal?: Goal;
   onSet: (habitId: string, iso: string, value: number | null) => Promise<void>;
   onEdit?: () => void;
+  compact?: boolean;
 }) {
   const dec = decimalsOf(habit);
   const step = stepOf(habit);
@@ -336,6 +339,69 @@ function ValueCard({
     await onSet(habit.id, today, next);
   }
   const dot = dotOf(habit.color);
+  if (compact) {
+    return (
+      <li className="rounded-xl border border-border/50 bg-card/50 px-2.5 py-1.5" data-testid="value-card">
+        <div className="flex items-center gap-1.5">
+          <span className={cn('size-2 shrink-0 rounded-full', dot)} aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{habit.name}</span>
+          <span className="inline-flex items-center gap-1 text-[10px] tabular-nums text-muted-foreground">
+            {vs.delta7 != null ? (
+              <span className={cn(vs.delta7 !== 0 && (habit.direction === 'up' ? vs.delta7 > 0 : vs.delta7 < 0) ? 'text-primary' : 'text-muted-foreground')}>
+                {vs.delta7 > 0 ? '▲' : '▼'} {fmtVal(Math.abs(vs.delta7), dec)}
+              </span>
+            ) : null}
+            {vs.avg7 != null ? <span>7T {fmtVal(vs.avg7, dec)}</span> : null}
+          </span>
+          <MiniSpark series={vs.series.slice(-14)} width={46} height={18} goal={goal?.target ?? null} />
+          <button
+            type="button"
+            aria-label={`${habit.name}: weniger`}
+            onClick={() => void bump(-step)}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+          >
+            <Minus className="size-3.5" aria-hidden="true" />
+          </button>
+          <div className="flex shrink-0 items-baseline gap-0.5">
+            <input
+              key={`${habit.id}:${vs.current ?? ''}:${vs.currentIso ?? ''}`}
+              defaultValue={shownText}
+              onBlur={(e) => void commit(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              inputMode="decimal"
+              aria-label={`${habit.name} heute (${habit.unit || 'Wert'})`}
+              placeholder="—"
+              className="w-[3.9rem] border-0 bg-transparent p-0 text-right text-lg font-semibold tabular-nums shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0"
+            />
+            <span className="text-[11px] text-muted-foreground">{habit.unit}</span>
+          </div>
+          <button
+            type="button"
+            aria-label={`${habit.name}: mehr`}
+            onClick={() => void bump(step)}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+        {goal ? (
+          <div className="mt-1 flex items-center gap-2">
+            <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-primary" style={{ width: `${goalPct ?? 0}%` }} />
+            </span>
+            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+              {`${goalPct ?? 0}% · Ziel ${fmtVal(goal.target, dec)}${remaining != null ? ` · noch ${fmtVal(remaining, dec)} ${habit.unit}` : ''}`}
+            </span>
+          </div>
+        ) : null}
+      </li>
+    );
+  }
   return (
     <li className="rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm" data-testid="value-card">
       <div className="flex items-center gap-2">
@@ -687,6 +753,15 @@ export function HabitPanel({
   const [importBusy, setImportBusy] = useState(false);
   const [importInfo, setImportInfo] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
+  const [compact, setCompactState] = useState<boolean>(() => localStorage.getItem('daybook4:habitDensity') !== 'comfort');
+  const setCompact = (v: boolean) => {
+    setCompactState(v);
+    try {
+      localStorage.setItem('daybook4:habitDensity', v ? 'compact' : 'comfort');
+    } catch {
+      /* egal */
+    }
+  };
   const undoTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -819,6 +894,101 @@ export function HabitPanel({
     }
   }
 
+  function renderMenu(habit: Habit, v: number | null | undefined, done: boolean, skipped: boolean) {
+    return (
+          <div className="relative flex shrink-0 items-center gap-1" data-habit-menu>
+            {habit.type === 'count' && v && v > 0 && !done ? (
+              <button
+                type="button"
+                aria-label={`${habit.name}: eins weniger`}
+                onClick={() => void changeValue(habit, today, Math.max(0, v - 1))}
+                className="flex size-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
+              >
+                <Minus className="size-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label={`Aktionen für ${habit.name}`}
+              onClick={() => setOpenMenu(openMenu === habit.id ? null : habit.id)}
+              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <MoreVertical className="size-4" aria-hidden="true" />
+            </button>
+            {openMenu === habit.id ? (
+              <div
+                role="menu"
+                aria-label={`Aktionen für ${habit.name}`}
+                className="absolute right-0 top-full z-50 mt-1 w-48 rounded-xl border border-border bg-popover p-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setHabitDialog(habit);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Pencil className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  Bearbeiten
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void changeValue(habit, today, skipped ? null : SKIP);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <SkipForward className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  {skipped ? 'Skip aufheben' : 'Heute aussetzen'}
+                </button>
+                {habit.type === 'quit' ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      void changeValue(habit, today, RELAPSE);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-destructive hover:bg-muted"
+                  >
+                    <Flame className="size-3.5" aria-hidden="true" />
+                    Rückfall heute
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void onUpdateHabit(habit.id, { archived: true });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
+                >
+                  <Pause className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  Pausieren (Archiv)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void deleteHabit(habit);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-destructive hover:bg-muted"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Löschen
+                </button>
+              </div>
+            ) : null}
+          </div>
+    );
+  }
+
   function renderCard(habit: Habit, compact = false) {
     const st = statsById.get(habit.id)!;
     const entries = entriesFor(habit.id);
@@ -911,97 +1081,83 @@ export function HabitPanel({
             ) : null}
           </div>
 
-          <div className="relative flex shrink-0 items-center gap-1" data-habit-menu>
-            {habit.type === 'count' && v && v > 0 && !done ? (
-              <button
-                type="button"
-                aria-label={`${habit.name}: eins weniger`}
-                onClick={() => void changeValue(habit, today, Math.max(0, v - 1))}
-                className="flex size-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
-              >
-                <Minus className="size-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              aria-label={`Aktionen für ${habit.name}`}
-              onClick={() => setOpenMenu(openMenu === habit.id ? null : habit.id)}
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <MoreVertical className="size-4" aria-hidden="true" />
-            </button>
-            {openMenu === habit.id ? (
-              <div
-                role="menu"
-                aria-label={`Aktionen für ${habit.name}`}
-                className="absolute right-0 top-full z-50 mt-1 w-48 rounded-xl border border-border bg-popover p-1 shadow-lg"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    setHabitDialog(habit);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
-                >
-                  <Pencil className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  Bearbeiten
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void changeValue(habit, today, skipped ? null : SKIP);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
-                >
-                  <SkipForward className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  {skipped ? 'Skip aufheben' : 'Heute aussetzen'}
-                </button>
-                {habit.type === 'quit' ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      void changeValue(habit, today, RELAPSE);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-destructive hover:bg-muted"
-                  >
-                    <Flame className="size-3.5" aria-hidden="true" />
-                    Rückfall heute
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void onUpdateHabit(habit.id, { archived: true });
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted"
-                >
-                  <Pause className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  Pausieren (Archiv)
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void deleteHabit(habit);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-destructive hover:bg-muted"
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                  Löschen
-                </button>
-              </div>
-            ) : null}
-          </div>
+          {renderMenu(habit, v, done, skipped)}
         </div>
+      </li>
+    );
+  }
+
+
+  function renderSlimRow(habit: Habit) {
+    const st = statsById.get(habit.id)!;
+    const v = st.valueToday;
+    const done = st.doneToday;
+    const skipped = v === SKIP;
+    const relapsed = v === RELAPSE;
+    const target = Math.max(1, habit.target || 1);
+    const dot = dotOf(habit.color);
+    return (
+      <li key={habit.id} className="flex min-h-12 items-center gap-2 border-b border-border/40 px-0.5 py-1 last:border-0">
+        <button
+          type="button"
+          onClick={() => void tapHabit(habit)}
+          aria-label={
+            habit.type === 'count'
+              ? `${habit.name}: ${v && v > 0 ? v : 0} von ${target}${habit.unit ? ' ' + habit.unit : ''}`
+              : `${habit.name} ${done ? 'erledigt' : 'abhaken'}`
+          }
+          aria-pressed={done}
+          className={cn(
+            'flex size-9 shrink-0 items-center justify-center rounded-full border-2 text-[10px] font-semibold transition active:scale-95',
+            done
+              ? 'border-primary bg-primary text-primary-foreground'
+              : skipped
+                ? 'border-dashed border-muted-foreground/50 text-muted-foreground'
+                : relapsed
+                  ? 'border-destructive/60 bg-destructive/15 text-destructive'
+                  : 'border-muted-foreground/35 text-muted-foreground hover:border-primary/70',
+          )}
+        >
+          {habit.type === 'count' ? (
+            done ? (
+              <Check className="size-4" aria-hidden="true" />
+            ) : (
+              <span className="tabular-nums">
+                {v && v > 0 ? v : 0}/{target}
+              </span>
+            )
+          ) : done ? (
+            <Check className="size-4" aria-hidden="true" />
+          ) : relapsed ? (
+            <span>R</span>
+          ) : (
+            <Plus className="size-3.5 opacity-60" aria-hidden="true" />
+          )}
+        </button>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className={cn('size-1.5 shrink-0 rounded-full', dot)} aria-hidden="true" />
+          <span className={cn('truncate text-[13px]', done && 'text-muted-foreground')}>{habit.name}</span>
+          {habit.calendarId ? <Users className="size-2.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+        </span>
+        {st.weekTarget ? (
+          <span className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-muted-foreground">
+            <span className={cn(st.weekCount >= st.weekTarget && 'font-semibold text-primary')}>
+              {st.weekCount}/{st.weekTarget}
+            </span>
+            <span className="inline-flex flex-col gap-[1px]" aria-hidden="true">
+              {Array.from({ length: st.weekTarget }, (_, i) => (
+                <span key={i} className={cn('size-1 rounded-full', i < st.weekCount ? 'bg-primary' : 'bg-muted-foreground/30')} />
+              ))}
+            </span>
+          </span>
+        ) : habit.type === 'count' && habit.unit ? (
+          <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+            {v && v > 0 ? v : 0}/{target}
+          </span>
+        ) : habit.type === 'quit' ? (
+          <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{st.streak}T</span>
+        ) : null}
+        {renderMenu(habit, v, done, skipped)}
       </li>
     );
   }
@@ -1150,13 +1306,13 @@ export function HabitPanel({
       <div className="overflow-x-auto rounded-2xl border border-border/60 bg-card/60 p-2">
         <div className="min-w-[330px]">
           <div className="mb-1 flex items-center gap-1 px-1 text-[10px] text-muted-foreground">
-            <span className="w-[88px] shrink-0" />
+            <span className={cn('shrink-0', compact ? 'w-[78px]' : 'w-[88px]')} />
             {names.map((d) => (
               <span key={d} className="flex-1 text-center">
                 {d}
               </span>
             ))}
-            <span className="w-[42px] shrink-0 text-right">Quote</span>
+            <span className={cn('shrink-0 text-right', compact ? 'w-[36px]' : 'w-[42px]')}>Quote</span>
           </div>
           <ul className="space-y-1">
             {rows.map((habit) => {
@@ -1166,8 +1322,8 @@ export function HabitPanel({
               const dec = decimalsOf(habit);
               const vs = isVal ? valueStats(habit, entries, today) : null;
               return (
-                <li key={habit.id} className="flex items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted/30">
-                  <span className="flex w-[88px] shrink-0 items-center gap-1 truncate text-[11px]">
+                <li key={habit.id} className={cn('flex items-center gap-1 rounded-lg px-1 hover:bg-muted/30', compact ? 'py-0.5' : 'py-1')}>
+                  <span className={cn('flex shrink-0 items-center gap-1 truncate text-[11px]', compact ? 'w-[78px]' : 'w-[88px]')}>
                     <span className={cn('size-1.5 shrink-0 rounded-full', dotOf(habit.color))} aria-hidden="true" />
                     <span className="truncate">{habit.name}</span>
                   </span>
@@ -1228,7 +1384,7 @@ export function HabitPanel({
                           aria-pressed={done}
                           onClick={() => void toggleCell(habit, iso)}
                           className={cn(
-                            'flex h-7 w-full items-center justify-center rounded text-[11px] transition-colors',
+                            cn('flex w-full items-center justify-center rounded text-[11px] transition-colors', compact ? 'h-6' : 'h-7'),
                             done && 'bg-primary text-primary-foreground',
                             skipped && 'border border-dashed border-muted-foreground/50 text-muted-foreground',
                             relapsed && 'bg-destructive/20 text-destructive',
@@ -1243,7 +1399,7 @@ export function HabitPanel({
                       </span>
                     );
                   })}
-                  <span className="flex w-[42px] shrink-0 items-center justify-end gap-0.5 text-[10px] tabular-nums text-muted-foreground">
+                  <span className={cn('flex shrink-0 items-center justify-end gap-0.5 text-[10px] tabular-nums text-muted-foreground', compact ? 'w-[36px]' : 'w-[42px]')}>
                     {st.weekTarget ? (
                       <>
                         {st.weekCount}/{st.weekTarget}
@@ -1303,6 +1459,19 @@ export function HabitPanel({
           ))}
         </div>
         <div className="ml-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Dichte umschalten"
+            title={compact ? 'Kompakt' : 'Komfort'}
+            aria-pressed={compact}
+            onClick={() => setCompact(!compact)}
+            className={cn(
+              'flex h-9 w-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground transition-colors hover:text-foreground',
+              compact && 'bg-muted text-foreground',
+            )}
+          >
+            <LayoutList className="size-3.5" aria-hidden="true" />
+          </button>
           <input
             ref={importRef}
             type="file"
@@ -1367,7 +1536,25 @@ export function HabitPanel({
         </div>
       ) : mode === 'today' ? (
         <>
-          {/* Hero */}
+          {/* Statuszeile (kompakt) bzw. Hero (Komfort) */}
+          {compact ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 text-[11px] tabular-nums text-muted-foreground" data-testid="habit-summary">
+              {allDone ? (
+                <span className="font-medium text-primary">Perfect Day 🎉</span>
+              ) : (
+                <span className="font-medium text-foreground">
+                  {k.todayDone}/{k.todayDue}
+                </span>
+              )}
+              <span>Woche {Math.round(k.weekRatio * 100)}%</span>
+              <span className="inline-flex items-center gap-1">
+                <Flame className="size-3 text-orange-400" aria-hidden="true" />
+                {k.bestStreak}
+              </span>
+              {k.todayDue > 0 && !allDone ? <span>noch {k.todayDue - k.todayDone} offen</span> : null}
+              <span>{k.perfectDays} Perfect Days</span>
+            </div>
+          ) : (
           <div className="rounded-2xl border border-border/60 bg-card/70 p-4 shadow-sm">
             <div className="flex items-center gap-4">
               <Ring pct={pctToday} size={68} stroke={6}>
@@ -1399,6 +1586,8 @@ export function HabitPanel({
             </div>
           </div>
 
+          )}
+
           {valueHabits.length > 0 ? (
             <div className="space-y-2">
               <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Messwerte</h3>
@@ -1412,6 +1601,7 @@ export function HabitPanel({
                     goal={metricGoalFor(goals, h.id)}
                     onSet={onSetHabitDay}
                     onEdit={() => setHabitDialog(h)}
+                    compact={compact}
                   />
                 ))}
               </ul>
@@ -1426,16 +1616,24 @@ export function HabitPanel({
               </span>
             </div>
             {todays.length > 0 ? (
-              <ul className="space-y-2" aria-label="Heute fällig">
-                {todays.map((h) => renderCard(h))}
-              </ul>
+              compact ? (
+                <ul aria-label="Heute fällig">{todays.map((h) => renderSlimRow(h))}</ul>
+              ) : (
+                <ul className="space-y-2" aria-label="Heute fällig">
+                  {todays.map((h) => renderCard(h))}
+                </ul>
+              )
             ) : (
               <p className="px-1 text-xs text-muted-foreground">Heute ist nichts fällig.</p>
             )}
             {others.length > 0 ? (
-              <div className="space-y-2 pt-1">
+              <div className={cn('space-y-2', compact ? 'pt-0' : 'pt-1')}>
                 <h3 className="px-1 text-[10px] uppercase tracking-wider text-muted-foreground">Nicht heute</h3>
-                <ul className="space-y-2">{others.map((h) => renderCard(h, true))}</ul>
+                {compact ? (
+                  <ul>{others.map((h) => renderSlimRow(h))}</ul>
+                ) : (
+                  <ul className="space-y-2">{others.map((h) => renderCard(h, true))}</ul>
+                )}
               </div>
             ) : null}
           </div>
@@ -1454,9 +1652,13 @@ export function HabitPanel({
                   })()}
                 </span>
               </div>
-              <ul className="space-y-2" aria-label="Diese Woche">
-                {weeklyHabits.map((h) => renderCard(h, true))}
-              </ul>
+              {compact ? (
+                <ul aria-label="Diese Woche">{weeklyHabits.map((h) => renderSlimRow(h))}</ul>
+              ) : (
+                <ul className="space-y-2" aria-label="Diese Woche">
+                  {weeklyHabits.map((h) => renderCard(h, true))}
+                </ul>
+              )}
             </div>
           ) : null}
 
@@ -1489,6 +1691,26 @@ export function HabitPanel({
       ) : (
         <>
           {/* KPI */}
+          {compact ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums" data-testid="kpi-chips">
+              <span className="rounded-full border border-border/60 bg-card/60 px-2 py-0.5">
+                Heute <strong className="font-semibold">{k.todayDone}/{k.todayDue}</strong>
+              </span>
+              <span className="rounded-full border border-border/60 bg-card/60 px-2 py-0.5">
+                Woche <strong className="font-semibold">{Math.round(k.weekRatio * 100)}%</strong>{' '}
+                <span className={k.weekDelta >= 0 ? 'text-primary' : 'text-amber-500'}>
+                  {k.weekDelta >= 0 ? '+' : ''}
+                  {k.weekDelta}%
+                </span>
+              </span>
+              <span className="rounded-full border border-border/60 bg-card/60 px-2 py-0.5">
+                <Flame className="inline size-3 text-orange-400" aria-hidden="true" /> <strong className="font-semibold">{k.bestStreak}</strong>
+              </span>
+              <span className="rounded-full border border-border/60 bg-card/60 px-2 py-0.5">
+                Perfect <strong className="font-semibold">{k.perfectDays}/{k.monthDays}</strong>
+              </span>
+            </div>
+          ) : (
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm">
               <div className="text-[11px] text-muted-foreground">Heute</div>
@@ -1520,6 +1742,8 @@ export function HabitPanel({
               </div>
             </div>
           </div>
+
+          )}
 
           {/* Messwerte */}
           {valueHabits.length > 0 ? (
@@ -1712,7 +1936,7 @@ export function HabitPanel({
           <section className="rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm">
             <h3 className="mb-2 text-sm font-semibold">Letzte 12 Wochen</h3>
             <div className="overflow-x-auto pb-1">
-              <HeatGrid cells={heat} />
+              <HeatGrid cells={heat} cell={compact ? 10 : 12} />
             </div>
             <p className="mt-1 text-[10px] text-muted-foreground">Intensität = erfüllte Habits pro Tag</p>
           </section>

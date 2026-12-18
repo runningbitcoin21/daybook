@@ -109,6 +109,7 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^(.+): mehr$/, (_, n) => `${n}: more`],
   [/^(.+) heute \((.+)\)$/, (_, n, u) => `${n} today (${u})`],
   [/^Aktionen für (.+)$/, (_, n) => `Actions for ${n}`],
+  [/^(\d+)% · Ziel ([\d.,]+) · noch ([\d.,]+) (.*)$/, (_, p, v, rem, u) => `${p}% · Goal ${v} · ${rem} ${u} left`],
   [/^noch (\d+) offen$/, (_, n) => `${n} left`],
   [/^(\d+) beste Streak$/, (_, n) => `${n} best streak`],
   [/^Stärke (\d+)$/, (_, n) => `Strength ${n}`],

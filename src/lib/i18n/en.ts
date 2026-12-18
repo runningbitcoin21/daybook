@@ -570,6 +570,9 @@ const en: Record<string, string> = {
   "Wähle ein Ziel für diesen Messwert": "Choose a goal for this metric",
   "vs. Vorwoche": "vs. last week",
   "heute": "today",
+  "Komfort": "Comfort",
+  "Kompakt": "Compact",
+  "Dichte umschalten": "Toggle density",
 };
 
 export default en;
