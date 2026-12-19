@@ -144,6 +144,13 @@ export function useDaybookState(identity: Identity | null) {
     await refresh();
   }, [identity, refresh]);
 
+  // v5 bootstrap finished after login: reload from the v5 store once.
+  useEffect(() => {
+    const onReady = () => { void refresh(); };
+    window.addEventListener('daybook5:ready', onReady);
+    return () => window.removeEventListener('daybook5:ready', onReady);
+  }, [refresh]);
+
   useEffect(() => {
     if (!identity) return;
     let alive = true;

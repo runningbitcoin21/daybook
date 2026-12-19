@@ -4,7 +4,7 @@ import {
 import { BunkerSigner, parseBunkerInput, type BunkerPointer } from 'nostr-tools/nip46';
 import * as nip49 from 'nostr-tools/nip49';
 import { SimplePool } from 'nostr-tools';
-import { deriveIdentity, exportMaster } from '@/lib/crypto';
+import { deriveIdentity, exportMaster, type Identity } from '@/lib/crypto';
 
 /** One interface for all signers: local, Amber (NIP-55), Bunker (NIP-46), browser extension (NIP-07). */
 export interface NostrSigner {
@@ -164,7 +164,10 @@ const toHex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padSta
  * domain separator and reduced into the curve order.
  */
 export async function deriveLegacyNostrKey(passphrase: string): Promise<LocalSigner> {
-  const id = await deriveIdentity(passphrase);
+  return deriveLegacyNostrKeyFromIdentity(await deriveIdentity(passphrase));
+}
+
+export async function deriveLegacyNostrKeyFromIdentity(id: Identity): Promise<LocalSigner> {
   const masterB64 = await exportMaster(id);
   const raw = fromB64(masterB64);
   for (let i = 0; i < 32; i += 1) {

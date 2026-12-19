@@ -263,6 +263,15 @@ export class CalendarKeyring {
   remove(cal: string, epoch: number): void {
     this.byCal.get(cal)?.delete(epoch);
   }
+
+  /** All stored keys as share payloads (for persistence/settings export). */
+  all(): SharePayload[] {
+    const out: SharePayload[] = [];
+    for (const [cal, m] of this.byCal) {
+      for (const [epoch, v] of m) out.push({ v: 5, cal, epoch, key: v.key, role: v.role });
+    }
+    return out;
+  }
 }
 
 /** Parse a share event (already decrypted rumor) without giftwrap, e.g. replayed inner copy. */

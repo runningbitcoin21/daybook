@@ -25,6 +25,8 @@ import type { DaybookState } from '@/hooks/useDaybook';
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
+import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
+import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -152,6 +154,9 @@ export function SettingsPane({
   const [quotaText, setQuotaText] = useState('—');
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [cat, setCat] = useState<CatId | null>(null);
+  const [v5On, setV5On] = useState(() => isV5Enabled());
+  const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
+  const [v5Npub] = useState(() => currentV5Npub());
 
   const refreshDevices = () => {
     void listDevices().then(setDevices).catch(() => setDevices([]));
@@ -395,6 +400,87 @@ export function SettingsPane({
             <p className="text-[11px] leading-snug text-muted-foreground">
               „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt.
               „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät.
+            </p>
+          </div>
+        </Card>
+        <Card>
+          <Row
+            icon={Database}
+            label="v5 Beta (Nostr-Sync)"
+            hint={v5On ? 'aktiv — Daten in daybook5-nostr, Sync per Relay' : 'aus — v4-Sync über den Server'}
+          >
+            <Button
+              variant={v5On ? 'outline' : 'ghost'}
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => {
+                const next = !v5On;
+                setV5Enabled(next);
+                setV5On(next);
+                toast({ title: next ? 'v5 ein — Seite lädt neu' : 'v5 aus — Seite lädt neu' });
+                window.setTimeout(() => window.location.reload(), 350);
+              }}
+            >
+              {v5On ? 'v5 ausschalten' : 'v5 einschalten'}
+            </Button>
+          </Row>
+          {v5Npub ? (
+            <Row label="npub" hint="dein öffentlicher Schlüssel (v5)">
+              <span className="flex items-center gap-1 font-mono text-[11px]">
+                <span title={v5Npub}>{v5Npub.slice(0, 16)}…{v5Npub.slice(-6)}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-1.5 text-[11px]"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(v5Npub);
+                    toast({ title: 'npub kopiert' });
+                  }}
+                >
+                  <Copy className="size-3" aria-hidden="true" />
+                  kopieren
+                </Button>
+              </span>
+            </Row>
+          ) : null}
+          <div className="space-y-2 px-4 py-3">
+            <label className="text-xs font-medium" htmlFor="v5-relays">
+              Relays (privat zuerst, dann öffentliche)
+            </label>
+            <textarea
+              id="v5-relays"
+              aria-label="v5 Relays"
+              className="min-h-20 w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+              rows={3}
+              value={v5Relays}
+              onChange={(e) => setV5RelaysText(e.target.value)}
+              spellCheck={false}
+            />
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => {
+                  const clean = setRelays(v5Relays);
+                  setV5RelaysText(clean.join('\n'));
+                  toast({ title: `${clean.length} Relays gespeichert` });
+                }}
+              >
+                Relays speichern
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => setV5RelaysText(DEFAULT_RELAYS.join('\n'))}
+              >
+                Standard
+              </Button>
+            </div>
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              Eigener Relay zuerst (z. B. <span className="font-mono">wss://relay.deine-domain.tld</span>), dann
+              1–2 öffentliche als Backup. Teilen klappt nur, wenn beide Seiten mindestens einen Relay gemeinsam haben.
             </p>
           </div>
         </Card>

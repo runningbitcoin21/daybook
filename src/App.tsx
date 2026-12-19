@@ -5,6 +5,8 @@ import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } 
 import * as db from '@/lib/db';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
+import { bootstrapV5, teardownV5 } from '@/lib/nostr/bootstrap';
+import { isV5Enabled } from '@/lib/nostr/v5db';
 import { useDaybookState } from '@/hooks/useDaybook';
 import Index from '@/pages/Index';
 import { Button } from '@/components/ui/button';
@@ -101,6 +103,16 @@ export default function App() {
     window.__daybookIdentity = identity ?? undefined;
   }, [identity]);
 
+  // v5 (Nostr) session: deterministic signer + master key from the unlocked identity.
+  useEffect(() => {
+    if (!identity || !isV5Enabled()) return;
+    let alive = true;
+    void bootstrapV5(identity).catch((err) => {
+      if (alive) console.error('v5 bootstrap failed', err);
+    });
+    return () => { alive = false; };
+  }, [identity]);
+
   async function finish(id: Identity) {
     // Anderes Konto als zuvor? Dann alte Zeilen (mit dem alten Master
     // verschlüsselt) und Cursor wegwerfen, sonst wandern sie ins neue Konto.
@@ -176,12 +188,13 @@ export default function App() {
     }
     await db.deleteMeta(META_KEY).catch(() => undefined);
     sync.forgetToken();
+    teardownV5();
     setIdentity(null);
     window.__daybookIdentity = undefined;
     // Auch die Datenbank selbst löschen: ein Rest im Browser darf nicht
     // wieder auftauchen.
     const name = localStorage.getItem('daybook4:db') ?? 'daybook4.v2';
-    for (const victim of [name, 'daybook4.v1', 'daybook4.v2']) {
+    for (const victim of [name, 'daybook4.v1', 'daybook4.v2', 'daybook5-nostr']) {
       try {
         indexedDB.deleteDatabase(victim);
       } catch {
@@ -195,6 +208,7 @@ export default function App() {
   /** Sperren: Schlüssel bleibt im Gerät, nur die Sitzung endet. */
   function lock() {
     sync.forgetToken();
+    teardownV5();
     localStorage.setItem('daybook4:locked', '1');
     setIdentity(null);
     window.__daybookIdentity = undefined;
