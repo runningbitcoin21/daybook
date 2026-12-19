@@ -194,7 +194,7 @@ export function SettingsPane({
   }, [cat]);
 
   const perm = permission();
-  const connected = /^(Stand|läuft)/.test(daybook.status);
+  const connected = /^(Stand|läuft|v5:)/.test(daybook.status);
   const statusText =
     /^Stand/.test(daybook.status) && daybook.lastSync
       ? (() => {

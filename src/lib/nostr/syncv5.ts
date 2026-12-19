@@ -116,8 +116,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     return result;
   }
 
-  // 2) push outbox (bounded batch)
-  result.reports = await client.flush(rt.outbox, relays, opts.now, 16, opts.maxFlush ?? 128);
+  // 2) push outbox (bounded batch; drop relays no longer configured)
+  await rt.outbox.prune(relays);
+  result.reports = await client.flush(rt.outbox, relays, opts.now, 32, opts.maxFlush ?? 2500);
   result.pushed = result.reports.filter((r) => r.ok).length;
   result.pending = (await rt.outbox.size?.()) ?? 0;
   if (result.pending > 0) opts.onProgress?.(`v5: ${result.pushed} gesendet · ${result.pending} offen …`);

@@ -186,6 +186,23 @@ export class DexieOutbox {
     });
   }
 
+  /** Mark relays that are no longer configured as done (avoids stuck pending after list edits). */
+  async prune(activeRelays: string[]): Promise<void> {
+    await this.db.transaction('rw', this.db.outbox, async () => {
+      const rows = await this.db.outbox.toArray();
+      const active = new Set(activeRelays);
+      for (const row of rows) {
+        let changed = false;
+        for (const r of row.relays) {
+          if (!active.has(r) && !row.acked[r]) { row.acked[r] = true; changed = true; }
+        }
+        if (!changed) continue;
+        if (row.relays.every((r) => row.acked[r])) await this.db.outbox.delete(row.eventId);
+        else await this.db.outbox.put(row);
+      }
+    });
+  }
+
   async due(relay: string, now = Date.now()): Promise<NostrEvent[]> {
     const rows = await this.db.outbox.toArray();
     return rows
