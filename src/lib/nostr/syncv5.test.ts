@@ -6,7 +6,7 @@ import { finalizeEvent, generateSecretKey, nip19, type Event as NostrEvent, type
 import type { Row } from '@/lib/db';
 import {
   acceptV5Invite, buildItemDraft, buildSharePayload, createCalendarKey, createV5Invite, decryptBody, encryptWithKey,
-  NostrDB, RelayClient, revokeV5Member, signItem, v5Members, v5Round, wrapShareInvites,
+  NostrDB, RelayClient, republishAllV5, revokeV5Member, signItem, v5Members, v5Round, wrapShareInvites,
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
@@ -206,6 +206,28 @@ describe('v5 sync round (mini relay)', () => {
     const storeB = new NostrDB(dbB);
     expect((await storeB.items.get('task:task:t1'))!.body).toMatchObject({ title: 'Müll' });
     await storeB.close();
+  });
+
+  it('republishAllV5 gives unique created_at per event (for until pagination)', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    const rows: Row[] = [
+      { kind: 'calendars', id: 'c1', ref: '', updatedAt: clock, data: { name: 'Fam', color: '#fff' } },
+      { kind: 'tasks', id: 'a', ref: 'c1', updatedAt: clock, data: { title: 'A' } },
+      { kind: 'tasks', id: 'b', ref: 'c1', updatedAt: clock, data: { title: 'B' } },
+    ];
+    await v5Round({ legacyRows: rows, client, now: clock + 1000 });
+    const before = await fetchEvents(client);
+    const oldMax = Math.max(...before.map((e) => e.created_at));
+    const res = await republishAllV5([relayUrl]);
+    expect(res.count).toBe(3);
+    expect(res.pending).toBe(0);
+    const after = await fetchEvents(client);
+    const fresh = after.filter((e) => e.created_at > oldMax);
+    const ts = fresh.map((e) => e.created_at);
+    expect(fresh.length).toBe(3);
+    expect(new Set(ts).size).toBe(3);
+    expect(Math.max(...ts)).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 701);
   });
 
   it('link invite backfills a shared calendar on a second device; giftwrap registers member; revoke rotates key', async () => {

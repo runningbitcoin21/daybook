@@ -361,13 +361,19 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
   const events: NostrEvent[] = [];
   const queue: { event: NostrEvent; relays: string[]; address: string }[] = [];
   const rows = await rt.store.live();
+  const maxOld = rows.reduce((m, r) => Math.max(m, r.createdAt), 0);
+  const nowSec = Math.floor(Date.now() / 1000);
+  // strictly increasing created_at (one per second) so relay pagination by `until` never hits ties
+  const base = Math.max(maxOld + 1, nowSec + 700 - rows.length);
+  let idx = 0;
   for (const row of rows) {
     const body = row.body ?? rt.repo.read(row);
     if (!body) continue;
     const key = rt.repo.keyFor(row.cal, row.epoch);
+    idx += 1;
     const draft = buildItemDraft({
       type: row.type, id: row.id, iso: row.iso, cal: row.cal,
-      body, epoch: row.epoch, createdAt: row.createdAt + 1,
+      body, epoch: row.epoch, createdAt: base + idx,
       encryptedContent: key ? encryptWithKey(key.key, JSON.stringify(body)) : undefined,
     });
     const event = await rt.cfg.signer.signEvent(draft as EventTemplate);
