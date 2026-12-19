@@ -7,6 +7,8 @@ export interface ItemInput {
   id: string;
   iso?: string; // required for habitLog
   body: Record<string, unknown> | null; // null = tombstone
+  /** Pre-encrypted content (NIP-44 with the calendar key); adds the `enc` tag. */
+  encryptedContent?: string;
   cal?: string | null; // calendar id / '' for master
   epoch?: number;
   createdAt?: number; // seconds
@@ -31,6 +33,8 @@ export interface ParsedItem {
   epoch: number;
   body: Record<string, unknown> | null;
   deleted: boolean;
+  content: string;
+  encrypted: boolean;
   createdAt: number;
   author: string;
   eventId: string;
@@ -48,13 +52,14 @@ export function buildItemDraft(input: ItemInput): ItemDraft {
   ];
   if (input.cal) tags.push(['cal', input.cal]);
   if (input.epoch != null) tags.push(['epoch', String(input.epoch)]);
+  if (input.encryptedContent != null && !deleted) tags.push(['enc', 'nip44']);
   if (deleted) tags.push(['deleted', '1']);
   for (const t of input.extraTags ?? []) tags.push(t);
   return {
     kind: kindForType(input.type),
     created_at: input.createdAt ?? nowSec(),
     tags,
-    content: deleted ? '' : JSON.stringify(input.body ?? {}),
+    content: deleted ? '' : input.encryptedContent ?? JSON.stringify(input.body ?? {}),
   };
 }
 
@@ -65,22 +70,33 @@ export function signItem(secretKey: Uint8Array, input: ItemInput): NostrEvent {
 const tag = (ev: { tags: string[][] }, name: string): string | undefined =>
   ev.tags.find((t) => t[0] === name)?.[1];
 
+export interface ParseItemOptions {
+  /** Required to read NIP-44-encrypted content; without it `body` stays null. */
+  decrypt?: (ciphertext: string) => string;
+}
+
 /** Parse an addressable daybook item; returns null for unrelated/invalid events. */
-export function parseItemEvent(ev: NostrEvent): ParsedItem | null {
+export function parseItemEvent(ev: NostrEvent, opts: ParseItemOptions = {}): ParsedItem | null {
   const type = typeForKind(ev.kind);
   if (!type) return null;
   const d = tag(ev, 'd');
   if (!d) return null;
   if (tag(ev, 'v') !== SCHEMA_TAG) return null;
   const deleted = tag(ev, 'deleted') === '1' || ev.content === '';
+  const encrypted = !deleted && tag(ev, 'enc') === 'nip44';
   let body: Record<string, unknown> | null = null;
   if (!deleted) {
-    try {
-      const parsed: unknown = JSON.parse(ev.content);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-      body = parsed as Record<string, unknown>;
-    } catch {
-      return null;
+    if (encrypted && !opts.decrypt) {
+      body = null;
+    } else {
+      try {
+        const plain = encrypted ? opts.decrypt!(ev.content) : ev.content;
+        const parsed: unknown = JSON.parse(plain);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+        body = parsed as Record<string, unknown>;
+      } catch {
+        return null;
+      }
     }
   }
   let id: string;
@@ -105,6 +121,8 @@ export function parseItemEvent(ev: NostrEvent): ParsedItem | null {
     epoch: Number.isFinite(epochRaw) ? epochRaw : 0,
     body,
     deleted,
+    content: ev.content,
+    encrypted,
     createdAt: ev.created_at,
     author: ev.pubkey,
     eventId: ev.id,

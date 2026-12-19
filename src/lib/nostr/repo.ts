@@ -1,0 +1,109 @@
+import type { Event as NostrEvent, EventTemplate } from 'nostr-tools';
+import { addressFor, type ItemType } from './kinds';
+import { buildItemDraft, nextCreatedAt, parseItemEvent } from './codec';
+import type { DexieItemStore, ItemRow } from './dexie';
+import type { DexieOutbox } from './dexie';
+import type { CalendarKeyring } from './sharing';
+import { decryptBody, encryptWithKey } from './sharing';
+import type { NostrSigner } from './signer';
+
+export interface ItemRepoOptions {
+  store: DexieItemStore;
+  outbox?: DexieOutbox;
+  signer: NostrSigner;
+  keyring: CalendarKeyring;
+  /** Key for private/master rows (cal = ''). Optional: plain JSON when absent. */
+  masterKey?: { key: string; epoch: number } | null;
+  /** Relays the outbox should publish to. */
+  relays?: string[];
+  now?: () => number; // ms
+}
+
+export interface PutItemInput {
+  type: ItemType;
+  id: string;
+  iso?: string;
+  cal?: string;
+  body: Record<string, unknown> | null; // null = tombstone
+  createdAt?: number; // seconds; omit for monotonic now
+}
+
+export interface PutItemResult {
+  event: NostrEvent;
+  row: ItemRow | null;
+}
+
+/** High-level local write/read: encrypt with cal key -> sign -> store -> outbox. */
+export class ItemRepo {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: ItemRepoOptions) {
+    this.now = opts.now ?? (() => Date.now());
+  }
+
+  keyFor(cal: string, epoch?: number): { key: string; epoch: number; role: 'read' | 'write' } | null {
+    if (!cal) return this.opts.masterKey ? { ...this.opts.masterKey, role: 'write' } : null;
+    const current = this.opts.keyring.current(cal);
+    if (epoch != null) {
+      const key = this.opts.keyring.keyFor(cal, epoch);
+      return key ? { key, epoch, role: current?.role ?? 'write' } : null;
+    }
+    return current;
+  }
+
+  private decryptFor(cal: string, epoch?: number): ((ct: string) => string) | undefined {
+    const k = this.keyFor(cal, epoch);
+    return k ? (ct) => {
+      const body = decryptBody(k.key, ct);
+      if (!body) throw new Error('cannot decrypt');
+      return JSON.stringify(body);
+    } : undefined;
+  }
+
+  async put(input: PutItemInput): Promise<PutItemResult> {
+    const cal = input.cal ?? '';
+    const k = this.keyFor(cal);
+    if (cal && k?.role === 'read') throw new Error('calendar is read-only');
+    const prev = await this.opts.store.get(input.type, input.id, input.iso);
+    const createdAt = input.createdAt ?? nextCreatedAt(prev?.createdAt, Math.floor(this.now() / 1000));
+    const deleted = input.body === null;
+    const draft = buildItemDraft({
+      type: input.type, id: input.id, iso: input.iso, cal,
+      body: input.body, epoch: k?.epoch ?? 0, createdAt,
+      encryptedContent: k && !deleted ? encryptWithKey(k.key, JSON.stringify(input.body)) : undefined,
+      deleted,
+    });
+    const event = await this.opts.signer.signEvent(draft as EventTemplate);
+    await this.opts.store.ingest(event, { decrypt: this.decryptFor(cal, k?.epoch) });
+    if (this.opts.outbox && (this.opts.relays?.length ?? 0) > 0) {
+      await this.opts.outbox.enqueue(event, this.opts.relays ?? [], addressFor(input.type, input.id, input.iso));
+    }
+    const row = await this.opts.store.get(input.type, input.id, input.iso);
+    return { event, row };
+  }
+
+  async remove(type: ItemType, id: string, opts: { iso?: string; cal?: string; createdAt?: number } = {}): Promise<PutItemResult> {
+    return this.put({ type, id, iso: opts.iso, cal: opts.cal, body: null, createdAt: opts.createdAt });
+  }
+
+  /** Decrypt a stored row with its epoch key (falls back to current key for that cal). */
+  read(row: ItemRow): Record<string, unknown> | null {
+    if (row.deleted) return null;
+    if (!row.encrypted) return row.body;
+    const k = this.keyFor(row.cal, row.epoch) ?? this.keyFor(row.cal);
+    if (!k) return null;
+    return decryptBody(k.key, row.content);
+  }
+
+  /** Parse + decrypt an incoming event (returns null if unknown/locked). */
+  parse(event: NostrEvent): ReturnType<typeof parseItemEvent> {
+    const item = parseItemEvent(event);
+    if (!item) return null;
+    if (!item.encrypted) return item;
+    const k = this.keyFor(item.cal, item.epoch) ?? this.keyFor(item.cal);
+    if (!k) return item;
+    const fn = this.decryptFor(item.cal, item.epoch) ?? this.decryptFor(item.cal)
+      ?? ((ct: string) => { const b = decryptBody(k.key, ct); return JSON.stringify(b); });
+    return parseItemEvent(event, { decrypt: fn });
+  }
+}

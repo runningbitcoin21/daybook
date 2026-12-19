@@ -6,3 +6,5 @@ export * from './signer';
 export * from './dexie';
 export * from './relay';
 export * from './sharing';
+export * from './migrate';
+export * from './repo';

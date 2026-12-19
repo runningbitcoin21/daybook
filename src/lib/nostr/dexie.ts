@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { isNewerEvent, parseItemEvent, type ParsedItem } from './codec';
+import { isNewerEvent, parseItemEvent, type ParsedItem, type ParseItemOptions } from './codec';
 import { addressFor, type ItemType } from './kinds';
 
 export interface ItemRow {
@@ -15,6 +15,10 @@ export interface ItemRow {
   eventId: string;
   createdAt: number;
   deleted: boolean;
+  /** Raw event content (plain JSON or NIP-44 ciphertext). */
+  content: string;
+  encrypted: boolean;
+  /** Decrypted body when ingest had a decrypt fn; null when still locked. */
   body: Record<string, unknown> | null;
 }
 
@@ -55,8 +59,8 @@ export class DexieItemStore {
   constructor(private readonly db: NostrDB) {}
 
   /** Ingest with cross-author LWW; returns true if the row changed. */
-  async ingest(ev: NostrEvent): Promise<boolean> {
-    const item = parseItemEvent(ev);
+  async ingest(ev: NostrEvent, opts: ParseItemOptions = {}): Promise<boolean> {
+    const item = parseItemEvent(ev, opts);
     if (!item) return false;
     const key = rowKey(item);
     return this.db.transaction('rw', this.db.items, async () => {
@@ -76,15 +80,17 @@ export class DexieItemStore {
         eventId: item.eventId,
         createdAt: item.createdAt,
         deleted: item.deleted,
+        content: item.content,
+        encrypted: item.encrypted,
         body: item.body,
       });
       return true;
     });
   }
 
-  async ingestMany(events: NostrEvent[]): Promise<number> {
+  async ingestMany(events: NostrEvent[], opts: ParseItemOptions = {}): Promise<number> {
     let n = 0;
-    for (const ev of events) if (await this.ingest(ev)) n += 1;
+    for (const ev of events) if (await this.ingest(ev, opts)) n += 1;
     return n;
   }
 
