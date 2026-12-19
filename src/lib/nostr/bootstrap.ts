@@ -9,7 +9,7 @@ export const KEYRING_KEY = 'daybook5:keyring';
 export const NPUB_KEY = 'daybook5:npub';
 
 /** Public fallback relays; the family relay can be added above/below them. */
-export const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol'];
+export const DEFAULT_RELAYS = ['wss://nos.lol', 'wss://relay.primal.net'];
 
 export function normalizeRelays(input: string | string[]): string[] {
   const parts = (Array.isArray(input) ? input : input.split(/[,\s]+/))
