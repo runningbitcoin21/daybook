@@ -93,7 +93,7 @@ export class RelayClient {
   }
 
   /** Flush due events (bounded batch) with worker pool; results applied in one tx if supported. */
-  async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now(), concurrency = 16, maxJobs = 96): Promise<RelayReport[]> {
+  async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now(), concurrency = 16, maxJobs = 96, onProgress?: (ok: number, done: number, total: number) => void): Promise<RelayReport[]> {
     const jobs: { relay: string; ev: NostrEvent }[] = [];
     for (const relay of relays) {
       for (const ev of await outbox.due(relay, now)) {
@@ -104,14 +104,20 @@ export class RelayClient {
     }
     const reports: RelayReport[] = [];
     let next = 0;
+    let done = 0;
+    let okCount = 0;
+    const total = jobs.length;
     const worker = async () => {
-      while (next < jobs.length) {
+      while (next < total) {
         const job = jobs[next++] as { relay: string; ev: NostrEvent };
         const [rep] = await this.publish(job.ev, [job.relay]);
         reports.push(rep);
+        done += 1;
+        if (rep.ok) okCount += 1;
+        if (done % 64 === 0 || done === total) onProgress?.(okCount, done, total);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
     const res = reports
       .filter((r) => r.eventId)
       .map((r) => ({ eventId: r.eventId as string, relay: r.relay, ok: r.ok, now }));
