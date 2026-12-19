@@ -186,7 +186,8 @@ export function useDaybookState(identity: Identity | null) {
       sync.report('tick', { acc: identity.accountId.slice(0, 12), build: window.__daybookBuild, on: navigator.onLine });
       try {
         if (isV5Active()) {
-          const vr = await v5Round();
+          setStatus('v5: gleiche ab …');
+          const vr = await v5Round({ onProgress: (m) => setStatus(m) });
           if (firstTick || vr.changed) { firstTick = false; await refresh(); }
           setStatus(describeV5Round(vr));
           setLastSync(Date.now());
@@ -457,7 +458,8 @@ export function useDaybookState(identity: Identity | null) {
     if (!identity) return;
     try {
       if (isV5Active()) {
-        const vr = await v5Round();
+        setStatus('v5: gleiche ab …');
+        const vr = await v5Round({ onProgress: (m) => setStatus(m) });
         await refresh();
         setStatus(describeV5Round(vr));
         setLastSync(Date.now());

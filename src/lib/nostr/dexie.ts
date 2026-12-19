@@ -58,40 +58,50 @@ const rowKey = (item: ParsedItem) => `${item.type}:${item.d}`;
 export class DexieItemStore {
   constructor(private readonly db: NostrDB) {}
 
-  /** Ingest with cross-author LWW; returns true if the row changed. */
-  async ingest(ev: NostrEvent, opts: ParseItemOptions = {}): Promise<boolean> {
+  private async putIfNewer(ev: NostrEvent, opts: ParseItemOptions): Promise<boolean> {
     const item = parseItemEvent(ev, opts);
     if (!item) return false;
     const key = rowKey(item);
-    return this.db.transaction('rw', this.db.items, async () => {
-      const cur = await this.db.items.get(key);
-      if (cur && !isNewerEvent({ created_at: item.createdAt, id: item.eventId }, { created_at: cur.createdAt, id: cur.eventId })) {
-        return false;
-      }
-      await this.db.items.put({
-        key,
-        type: item.type,
-        d: item.d,
-        id: item.id,
-        iso: item.iso,
-        cal: item.cal,
-        epoch: item.epoch,
-        author: item.author,
-        eventId: item.eventId,
-        createdAt: item.createdAt,
-        deleted: item.deleted,
-        content: item.content,
-        encrypted: item.encrypted,
-        body: item.body,
-      });
-      return true;
+    const cur = await this.db.items.get(key);
+    if (cur && !isNewerEvent({ created_at: item.createdAt, id: item.eventId }, { created_at: cur.createdAt, id: cur.eventId })) {
+      return false;
+    }
+    await this.db.items.put({
+      key,
+      type: item.type,
+      d: item.d,
+      id: item.id,
+      iso: item.iso,
+      cal: item.cal,
+      epoch: item.epoch,
+      author: item.author,
+      eventId: item.eventId,
+      createdAt: item.createdAt,
+      deleted: item.deleted,
+      content: item.content,
+      encrypted: item.encrypted,
+      body: item.body,
     });
+    return true;
+  }
+
+  /** Ingest with cross-author LWW; returns true if the row changed. */
+  async ingest(ev: NostrEvent, opts: ParseItemOptions = {}): Promise<boolean> {
+    return this.db.transaction('rw', this.db.items, () => this.putIfNewer(ev, opts));
   }
 
   async ingestMany(events: NostrEvent[], opts: ParseItemOptions = {}): Promise<number> {
-    let n = 0;
-    for (const ev of events) if (await this.ingest(ev, opts)) n += 1;
-    return n;
+    return this.ingestEvents(events, () => opts);
+  }
+
+  /** Bulk ingest in ONE transaction; optsFor picks decrypt options per event. */
+  async ingestEvents(events: NostrEvent[], optsFor: (ev: NostrEvent) => ParseItemOptions): Promise<number> {
+    if (events.length === 0) return 0;
+    return this.db.transaction('rw', this.db.items, async () => {
+      let n = 0;
+      for (const ev of events) if (await this.putIfNewer(ev, optsFor(ev))) n += 1;
+      return n;
+    });
   }
 
   async get(type: ItemType, id: string, iso?: string): Promise<ItemRow | null> {
@@ -136,6 +146,43 @@ export class DexieOutbox {
       await this.db.outbox.put({
         eventId: event.id, address, event, relays: [...new Set(relays)], acked: {}, attempts: {}, nextAt: {},
       });
+    });
+  }
+
+  /** Bulk enqueue in one transaction (migration). Newer event supersedes same address. */
+  async enqueueMany(items: { event: NostrEvent; relays: string[]; address: string }[]): Promise<void> {
+    if (items.length === 0) return;
+    await this.db.transaction('rw', this.db.outbox, async () => {
+      for (const it of items) {
+        if (it.relays.length === 0) continue;
+        const old = await this.db.outbox.where('address').equals(it.address).toArray();
+        for (const o of old) if (o.event.created_at < it.event.created_at) await this.db.outbox.delete(o.eventId);
+        await this.db.outbox.put({
+          eventId: it.event.id, address: it.address, event: it.event,
+          relays: [...new Set(it.relays)], acked: {}, attempts: {}, nextAt: {},
+        });
+      }
+    });
+  }
+
+  /** Apply many publish results in one transaction (avoids 100s of IDB tx per flush). */
+  async applyResults(results: { eventId: string; relay: string; ok: boolean; now: number }[]): Promise<void> {
+    if (results.length === 0) return;
+    await this.db.transaction('rw', this.db.outbox, async () => {
+      for (const r of results) {
+        const row = await this.db.outbox.get(r.eventId);
+        if (!row) continue;
+        if (r.ok) {
+          row.acked[r.relay] = true;
+          if (row.relays.every((x) => row.acked[x])) await this.db.outbox.delete(r.eventId);
+          else await this.db.outbox.put(row);
+        } else {
+          const n = (row.attempts[r.relay] ?? 0) + 1;
+          row.attempts[r.relay] = n;
+          row.nextAt[r.relay] = r.now + Math.min(60000, 2000 * 2 ** (n - 1));
+          await this.db.outbox.put(row);
+        }
+      }
     });
   }
 

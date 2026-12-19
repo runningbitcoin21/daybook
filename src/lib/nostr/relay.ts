@@ -4,6 +4,7 @@ import { DexieOutbox } from './dexie';
 
 export interface RelayReport {
   relay: string;
+  eventId?: string;
   ok: boolean;
   reason?: string;
   ms: number;
@@ -13,6 +14,7 @@ export interface OutboxLike {
   due(relay: string, now?: number): NostrEvent[] | Promise<NostrEvent[]>;
   ack(eventId: string, relay: string): boolean | Promise<boolean>;
   fail(eventId: string, relay: string, now?: number): void | Promise<void>;
+  applyResults?(results: { eventId: string; relay: string; ok: boolean; now: number }[]): Promise<void>;
 }
 
 export interface RelayClientOptions {
@@ -59,9 +61,9 @@ export class RelayClient {
         const reason = await this.withTimeout(r.publish(event), this.publishTimeoutMs, 'publish');
         // nostr-tools resolves with the OK reason ("duplicate:", "blocked:", …) — a resolved
         // publish means the relay accepted (rejected events reject the promise).
-        return { relay, ok: true, reason: reason || undefined, ms: Date.now() - t0 };
+        return { relay, eventId: event.id, ok: true, reason: reason || undefined, ms: Date.now() - t0 };
       } catch (err) {
-        return { relay, ok: false, reason: err instanceof Error ? err.message : String(err), ms: Date.now() - t0 };
+        return { relay, eventId: event.id, ok: false, reason: err instanceof Error ? err.message : String(err), ms: Date.now() - t0 };
       }
     }));
   }
@@ -90,11 +92,15 @@ export class RelayClient {
     return [...seen.values()];
   }
 
-  /** Flush due events for one relay (or all) through an outbox; returns reports. */
-  async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now(), concurrency = 16): Promise<RelayReport[]> {
+  /** Flush due events (bounded batch) with worker pool; results applied in one tx if supported. */
+  async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now(), concurrency = 16, maxJobs = 96): Promise<RelayReport[]> {
     const jobs: { relay: string; ev: NostrEvent }[] = [];
     for (const relay of relays) {
-      for (const ev of await outbox.due(relay, now)) jobs.push({ relay, ev });
+      for (const ev of await outbox.due(relay, now)) {
+        jobs.push({ relay, ev });
+        if (jobs.length >= maxJobs) break;
+      }
+      if (jobs.length >= maxJobs) break;
     }
     const reports: RelayReport[] = [];
     let next = 0;
@@ -103,11 +109,19 @@ export class RelayClient {
         const job = jobs[next++] as { relay: string; ev: NostrEvent };
         const [rep] = await this.publish(job.ev, [job.relay]);
         reports.push(rep);
-        if (rep.ok) await outbox.ack(job.ev.id, job.relay);
-        else await outbox.fail(job.ev.id, job.relay, now);
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+    const res = reports
+      .filter((r) => r.eventId)
+      .map((r) => ({ eventId: r.eventId as string, relay: r.relay, ok: r.ok, now }));
+    if (outbox.applyResults) await outbox.applyResults(res);
+    else {
+      for (const r of res) {
+        if (r.ok) await outbox.ack(r.eventId, r.relay);
+        else await outbox.fail(r.eventId, r.relay, now);
+      }
+    }
     return reports;
   }
 

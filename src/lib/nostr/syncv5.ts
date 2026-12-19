@@ -15,6 +15,9 @@ export interface V5RoundOptions {
   now?: number;
   /** migrate v4 rows even if v5 already has data (tests/manual) */
   forceMigrate?: boolean;
+  /** max outbox publish jobs per round (keeps UI responsive) */
+  maxFlush?: number;
+  onProgress?: (msg: string) => void;
 }
 
 export interface V5RoundResult {
@@ -23,6 +26,7 @@ export interface V5RoundResult {
   pulled: number;
   applied: number;
   wraps: number;
+  pending: number;
   changed: boolean;
   reports: RelayReport[];
 }
@@ -78,20 +82,20 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
     return k ? { key: k.key, epoch: k.epoch } : null;
   };
   const res = await migrateV4Rows(legacy, { signer: rt.cfg.signer, keyFor, account: await rt.cfg.signer.getPublicKey() });
-  for (let i = 0; i < res.events.length; i += 1) {
-    await rt.repo.ingestEvent(res.events[i]);
-    if (relays.length > 0) await rt.outbox.enqueue(res.events[i], relays, res.refs[i].d);
+  await rt.repo.ingestEvents(res.events);
+  if (relays.length > 0) {
+    await rt.outbox.enqueueMany(res.events.map((event, i) => ({ event, relays, address: res.refs[i].d })));
   }
   return res.events.length;
 }
 
-export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
+async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
   const relays = opts.relays ?? rt.cfg.relays ?? [];
   const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
   const pub = await rt.cfg.signer.getPublicKey();
-  const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, changed: false, reports: [] };
+  const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
 
   // 1) first run on an empty v5 store: import v4 rows (once per account)
   const hasData = (await rt.store.count()) > 0;
@@ -106,14 +110,17 @@ export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult>
     }
   }
 
+  if (result.migrated > 0) opts.onProgress?.(`v5: ${result.migrated} importiert · sende …`);
   if (!client) {
     result.changed = result.migrated > 0;
     return result;
   }
 
-  // 2) push outbox
-  result.reports = await client.flush(rt.outbox, relays, opts.now);
+  // 2) push outbox (bounded batch)
+  result.reports = await client.flush(rt.outbox, relays, opts.now, 16, opts.maxFlush ?? 128);
   result.pushed = result.reports.filter((r) => r.ok).length;
+  result.pending = (await rt.outbox.size?.()) ?? 0;
+  if (result.pending > 0) opts.onProgress?.(`v5: ${result.pushed} gesendet · ${result.pending} offen …`);
 
   // 3) giftwrapped share invites (no since — timestamps are fuzzed into the past)
   const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
@@ -144,9 +151,7 @@ export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult>
   };
   const events: NostrEvent[] = await client.query(filter, relays).catch(() => [] as NostrEvent[]);
   result.pulled = events.length;
-  for (const ev of events) {
-    if (await rt.repo.ingestEvent(ev)) result.applied += 1;
-  }
+  if (events.length > 0) result.applied += await rt.repo.ingestEvents(events);
   if (events.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
 
   // 5) backfill for newly joined calendars (no since, by #cal tag)
@@ -156,9 +161,7 @@ export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult>
     for (const cal of backfill) {
       try {
         const cevs = await client.query({ kinds: ITEM_KINDS, '#cal': [cal] }, relays);
-        for (const ev of cevs) {
-          if (await rt.repo.ingestEvent(ev)) result.applied += 1;
-        }
+        if (cevs.length > 0) result.applied += await rt.repo.ingestEvents(cevs);
       } catch {
         left.push(cal);
       }
@@ -168,6 +171,15 @@ export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult>
 
   result.changed = result.migrated > 0 || result.pushed > 0 || result.applied > 0 || result.wraps > 0;
   return result;
+}
+
+let roundInFlight: Promise<V5RoundResult> | null = null;
+
+/** One sync round; concurrent callers (tick + button) share the running round. */
+export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
+  if (roundInFlight) return roundInFlight;
+  roundInFlight = doV5Round(opts).finally(() => { roundInFlight = null; });
+  return roundInFlight;
 }
 
 async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string): Promise<void> {
@@ -205,6 +217,7 @@ export function describeV5Round(r: V5RoundResult): string {
   if (r.pushed) bits.push(`${r.pushed} gesendet`);
   if (r.applied) bits.push(`${r.applied} empfangen`);
   if (r.wraps) bits.push(`${r.wraps} Einladung`);
+  if (r.pending) bits.push(`${r.pending} offen`);
   return bits.length ? `v5: ${bits.join(' · ')}` : 'v5: alles aktuell';
 }
 

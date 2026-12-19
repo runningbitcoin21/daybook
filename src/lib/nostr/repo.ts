@@ -96,6 +96,16 @@ export class ItemRepo {
     return decryptBody(k.key, row.content);
   }
 
+  /** Bulk ingest in one Dexie tx (migration / pull). */
+  async ingestEvents(events: NostrEvent[]): Promise<number> {
+    return this.opts.store.ingestEvents(events, (ev) => {
+      const raw = parseItemEvent(ev);
+      if (!raw || !raw.encrypted) return {};
+      const fn = this.decryptFor(raw.cal, raw.epoch) ?? this.decryptFor(raw.cal);
+      return fn ? { decrypt: fn } : {};
+    });
+  }
+
   /** Store an incoming event (LWW) with decryption when we have the key. */
   async ingestEvent(event: NostrEvent): Promise<boolean> {
     const raw = parseItemEvent(event);

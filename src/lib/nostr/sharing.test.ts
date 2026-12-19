@@ -50,7 +50,8 @@ describe('sharing: giftwrapped invite (NIP-59)', () => {
     expect(wraps.map((w) => w.tags.find((t) => t[0] === 'p')![1]).sort()).toEqual([pb, pa].sort());
     for (const w of wraps) {
       expect(w.tags.map((t) => t[0])).toEqual(['p']);
-      expect(w.content).not.toContain('fam');
+      expect(w.content).not.toContain('Familie');
+      expect(w.content).not.toContain('"cal"');
       expect(w.content).not.toContain(key);
       expect(w.created_at).toBe(1000);
       expect(w.pubkey).not.toBe(pa);
