@@ -1,0 +1,279 @@
+import {
+  finalizeEvent, generateSecretKey, getEventHash, nip44,
+  type Event as NostrEvent, type EventTemplate, type UnsignedEvent,
+} from 'nostr-tools';
+import type { NostrSigner } from './signer';
+import { KINDS, SCHEMA_TAG } from './kinds';
+
+export type ShareRole = 'read' | 'write';
+
+export interface SharePayload {
+  v: 5;
+  cal: string;      // calendar id
+  epoch: number;    // key generation
+  key: string;      // base64url 32-byte calendar key
+  role: ShareRole;
+  name?: string;
+  color?: string;
+  createdAt?: number;
+}
+
+export interface InviteLinkData {
+  cal: string;
+  epoch: number;
+  key: string;
+  role: ShareRole;
+}
+
+// ——— base64url helpers ———
+
+export function bytesToB64url(bytes: Uint8Array): string {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function b64urlToBytes(text: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(text) || text.length % 4 === 1) throw new Error('invalid base64url');
+  const b64 = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+/** 32 random bytes, encoded base64url (43 chars) — safe in links. */
+export function createCalendarKey(): string {
+  return bytesToB64url(generateSecretKey());
+}
+
+export function calendarKeyBytes(payload: Pick<SharePayload, 'key'> | string): Uint8Array {
+  const raw = typeof payload === 'string' ? payload : payload.key;
+  let bytes: Uint8Array;
+  try { bytes = b64urlToBytes(raw); } catch { throw new Error('calendar key must be 32 bytes'); }
+  if (bytes.length !== 32) throw new Error('calendar key must be 32 bytes');
+  return bytes;
+}
+
+// ——— symmetric NIP-44 with the calendar key as conversation key ———
+
+export function encryptWithKey(keyB64: string, plaintext: string): string {
+  return nip44.v2.encrypt(plaintext, calendarKeyBytes(keyB64));
+}
+
+export function decryptWithKey(keyB64: string, ciphertext: string): string {
+  return nip44.v2.decrypt(ciphertext, calendarKeyBytes(keyB64));
+}
+
+export function encryptBody(keyB64: string, body: Record<string, unknown>): string {
+  return encryptWithKey(keyB64, JSON.stringify(body));
+}
+
+export function decryptBody<T = Record<string, unknown>>(keyB64: string, content: string): T | null {
+  try {
+    const parsed: unknown = JSON.parse(decryptWithKey(keyB64, content));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ——— invite payload / link ———
+
+export function buildSharePayload(input: {
+  cal: string; epoch: number; key?: string; role?: ShareRole; name?: string; color?: string; createdAt?: number;
+}): SharePayload {
+  return {
+    v: 5,
+    cal: input.cal,
+    epoch: input.epoch,
+    key: input.key ?? createCalendarKey(),
+    role: input.role ?? 'write',
+    name: input.name,
+    color: input.color,
+    createdAt: input.createdAt,
+  };
+}
+
+/** `#i=<cal>:<epoch>:<key>:<role>` — key lives only in the URL fragment. */
+export function inviteFragment(p: InviteLinkData): string {
+  return `#i=${encodeURIComponent(p.cal)}:${p.epoch}:${p.key}:${p.role}`;
+}
+
+export function inviteLink(baseUrl: string, p: InviteLinkData): string {
+  return `${baseUrl.replace(/#.*$/, '').replace(/\/+$/, '')}/${inviteFragment(p)}`;
+}
+
+export function parseInviteFragment(input: string): InviteLinkData | null {
+  const raw = input.includes('#') ? input.slice(input.indexOf('#') + 1) : input.replace(/^#/, '');
+  if (!raw.startsWith('i=')) return null;
+  const parts = raw.slice(2).split(':');
+  if (parts.length < 3 || parts.length > 4) return null;
+  const [calEnc, epochRaw, key, roleRaw] = parts;
+  let cal: string;
+  try { cal = decodeURIComponent(calEnc); } catch { return null; }
+  const epoch = Number(epochRaw);
+  if (!cal || !Number.isInteger(epoch) || epoch < 0) return null;
+  if (key.length < 40 || !/^[A-Za-z0-9_-]+$/.test(key)) return null;
+  const role: ShareRole = roleRaw === 'read' ? 'read' : 'write';
+  return { cal, epoch, key, role };
+}
+
+// ——— gift wrap (NIP-59 over any signer, incl. Amber/Bunker) ———
+
+export interface WrapShareOptions {
+  sender: NostrSigner;
+  recipients: string[];
+  payload: SharePayload;
+  /** add the sender's own pubkey as recipient for new-device restore (default true) */
+  includeSelf?: boolean;
+  now?: number;
+  /** randomize seal/wrap timestamps up to 2 days into the past (NIP-59); off in tests */
+  randomizeTimestamps?: boolean;
+}
+
+const randPast = (nowSec: number, span = 2 * 24 * 3600) => nowSec - Math.floor(Math.random() * span);
+const tag = (ev: { tags: string[][] }, name: string) => ev.tags.find((t) => t[0] === name)?.[1];
+
+/** Build the inner `30310` share event, wrap into kind `1059` per recipient. */
+export async function wrapShareInvites(opts: WrapShareOptions): Promise<NostrEvent[]> {
+  const senderPub = await opts.sender.getPublicKey();
+  const now = opts.now ?? Math.floor(Date.now() / 1000);
+  const randomize = opts.randomizeTimestamps ?? true;
+  const recipients = [...new Set(opts.recipients.map((r) => r.trim()))].filter(Boolean);
+  if (opts.includeSelf !== false && !recipients.includes(senderPub)) recipients.push(senderPub);
+  const wraps: NostrEvent[] = [];
+
+  for (const recipient of recipients) {
+    const d = `share:${opts.payload.cal}:${opts.payload.epoch}:${recipient}`;
+    const rumor: UnsignedEvent = {
+      pubkey: senderPub,
+      kind: KINDS.share,
+      created_at: now,
+      tags: [
+        ['d', d],
+        ['p', recipient],
+        ['v', SCHEMA_TAG],
+        ['cal', opts.payload.cal],
+        ['epoch', String(opts.payload.epoch)],
+        ['role', opts.payload.role],
+        ['t', 'daybook-share'],
+      ],
+      content: JSON.stringify(opts.payload),
+    };
+    const rumorWithId = { ...rumor, id: getEventHash(rumor) };
+    const sealTpl: EventTemplate = {
+      kind: 13,
+      created_at: randomize ? randPast(now) : now,
+      tags: [],
+      content: await opts.sender.nip44Encrypt(recipient, JSON.stringify(rumorWithId)),
+    };
+    const seal = await opts.sender.signEvent(sealTpl);
+    const wrapKey = generateSecretKey();
+    const wrapTpl: EventTemplate = {
+      kind: 1059,
+      created_at: randomize ? randPast(now) : now,
+      tags: [['p', recipient]],
+      content: nip44.v2.encrypt(JSON.stringify(seal), nip44.v2.utils.getConversationKey(wrapKey, recipient)),
+    };
+    wraps.push(finalizeEvent(wrapTpl, wrapKey));
+  }
+  return wraps;
+}
+
+export interface OpenedShare {
+  payload: SharePayload;
+  sender: string;
+  rumor: {
+    id?: string; pubkey: string; kind: number; created_at: number; tags: string[][]; content: string;
+  };
+}
+
+/** Unwrap kind 1059 addressed to us with our signer (Amber/Bunker/local all work). */
+export async function unwrapShareInvite(wrap: NostrEvent, recipient: NostrSigner): Promise<OpenedShare> {
+  const myPub = await recipient.getPublicKey();
+  if (wrap.kind !== 1059) throw new Error('not a gift wrap (kind 1059)');
+  const p = tag(wrap, 'p');
+  if (p && p !== myPub) throw new Error('wrap is for another recipient');
+  const sealJson = await recipient.nip44Decrypt(wrap.pubkey, wrap.content);
+  const seal = JSON.parse(sealJson) as NostrEvent;
+  if (!seal || seal.kind !== 13) throw new Error('bad seal');
+  const rumorJson = await recipient.nip44Decrypt(seal.pubkey, seal.content);
+  const rumor = JSON.parse(rumorJson) as OpenedShare['rumor'];
+  if (rumor.kind !== KINDS.share) throw new Error('not a share event');
+  if (tag(rumor, 'v') !== SCHEMA_TAG) throw new Error('unsupported share schema');
+  const payload = JSON.parse(rumor.content) as SharePayload;
+  if (payload.v !== 5 || payload.cal !== tag(rumor, 'cal') || String(payload.epoch) !== tag(rumor, 'epoch')) {
+    throw new Error('share payload mismatch');
+  }
+  calendarKeyBytes(payload); // validate key length
+  return { payload, sender: seal.pubkey, rumor };
+}
+
+/** Rotate: new epoch + fresh key, invite remaining members (and self). */
+export async function rotateCalendar(opts: {
+  sender: NostrSigner;
+  cal: string;
+  epoch: number;
+  remaining: string[];
+  role?: ShareRole;
+  name?: string;
+  color?: string;
+  now?: number;
+  randomizeTimestamps?: boolean;
+}): Promise<{ epoch: number; key: string; payload: SharePayload; wraps: NostrEvent[] }> {
+  const epoch = opts.epoch + 1;
+  const payload = buildSharePayload({
+    cal: opts.cal, epoch, role: opts.role ?? 'write', name: opts.name, color: opts.color, createdAt: opts.now,
+  });
+  const wraps = await wrapShareInvites({
+    sender: opts.sender, recipients: opts.remaining, payload,
+    now: opts.now, randomizeTimestamps: opts.randomizeTimestamps,
+  });
+  return { epoch, key: payload.key, payload, wraps };
+}
+
+// ——— keyring ———
+
+export class CalendarKeyring {
+  private byCal = new Map<string, Map<number, { key: string; role: ShareRole }>>();
+
+  add(payload: SharePayload): void {
+    calendarKeyBytes(payload);
+    let m = this.byCal.get(payload.cal);
+    if (!m) { m = new Map(); this.byCal.set(payload.cal, m); }
+    const cur = m.get(payload.epoch);
+    // write role wins if the same epoch arrives twice
+    if (!cur || (cur.role === 'read' && payload.role === 'write')) m.set(payload.epoch, { key: payload.key, role: payload.role });
+  }
+
+  current(cal: string): { epoch: number; key: string; role: ShareRole } | null {
+    const m = this.byCal.get(cal);
+    if (!m || m.size === 0) return null;
+    const maxEpoch = Math.max(...m.keys());
+    const v = m.get(maxEpoch)!;
+    return { epoch: maxEpoch, ...v };
+  }
+
+  keyFor(cal: string, epoch: number): string | null {
+    return this.byCal.get(cal)?.get(epoch)?.key ?? null;
+  }
+
+  epochs(cal: string): number[] {
+    return [...(this.byCal.get(cal)?.keys() ?? [])].sort((a, b) => a - b);
+  }
+
+  remove(cal: string, epoch: number): void {
+    this.byCal.get(cal)?.delete(epoch);
+  }
+}
+
+/** Parse a share event (already decrypted rumor) without giftwrap, e.g. replayed inner copy. */
+export function parseShareRumor(rumor: { kind: number; tags: string[][]; content: string }): SharePayload | null {
+  if (rumor.kind !== KINDS.share || tag(rumor, 'v') !== SCHEMA_TAG) return null;
+  try {
+    const p = JSON.parse(rumor.content) as SharePayload;
+    if (p.v !== 5 || p.cal !== tag(rumor, 'cal') || String(p.epoch) !== tag(rumor, 'epoch')) return null;
+    calendarKeyBytes(p);
+    return p;
+  } catch {
+    return null;
+  }
+}

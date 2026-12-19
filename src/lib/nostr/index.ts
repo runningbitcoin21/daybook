@@ -5,3 +5,4 @@ export * from './outbox';
 export * from './signer';
 export * from './dexie';
 export * from './relay';
+export * from './sharing';
