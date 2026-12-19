@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseLoopFiles, parseLoopZip } from './loopImport';
 
 const HABITS = `Position,Name,Type,Question,Description,FrequencyNumerator,FrequencyDenominator,Color,Unit,Target Type,Target Value,Archived?
@@ -43,7 +44,7 @@ describe('Loop-Import', () => {
     expect(r.habits[0].autoDays).toEqual(['2026-12-14']);
   });
   it('liest den echten Loop-ZIP-Export (voller Export mit YES-Historie)', async () => {
-    const p = '/opt/data/cache/documents/native-inputs/bfd27943d23d71b0ede9896bf2404f0dce164dafbc2c02c8ba27c433fcc6014f/5dd725ea4c844f88a6a200c1d58fe46a-Loop Habits CSV 2026-12-18 (1).zip';
+    const p = resolve(process.cwd(), 'src/lib/__fixtures__/loop-full.zip');
     const buf = readFileSync(p);
     const r = await parseLoopZip(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     expect(r.habits.length).toBe(11);
@@ -58,7 +59,7 @@ describe('Loop-Import', () => {
     expect(auto).toBe(187); // 428 YES − 241 manuell
   });
   it('liest den echten Loop-ZIP-Export', async () => {
-    const p = '/opt/data/cache/documents/native-inputs/dc21ccc72ccff65e6036b2192ac1bd5f23a744539faddd76ff79946ef19041a3/0302ea5fd42046589a3b8a5d346bfd75-Loop Habits CSV 2026-12-18.zip';
+    const p = resolve(process.cwd(), 'src/lib/__fixtures__/loop-early.zip');
     const buf = readFileSync(p);
     const r = await parseLoopZip(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     expect(r.habits.length).toBe(11);
