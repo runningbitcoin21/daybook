@@ -51,7 +51,7 @@ export class ItemRepo {
     return current;
   }
 
-  private decryptFor(cal: string, epoch?: number): ((ct: string) => string) | undefined {
+  decryptFor(cal: string, epoch?: number): ((ct: string) => string) | undefined {
     const k = this.keyFor(cal, epoch);
     return k ? (ct) => {
       const body = decryptBody(k.key, ct);
@@ -94,6 +94,15 @@ export class ItemRepo {
     const k = this.keyFor(row.cal, row.epoch) ?? this.keyFor(row.cal);
     if (!k) return null;
     return decryptBody(k.key, row.content);
+  }
+
+  /** Store an incoming event (LWW) with decryption when we have the key. */
+  async ingestEvent(event: NostrEvent): Promise<boolean> {
+    const raw = parseItemEvent(event);
+    if (!raw) return false;
+    if (!raw.encrypted) return this.opts.store.ingest(event);
+    const fn = this.decryptFor(raw.cal, raw.epoch) ?? this.decryptFor(raw.cal);
+    return this.opts.store.ingest(event, fn ? { decrypt: fn } : {});
   }
 
   /** Parse + decrypt an incoming event (returns null if unknown/locked). */

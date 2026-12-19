@@ -9,3 +9,4 @@ export * from './sharing';
 export * from './migrate';
 export * from './repo';
 export * from './bootstrap';
+export * from './syncv5';

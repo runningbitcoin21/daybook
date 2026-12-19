@@ -54,6 +54,13 @@ function getHandle() {
   return handle;
 }
 
+/** Runtime for the sync engine (null when v5 inactive). */
+export function getV5Runtime() {
+  if (!isV5Active()) return null;
+  const h = getHandle();
+  return { ...h, cfg: cfg! };
+}
+
 /** Test helper: close and drop the in-memory handle (does not delete data). */
 export function resetV5Handle(): void {
   if (handle) { void handle.db.close(); handle = null; }

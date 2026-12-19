@@ -2,6 +2,8 @@
 // v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
+import { isV5Active } from '@/lib/nostr/v5db';
+import { describeV5Round, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
@@ -183,6 +185,13 @@ export function useDaybookState(identity: Identity | null) {
       setStatus(`läuft ${new Date().toLocaleTimeString('de-DE')}`);
       sync.report('tick', { acc: identity.accountId.slice(0, 12), build: window.__daybookBuild, on: navigator.onLine });
       try {
+        if (isV5Active()) {
+          const vr = await v5Round();
+          if (firstTick || vr.changed) { firstTick = false; await refresh(); }
+          setStatus(describeV5Round(vr));
+          setLastSync(Date.now());
+          return;
+        }
         const res = await sync.round(identity);
         sync.report('round', { pulled: res.pulled, pushed: res.pushed, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
         const joined = await sync.joinedShares().catch(() => []);
@@ -447,6 +456,13 @@ export function useDaybookState(identity: Identity | null) {
   async function syncNow() {
     if (!identity) return;
     try {
+      if (isV5Active()) {
+        const vr = await v5Round();
+        await refresh();
+        setStatus(describeV5Round(vr));
+        setLastSync(Date.now());
+        return;
+      }
       await sync.round(identity);
       const joined = await sync.joinedShares().catch(() => []);
       if (joined.length) await sync.pullForeign(identity, joined);

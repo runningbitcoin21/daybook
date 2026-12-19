@@ -1,0 +1,186 @@
+// @vitest-environment node
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { finalizeEvent, generateSecretKey, type Event as NostrEvent, type EventTemplate, type Filter } from 'nostr-tools';
+import type { Row } from '@/lib/db';
+import {
+  buildItemDraft, buildSharePayload, createCalendarKey, decryptBody, encryptWithKey,
+  NostrDB, RelayClient, signItem, v5Round, wrapShareInvites,
+  LocalSigner, CalendarKeyring,
+} from './index';
+import * as v5db from './v5db';
+
+const memStore = new Map<string, string>();
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (k: string) => memStore.get(k) ?? null,
+    setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+    removeItem: (k: string) => { memStore.delete(k); },
+    clear: () => { memStore.clear(); },
+  },
+});
+
+const matches = (ev: NostrEvent, f: Filter): boolean => {
+  if (f.kinds && !f.kinds.includes(ev.kind)) return false;
+  if (f.authors && !f.authors.includes(ev.pubkey)) return false;
+  if (f.since != null && ev.created_at < f.since) return false;
+  for (const [k, vals] of Object.entries(f)) {
+    if (!k.startsWith('#')) continue;
+    const wanted = (Array.isArray(vals) ? vals : [vals]) as string[];
+    if (!ev.tags.some((t) => t[0] === k.slice(1) && wanted.includes(t[1]))) return false;
+  }
+  return true;
+};
+
+const relayServers: { close: () => Promise<void> }[] = [];
+const clients: RelayClient[] = [];
+let dbName = '';
+const clock = 1_700_000_000_000;
+
+async function startRelay() {
+  const events = new Map<string, NostrEvent>();
+  const wss = new WebSocketServer({ port: 0 });
+  await new Promise<void>((res) => wss.once('listening', () => res()));
+  wss.on('connection', (ws: WebSocket) => {
+    ws.on('message', (raw) => {
+      const msg = JSON.parse(String(raw)) as unknown[];
+      if (msg[0] === 'EVENT') {
+        const ev = msg[1] as NostrEvent;
+        events.set(ev.id, ev);
+        ws.send(JSON.stringify(['OK', ev.id, true, '']));
+      } else if (msg[0] === 'REQ') {
+        const sub = msg[1] as string;
+        const filters = msg.slice(2) as Filter[];
+        for (const ev of events.values()) if (filters.some((f) => matches(ev, f))) ws.send(JSON.stringify(['EVENT', sub, ev]));
+        ws.send(JSON.stringify(['EOSE', sub]));
+      }
+    });
+  });
+  const addr = wss.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  const server = { url: `ws://127.0.0.1:${port}`, events, close: () => new Promise<void>((res) => { wss.clients.forEach((c) => c.terminate()); wss.close(() => res()); }) };
+  relayServers.push({ close: server.close });
+  return server;
+}
+
+let relayUrl = '';
+let sk: Uint8Array;
+let keyring: CalendarKeyring;
+
+beforeEach(async () => {
+  memStore.clear();
+  v5db.setV5Enabled(true);
+  v5db.resetV5Handle();
+  const relay = await startRelay();
+  relayUrl = relay.url;
+  sk = generateSecretKey();
+  keyring = new CalendarKeyring();
+  dbName = `syncv5-${Math.random().toString(36).slice(2)}`;
+  v5db.configureV5({
+    signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 },
+    relays: [relayUrl], dbName, now: () => clock,
+  });
+});
+
+afterEach(async () => {
+  v5db.setV5Enabled(false);
+  v5db.configureV5(null);
+  v5db.resetV5Handle();
+  for (const c of clients.splice(0)) c.close();
+  for (const r of relayServers.splice(0)) await r.close();
+});
+
+const legacy: Row[] = [
+  { kind: 'calendars', id: 'c1', ref: '', updatedAt: clock, data: { name: 'Familie', color: '#8be9c1' } },
+  { kind: 'tasks', id: 't1', ref: 'c1', updatedAt: clock + 1000, data: { title: 'Müll', done: false, calendarId: 'c1' } },
+  { kind: 'notes', id: 'n1', ref: '', updatedAt: clock + 2000, data: { title: 'Privat', body: 'geheim' } },
+];
+
+describe('v5 sync round (mini relay)', () => {
+  it('migrates v4 once, generates cal keys, publishes, then is idempotent', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    const r1 = await v5Round({ legacyRows: legacy, client, now: clock });
+    expect(r1.migrated).toBe(3);
+    expect(r1.pushed).toBe(3);
+    expect(r1.changed).toBe(true);
+    expect(keyring.current('c1')).not.toBeNull();
+    expect(memStore.get('daybook5:keyring')).toContain('c1');
+    const raw = new NostrDB(dbName);
+    expect(await raw.items.count()).toBe(3);
+    await raw.close();
+    const rr = await fetchEvents(client);
+    expect(rr.length).toBe(3);
+    // body encrypted with the generated cal key
+    const taskEv = rr.find((e) => e.kind === 30302)!;
+    const ck = keyring.current('c1')!.key;
+    expect(decryptBody(ck, taskEv.content)).toMatchObject({ title: 'Müll' });
+
+    const r2 = await v5Round({ legacyRows: [], client, now: clock + 60_000 });
+    expect(r2.migrated).toBe(0);
+    expect(r2.pushed).toBe(0);
+    expect(r2.pulled).toBe(3);
+    expect(r2.applied).toBe(0);
+    expect(r2.changed).toBe(false);
+
+    // local write goes through repo -> outbox -> next round publishes
+    await v5db.putRow({ kind: 'tasks', id: 't2', ref: 'c1', updatedAt: clock + 120_000, data: { title: 'neu' } });
+    const r3 = await v5Round({ legacyRows: [], client, now: clock + 130_000 });
+    expect(r3.pushed).toBe(1);
+    expect(r3.changed).toBe(true);
+    expect((await fetchEvents(client)).length).toBe(4);
+  });
+
+  it('pulls a remote item and a giftwrapped shared calendar (key + member + decrypt)', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    // initial empty round creates migrated flag
+    await v5Round({ legacyRows: [], client, now: clock });
+
+    // remote plain item from same identity (second device)
+    const remote = signItem(sk, { type: 'note', id: 'n2', cal: '', body: { text: 'remote' }, createdAt: 500 });
+    const [prep] = await client.publish(remote);
+    expect(prep.ok).toBe(true);
+    const r1 = await v5Round({ legacyRows: [], client, now: clock + 1000 });
+    expect(r1.pulled).toBe(1);
+    expect(r1.applied).toBe(1);
+    const store = new NostrDB(dbName);
+    expect((await store.items.get('note:note:n2'))!.body).toEqual({ text: 'remote' });
+    await store.close();
+
+    // member B invites A to calendar c2 and writes an encrypted shared task
+    const skB = generateSecretKey();
+    const signerB = new LocalSigner(skB);
+    const pubA = await new LocalSigner(sk).getPublicKey();
+    const c2key = createCalendarKey();
+    const payload = buildSharePayload({ cal: 'c2', epoch: 1, key: c2key, role: 'write', name: 'Shared' });
+    const wraps = await wrapShareInvites({ sender: signerB, recipients: [pubA], includeSelf: false, payload, now: 900, randomizeTimestamps: false });
+    const body = { title: 'geteilt' };
+    const draft = buildItemDraft({
+      type: 'task', id: 's1', cal: 'c2', epoch: 1, body, createdAt: Math.floor(clock / 1000) + 5,
+      encryptedContent: encryptWithKey(c2key, JSON.stringify(body)),
+    });
+    const sharedEv = finalizeEvent(draft as EventTemplate, skB);
+    const reps = await client.publish(wraps[0]);
+    expect(reps[0].ok).toBe(true);
+    const [repShared] = await client.publish(sharedEv);
+    expect(repShared.ok).toBe(true);
+
+    const r2 = await v5Round({ legacyRows: [], client, now: clock + 2000 });
+    expect(r2.wraps).toBe(1);
+    expect(keyring.current('c2')!.key).toBe(c2key);
+    expect(r2.applied).toBe(1);
+    const store2 = new NostrDB(dbName);
+    expect((await store2.items.get('task:task:s1'))!.body).toEqual({ title: 'geteilt' });
+    await store2.close();
+
+    const r3 = await v5Round({ legacyRows: [], client, now: clock + 3000 });
+    expect(r3.wraps).toBe(0); // seen wrap not counted again
+  });
+});
+
+async function fetchEvents(client: RelayClient): Promise<NostrEvent[]> {
+  return client.query({ kinds: [30300, 30301, 30302, 30303, 30304, 30305, 30306] });
+}
