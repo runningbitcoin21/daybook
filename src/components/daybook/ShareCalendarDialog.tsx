@@ -1,6 +1,6 @@
 // Teilen über Einladungscode (v4): Code erzeugen, Code einlösen.
 import { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Copy, Share2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -11,6 +11,9 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/useToast';
 import * as sync from '@/lib/sync';
+import { isV5Active } from '@/lib/nostr/v5db';
+import { acceptV5Invite, createV5Invite, revokeV5Member, v5Members } from '@/lib/nostr/syncv5';
+import { v5Npub } from '@/lib/nostr/bootstrap';
 import type { Calendar } from '@/lib/types';
 
 export interface ShareContact {
@@ -35,11 +38,80 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
   const [members, setMembers] = useState<{ account: string; role: string }[]>([]);
+  const v5 = isV5Active();
+  const [v5Recipient, setV5Recipient] = useState('');
+  const [v5Role, setV5Role] = useState<'write' | 'read'>('write');
+  const [v5Link, setV5Link] = useState('');
+  const [v5MemberList, setV5MemberList] = useState<string[]>([]);
 
-  const loadMembers = () =>
+  const loadMembers = () => {
+    if (v5) {
+      void v5Members().then(setV5MemberList).catch(() => setV5MemberList([]));
+      return;
+    }
     void sync.membersOf(calendar.id).then(setMembers).catch(() => setMembers([]));
+  };
 
-  useEffect(loadMembers, [calendar.id]);
+  useEffect(loadMembers, [calendar.id, v5]);
+
+  async function makeV5() {
+    setBusy(true);
+    try {
+      const res = await createV5Invite({
+        calendarId: calendar.id, name: calendar.name,
+        recipient: v5Recipient.trim() || undefined, role: v5Role,
+      });
+      setV5Link(res.link);
+      toast({ title: 'Einladung erstellt', description: res.wraps.length ? `${res.wraps.length} Giftwrap an Relay` : 'Link teilen' });
+    } catch (err) {
+      toast({ title: 'Einladung fehlgeschlagen', description: err instanceof Error ? err.message : '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function joinV5() {
+    setBusy(true);
+    try {
+      const p = await acceptV5Invite(invite);
+      toast({ title: 'Kalender beigetreten', description: `${p.cal.slice(0, 8)}… — wird gleich geladen` });
+      setInvite('');
+      window.dispatchEvent(new Event('daybook5:ready'));
+      onOpenChange(false);
+    } catch (err) {
+      toast({ title: 'Link nicht erkannt', description: err instanceof Error ? err.message : '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeV5(member: string) {
+    setBusy(true);
+    try {
+      const r = await revokeV5Member(calendar.id, member, calendar.name);
+      toast({ title: `Zugriff entzogen · Epoch ${r.epoch}`, description: 'Neuer Key an alle übrigen verschickt' });
+      loadMembers();
+      window.dispatchEvent(new Event('daybook5:ready'));
+    } catch (err) {
+      toast({ title: 'Entziehen fehlgeschlagen', description: err instanceof Error ? err.message : '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function shareV5() {
+    if (!v5Link) return;
+    const body = `Daybook: Kalender „${calendar.name}“ teilen: ${v5Link}`;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Daybook-Kalender', text: body }); return; }
+    } catch { /* cancelled */ }
+    try {
+      await navigator.clipboard.writeText(body);
+      toast({ title: 'Link kopiert' });
+    } catch {
+      toast({ title: 'Kopieren ging nicht', description: 'Link von Hand kopieren.' });
+    }
+  }
 
   const text = () =>
     `Daybook: Kalender „${calendar.name}“ mit dir geteilt. Code: ${code} — in Daybook unter „Code einlösen“ eingeben (7 Tage gültig).`;
@@ -98,6 +170,93 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
             Code erzeugen und weitergeben — 7 Tage gültig. Wer ihn einlöst, sieht den Kalender und schreibt mit.
           </DialogDescription>
         </DialogHeader>
+        {v5 ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-muted-foreground">
+              Link + optional Giftwrap an npub. Key nur im Link-Fragment.
+            </p>
+            <div className="flex gap-2">
+              <select
+                aria-label="Rolle"
+                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                value={v5Role}
+                onChange={(e) => setV5Role(e.target.value === 'read' ? 'read' : 'write')}
+              >
+                <option value="write">schreiben</option>
+                <option value="read">lesen</option>
+              </select>
+              <input
+                aria-label="Empfänger npub"
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+                placeholder="npub… (optional, Giftwrap)"
+                value={v5Recipient}
+                onChange={(e) => setV5Recipient(e.target.value)}
+                spellCheck={false}
+              />
+            </div>
+            <Button onClick={() => void makeV5()} disabled={busy}>Einladung erzeugen</Button>
+            {v5Link ? (
+              <div className="space-y-1 rounded border border-border/60 p-2">
+                <p className="text-xs font-medium">Einladungslink</p>
+                <textarea
+                  readOnly
+                  rows={3}
+                  className="w-full break-all rounded border border-border/60 bg-background p-1 font-mono text-[10px]"
+                  value={v5Link}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <div className="flex flex-wrap gap-1">
+                  <Button size="sm" variant="outline" onClick={() => void shareV5()}>
+                    <Share2 className="size-3.5" aria-hidden="true" /> Teilen
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(v5Link);
+                      toast({ title: 'Link kopiert' });
+                    }}
+                  >
+                    <Copy className="size-3.5" aria-hidden="true" /> Kopieren
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            <div className="space-y-1 rounded border border-border/60 p-2">
+              <p className="text-xs font-medium">Mein npub</p>
+              <p className="break-all font-mono text-[10px]">{v5Npub() || '—'}</p>
+            </div>
+            <div className="space-y-1 rounded border border-border/60 p-2">
+              <p className="text-xs font-medium">Mitglieder ({v5MemberList.length})</p>
+              {v5MemberList.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">Noch keine weiteren Mitglieder bekannt.</p>
+              ) : v5MemberList.map((m) => (
+                <div key={m} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-mono">{m.slice(0, 12)}…</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-9 w-9 shrink-0 p-0"
+                    aria-label={`Zugriff für ${m.slice(0, 8)} entziehen`}
+                    onClick={() => void revokeV5(m)}
+                    disabled={busy}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+                placeholder="#i=… oder Einladungslink"
+                value={invite}
+                onChange={(e) => setInvite(e.target.value)}
+              />
+              <Button size="sm" onClick={() => void joinV5()} disabled={busy || !invite.trim()}>Beitreten</Button>
+            </div>
+          </div>
+        ) : (
         <div className="flex flex-col gap-2">
           <Button onClick={() => void make()} disabled={busy}>Code erzeugen</Button>
           {code ? <p className="rounded bg-muted p-2 text-center font-mono text-lg">{code}</p> : null}
@@ -153,6 +312,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
             <Button size="sm" onClick={() => void redeem()} disabled={busy || !invite.trim()}>Einlösen</Button>
           </div>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );

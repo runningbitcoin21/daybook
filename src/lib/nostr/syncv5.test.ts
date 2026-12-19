@@ -2,11 +2,11 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { finalizeEvent, generateSecretKey, type Event as NostrEvent, type EventTemplate, type Filter } from 'nostr-tools';
+import { finalizeEvent, generateSecretKey, nip19, type Event as NostrEvent, type EventTemplate, type Filter } from 'nostr-tools';
 import type { Row } from '@/lib/db';
 import {
-  buildItemDraft, buildSharePayload, createCalendarKey, decryptBody, encryptWithKey,
-  NostrDB, RelayClient, signItem, v5Round, wrapShareInvites,
+  acceptV5Invite, buildItemDraft, buildSharePayload, createCalendarKey, createV5Invite, decryptBody, encryptWithKey,
+  NostrDB, RelayClient, revokeV5Member, signItem, v5Members, v5Round, wrapShareInvites,
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
@@ -178,6 +178,49 @@ describe('v5 sync round (mini relay)', () => {
 
     const r3 = await v5Round({ legacyRows: [], client, now: clock + 3000 });
     expect(r3.wraps).toBe(0); // seen wrap not counted again
+  });
+
+  it('link invite backfills a shared calendar on a second device; giftwrap registers member; revoke rotates key', async () => {
+    const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientA);
+    const inv0 = await createV5Invite({ calendarId: 'c3', name: 'Reise', baseUrl: 'https://x.test' });
+    expect(inv0.link).toContain('#i=c3:0:');
+    await v5db.putRow({ kind: 'calendars', id: 'c3', ref: 'c3', updatedAt: clock, data: { name: 'Reise', color: '#fff' } });
+    await v5db.putRow({ kind: 'tasks', id: 't3', ref: 'c3', updatedAt: clock + 1000, data: { title: 'Koffer' } });
+    const ra = await v5Round({ legacyRows: [], client: clientA, now: clock + 2000 });
+    expect(ra.pushed).toBe(2);
+
+    // device B (own key, fresh v5 DB) joins via link
+    const skB = generateSecretKey();
+    const signerB = new LocalSigner(skB);
+    const pubB = await signerB.getPublicKey();
+    const krB = new CalendarKeyring();
+    const dbB = `syncv5-b-${Math.random().toString(36).slice(2)}`;
+    v5db.configureV5({ signer: signerB, keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    v5db.setV5Enabled(true);
+    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientB);
+    const joined = await acceptV5Invite(inv0.link);
+    expect(joined.cal).toBe('c3');
+    expect(krB.current('c3')!.key).toBe(inv0.payload.key);
+    const rb = await v5Round({ legacyRows: [], client: clientB, now: clock + 3000 });
+    expect(rb.applied).toBe(2);
+    const storeB = new NostrDB(dbB);
+    expect((await storeB.items.get('task:task:t3'))!.body).toMatchObject({ title: 'Koffer' });
+    await storeB.close();
+
+    // back on A: giftwrap registers B as member; revoke rotates epoch+key
+    v5db.configureV5({ signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName, now: () => clock });
+    v5db.setV5Enabled(true);
+    const invC4 = await createV5Invite({ calendarId: 'c4', name: 'C4', recipient: nip19.npubEncode(pubB), baseUrl: 'https://x.test' });
+    expect(invC4.wraps.length).toBe(2);
+    expect(await v5Members()).toContain(pubB);
+    const oldKey = keyring.current('c4')!.key;
+    const rev = await revokeV5Member('c4', pubB, 'C4');
+    expect(rev.epoch).toBe(1);
+    expect(keyring.current('c4')!.epoch).toBe(1);
+    expect(keyring.current('c4')!.key).not.toBe(oldKey);
+    expect(await v5Members()).not.toContain(pubB);
   });
 });
 

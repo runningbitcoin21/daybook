@@ -1,11 +1,11 @@
-import type { Event as NostrEvent, Filter } from 'nostr-tools';
+import { nip19, type Event as NostrEvent, type Filter } from 'nostr-tools';
 import * as v4 from '@/lib/db';
 import type { Row } from '@/lib/db';
 import { KINDS } from './kinds';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
-import { buildSharePayload, createCalendarKey, unwrapShareInvite, type SharePayload } from './sharing';
+import { buildSharePayload, createCalendarKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -32,6 +32,7 @@ const cursorKey = (pub: string) => `v5:cursor:${pub}`;
 const membersKey = (pub: string) => `v5:members:${pub}`;
 const migratedKey = (pub: string) => `v5:migrated:${pub}`;
 const seenWrapsKey = (pub: string) => `v5:wraps:${pub}`;
+const backfillKey = (pub: string) => `v5:backfill:${pub}`;
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -144,16 +145,38 @@ export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult>
   }
   if (events.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
 
+  // 5) backfill for newly joined calendars (no since, by #cal tag)
+  const backfill = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+  if (backfill.length > 0) {
+    const left: string[] = [];
+    for (const cal of backfill) {
+      try {
+        const cevs = await client.query({ kinds: ITEM_KINDS, '#cal': [cal] }, relays);
+        for (const ev of cevs) {
+          if (await rt.repo.ingestEvent(ev)) result.applied += 1;
+        }
+      } catch {
+        left.push(cal);
+      }
+    }
+    await rt.store.setMeta(backfillKey(pub), left);
+  }
+
   result.changed = result.migrated > 0 || result.pushed > 0 || result.applied > 0 || result.wraps > 0;
   return result;
 }
 
 async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string): Promise<void> {
+  const isNew = !rt.cfg.keyring.keyFor(payload.cal, payload.epoch);
   rt.cfg.keyring.add(payload);
   saveKeyring(rt.cfg.keyring);
   const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
   if (sender && !members.includes(sender)) {
     await rt.store.setMeta(membersKey(pub), [...members, sender]);
+  }
+  if (isNew) {
+    const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+    if (!bf.includes(payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, payload.cal]);
   }
 }
 
@@ -179,4 +202,104 @@ export function describeV5Round(r: V5RoundResult): string {
   if (r.applied) bits.push(`${r.applied} empfangen`);
   if (r.wraps) bits.push(`${r.wraps} Einladung`);
   return bits.length ? `v5: ${bits.join(' · ')}` : 'v5: alles aktuell';
+}
+
+
+function decodeRecipient(input: string): string {
+  const t = input.trim();
+  if (/^[0-9a-f]{64}$/i.test(t)) return t.toLowerCase();
+  try {
+    const d = nip19.decode(t);
+    if (d.type === 'npub') return d.data;
+  } catch { /* fallthrough */ }
+  throw new Error('npub oder 64-stelliger Hex-Pubkey erwartet');
+}
+
+export interface CreatedV5Invite {
+  payload: SharePayload;
+  link: string;
+  fragment: string;
+  wraps: NostrEvent[];
+  reports: RelayReport[];
+}
+
+/** Create (or reuse) the calendar key and build link + optional giftwrap for one recipient. */
+export async function createV5Invite(input: {
+  calendarId: string;
+  name?: string;
+  recipient?: string;
+  role?: ShareRole;
+  baseUrl?: string;
+}): Promise<CreatedV5Invite> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const kr = rt.cfg.keyring;
+  let cur = kr.current(input.calendarId);
+  if (!cur) {
+    kr.add(buildSharePayload({ cal: input.calendarId, epoch: 0, role: 'write', name: input.name }));
+    saveKeyring(kr);
+    cur = kr.current(input.calendarId);
+  }
+  if (!cur) throw new Error('kein Kalender-Key');
+  const role: ShareRole = input.role ?? cur.role;
+  const payload = buildSharePayload({
+    cal: input.calendarId, epoch: cur.epoch, key: cur.key, role, name: input.name,
+    createdAt: Math.floor(Date.now() / 1000),
+  });
+  const base = input.baseUrl ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  const wraps: NostrEvent[] = [];
+  const reports: RelayReport[] = [];
+  if (input.recipient?.trim()) {
+    const recipient = decodeRecipient(input.recipient);
+    const w = await wrapShareInvites({ sender: rt.cfg.signer, recipients: [recipient], payload, includeSelf: true });
+    for (const ev of w) {
+      wraps.push(ev);
+      const relays = rt.cfg.relays ?? [];
+      if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${payload.cal}:${recipient}`);
+    }
+    const pub = await rt.cfg.signer.getPublicKey();
+    const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
+    if (recipient !== pub && !members.includes(recipient)) {
+      await rt.store.setMeta(membersKey(pub), [...members, recipient]);
+    }
+    if (rt.cfg.relays && rt.cfg.relays.length > 0) {
+      const client = clientFor(rt.cfg.relays);
+      reports.push(...await client.flush(rt.outbox, rt.cfg.relays));
+    }
+  }
+  return { payload, link: inviteLink(base, payload), fragment: inviteFragment(payload), wraps, reports };
+}
+
+/** Join from a link/fragment: add key, mark calendar for backfill, next round pulls it. */
+export async function acceptV5Invite(input: string): Promise<SharePayload> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const link = parseInviteFragment(input.trim());
+  if (!link) throw new Error('Einladungslink nicht erkannt');
+  const payload: SharePayload = { v: 5, cal: link.cal, epoch: link.epoch, key: link.key, role: link.role };
+  const pub = await rt.cfg.signer.getPublicKey();
+  await addInvite(rt, pub, payload, '');
+  return payload;
+}
+
+/** Remove a member: epoch+1, fresh key, invite remaining + self; members list updated. */
+export async function revokeV5Member(calendarId: string, removePubkey: string, name?: string): Promise<{ epoch: number; key: string; wraps: number }> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const pub = await rt.cfg.signer.getPublicKey();
+  const cur = rt.cfg.keyring.current(calendarId);
+  if (!cur) throw new Error('kein Kalender-Key');
+  const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
+  const remaining = members.filter((m) => m !== removePubkey && m !== pub);
+  const rot = await rotateCalendar({
+    sender: rt.cfg.signer, cal: calendarId, epoch: cur.epoch, remaining, name, role: 'write',
+    now: Math.floor(Date.now() / 1000),
+  });
+  rt.cfg.keyring.add(rot.payload);
+  saveKeyring(rt.cfg.keyring);
+  await rt.store.setMeta(membersKey(pub), remaining);
+  const relays = rt.cfg.relays ?? [];
+  for (const ev of rot.wraps) if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${calendarId}:${rot.epoch}`);
+  if (relays.length > 0) await clientFor(relays).flush(rt.outbox, relays);
+  return { epoch: rot.epoch, key: rot.key, wraps: rot.wraps.length };
 }
