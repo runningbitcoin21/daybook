@@ -264,6 +264,10 @@ export class CalendarKeyring {
     this.byCal.get(cal)?.delete(epoch);
   }
 
+  clear(): void {
+    this.byCal.clear();
+  }
+
   /** All stored keys as share payloads (for persistence/settings export). */
   all(): SharePayload[] {
     const out: SharePayload[] = [];

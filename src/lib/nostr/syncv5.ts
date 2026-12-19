@@ -99,14 +99,36 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const pub = await rt.cfg.signer.getPublicKey();
   const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
 
-  // 1) first run on an empty v5 store: import v4 rows (once per account)
+  // 0) wraps first: a self-backup wrap means this npub already has v5 data -> restore, don't re-import v4
+  const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
+  let restored = false;
+  let newSeen = 0;
+  if (client) {
+    const preWraps = await client.query({ kinds: [1059], '#p': [pub] }, relays).catch(() => [] as NostrEvent[]);
+    for (const w of preWraps) {
+      if (seen.has(w.id)) continue;
+      try {
+        const opened = await unwrapShareInvite(w, rt.cfg.signer);
+        const isSelf = opened.sender === pub;
+        if (isSelf) restored = true;
+        await addInvite(rt, pub, opened.payload, opened.sender);
+        seen.add(w.id);
+        newSeen += 1;
+        if (!isSelf) result.wraps += 1;
+      } catch {
+        // not ours or malformed — ignore
+      }
+    }
+    if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
+  }
+
+  // 1) first run on an empty v5 store: import v4 rows (once per account, never on restore)
   const hasData = (await rt.store.count()) > 0;
   const migrated = await rt.store.getMeta<string>(migratedKey(pub));
-  if (opts.forceMigrate || (!migrated && !hasData)) {
+  if (opts.forceMigrate || (!restored && !migrated && !hasData)) {
     const legacy = opts.legacyRows ?? (await v4.allRows());
     result.migrated = await migrateLegacyIntoV5(rt, legacy, relays);
     await rt.store.setMeta(migratedKey(pub), String(opts.now ?? Date.now()));
-    // show imported rows immediately; publishing continues in the background of this round
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event('daybook5:ready'));
     }
@@ -125,27 +147,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   result.pushed = result.reports.filter((r) => r.ok).length;
   result.pending = (await rt.outbox.size?.()) ?? 0;
   if (result.pending > 0) opts.onProgress?.(`v5: ${result.pushed} gesendet · ${result.pending} offen …`);
-
-  // 3) giftwrapped share invites (no since — timestamps are fuzzed into the past)
-  const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
-  const wraps = await client.query({ kinds: [1059], '#p': [pub] });
-  let newSeen = 0;
-  for (const w of wraps) {
-    if (seen.has(w.id)) continue;
-    try {
-      const opened = await unwrapShareInvite(w, rt.cfg.signer);
-      const isSelf = opened.sender === pub;
-      await addInvite(rt, pub, opened.payload, opened.sender);
-      seen.add(w.id);
-      newSeen += 1;
-      if (!isSelf) result.wraps += 1;
-    } catch {
-      // not ours or malformed — ignore
-    }
-  }
-  if (newSeen > 0) {
-    await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
-  }
 
   // 4) pull items: own + known members (calendars we hold keys for)
   const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
@@ -381,4 +382,22 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
     await client.flush(rt.outbox, target, Date.now(), 32, 2500);
   }
   return { count: events.length, pending: await rt.outbox.size() };
+}
+
+
+/** Wipe local v5 cache/keyring and restore from relays on the next round (keeps v4 + passphrase). */
+export async function resetV5Local(): Promise<void> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  await rt.db.transaction('rw', rt.db.items, rt.db.outbox, rt.db.meta, async () => {
+    await rt.db.items.clear();
+    await rt.db.outbox.clear();
+    await rt.db.meta.clear();
+  });
+  rt.cfg.keyring.clear();
+  saveKeyring(rt.cfg.keyring);
+  resetV5RelayClient();
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event('daybook5:ready'));
+  }
 }

@@ -26,7 +26,7 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
-import { republishAllV5 } from '@/lib/nostr/syncv5';
+import { republishAllV5, resetV5Local } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
@@ -484,6 +484,22 @@ export function SettingsPane({
                 onClick={() => setV5RelaysText(DEFAULT_RELAYS.join('\n'))}
               >
                 Standard
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={!v5On}
+                onClick={() => {
+                  void resetV5Local()
+                    .then(() => {
+                      toast({ title: 'v5-Cache geleert', description: 'Jetzt „Jetzt abgleichen“ — holt Keys + Daten von den Relays' });
+                      window.dispatchEvent(new Event('daybook5:ready'));
+                    })
+                    .catch((err: Error) => toast({ title: 'Zurücksetzen fehlgeschlagen', description: err.message }));
+                }}
+              >
+                v5 neu von Relays
               </Button>
               <Button
                 variant="outline"

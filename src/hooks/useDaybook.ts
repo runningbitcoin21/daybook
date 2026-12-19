@@ -2,7 +2,7 @@
 // v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
-import { isV5Active } from '@/lib/nostr/v5db';
+import { isV5Active, isV5Enabled } from '@/lib/nostr/v5db';
 import { describeV5Round, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
@@ -185,6 +185,11 @@ export function useDaybookState(identity: Identity | null) {
       setStatus(`läuft ${new Date().toLocaleTimeString('de-DE')}`);
       sync.report('tick', { acc: identity.accountId.slice(0, 12), build: window.__daybookBuild, on: navigator.onLine });
       try {
+        if (isV5Enabled() && !isV5Active()) {
+          running.current = 0;
+          window.setTimeout(() => void tick(), 400);
+          return;
+        }
         if (isV5Active()) {
           setStatus('v5: gleiche ab …');
           const vr = await v5Round({ onProgress: (m) => setStatus(m) });
@@ -485,7 +490,7 @@ export function useDaybookState(identity: Identity | null) {
       data: { name, note: '', account: account || undefined },
     });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function renameContact(id: string, name: string) {
@@ -493,7 +498,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, name } });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function removeContact(id: string) {
@@ -502,7 +507,7 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('contacts', id, '');
     await db.deleteRow('contacts', id);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   const calendar = useMemo(() => buildCalendar([], manualEvents), [manualEvents]);
@@ -530,12 +535,12 @@ export function useDaybookState(identity: Identity | null) {
     await db.setMeta(`key:${id}`, sealed);
     await db.putRow({ kind: 'keys', id: `cal:${id}`, ref: id, updatedAt: Date.now(), data: { sealed } });
     await writeCalendarRow(id, draft.name, draft.color || nextCalendarColor(calendars));
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function updateCalendar(id: string, draft: CalendarDraftShape) {
     await writeCalendarRow(id, draft.name, draft.color, true);
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function removeCalendar(id: string, keepEvents = false) {
@@ -561,7 +566,7 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('calendars', id, id);
     await db.deleteRow('calendars', id);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   function toggleCalendarVisible(id: string) {
@@ -586,7 +591,7 @@ export function useDaybookState(identity: Identity | null) {
       data: { ...payload, logicalId: key, recid: occurrenceDate },
     });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Serie ab einem Vorkommen teilen: altes Ende dort kappen, neuer Teil ab da. */
@@ -613,7 +618,7 @@ export function useDaybookState(identity: Identity | null) {
       data: { ...payload, date: day, rule },
     });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Nur EIN Vorkommen auslassen (EXDATE an der Serie). */
@@ -625,7 +630,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!list.includes(occurrenceDate)) list.push(occurrenceDate);
     await db.putRow({ ...base, updatedAt: Date.now(), data: { ...base.data, exdates: list } });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function addEvent(payload: Record<string, unknown>) {
@@ -633,7 +638,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!calendarId) return;
     await db.putRow({ kind: 'events', id: crypto.randomUUID(), ref: calendarId, updatedAt: Date.now(), data: payload });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function updateEvent(id: string, payload: Record<string, unknown>) {
@@ -641,7 +646,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     await db.putRow({ ...row, ref: String(payload.calendarId ?? row.ref), updatedAt: Date.now(), data: payload });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Alle Termine eines Kalenders löschen, Kalender bleibt. */
@@ -653,7 +658,7 @@ export function useDaybookState(identity: Identity | null) {
     }
     setLastDeleted(null);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function removeEvent(id: string) {
@@ -667,7 +672,7 @@ export function useDaybookState(identity: Identity | null) {
     await refresh();
     // Sofort senden: sonst erfährt die Gegenseite es erst beim nächsten Takt
     // (oder nie, wenn die App vorher geschlossen wird).
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function overrideEvent(occurrence: CalEvent, patch: Partial<CalEvent>) {
@@ -683,7 +688,7 @@ export function useDaybookState(identity: Identity | null) {
     };
     await db.putRow({ ...row, ref: patch.calendarId ?? row.ref, updatedAt: Date.now(), data });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function removeImportedEvent(event: CalEvent) {
@@ -723,7 +728,7 @@ export function useDaybookState(identity: Identity | null) {
       },
     });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
     return id;
   }
 
@@ -747,7 +752,7 @@ export function useDaybookState(identity: Identity | null) {
     const ref = patch.calendarId !== undefined ? (patch.calendarId || '') : row.ref;
     await db.putRow({ ...row, ref, updatedAt: Date.now(), data: next });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Notiz in einen Kalender verschieben oder wieder privat machen.
@@ -773,7 +778,7 @@ export function useDaybookState(identity: Identity | null) {
         },
       });
       await refresh();
-      if (identity) void sync.round(identity);
+      if (identity && !isV5Enabled()) void sync.round(identity);
       return id;
     }
     const data = row.data as {
@@ -798,7 +803,7 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('notes', id, oldRef);
     await db.deleteRow('notes', id);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
     return newId;
   }
 
@@ -830,7 +835,7 @@ export function useDaybookState(identity: Identity | null) {
       });
     }
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Tag überall löschen: aus allen Tag-Listen und als #tag im Text entfernen. */
@@ -857,7 +862,7 @@ export function useDaybookState(identity: Identity | null) {
       });
     }
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function removeNote(idOrNote: string | Note) {
@@ -894,7 +899,7 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('notes', id, row?.ref ?? '');
     await db.deleteRow('notes', id);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Notiz aus dem Papierkorb zurückholen (als neue Zeile mit neuem id). */
@@ -927,7 +932,7 @@ export function useDaybookState(identity: Identity | null) {
     if (!row) return;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, pinned: !row.data.pinned } });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Checkbox im Notiztext (n-te) umschalten. */
@@ -939,7 +944,7 @@ export function useDaybookState(identity: Identity | null) {
     if (next === body) return;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, body: next } });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function addTask(draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; recurrence?: Recurrence; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null; tags?: string[] }) {
@@ -953,7 +958,7 @@ export function useDaybookState(identity: Identity | null) {
     });
     void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function updateTask(id: string, draft: { title: string; notes?: string; due: string | null; dueTime?: string | null; high?: boolean; assignee?: string | null; assigneeName?: string | null; calendarId?: string | null; tags?: string[] }) {
@@ -976,7 +981,7 @@ export function useDaybookState(identity: Identity | null) {
       void setReminderFor(id, draft.due, draft.dueTime ?? null, draft.title);
     }
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function removeTask(id: string | Task) {
@@ -1048,7 +1053,7 @@ export function useDaybookState(identity: Identity | null) {
       });
     }
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function moveTask(id: string, bucket: 'today' | 'tomorrow' | 'someday') {
@@ -1057,7 +1062,7 @@ export function useDaybookState(identity: Identity | null) {
     const due = bucket === 'today' ? todayISO() : bucket === 'tomorrow' ? addDaysIso(todayISO(), 1) : null;
     await db.putRow({ ...row, updatedAt: Date.now(), data: { ...row.data, due } });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function setSubtasks(id: string, subtasks: Subtask[]) {
@@ -1084,7 +1089,7 @@ export function useDaybookState(identity: Identity | null) {
         }
       }
       await refresh();
-      if (identity) void sync.round(identity);
+      if (identity && !isV5Enabled()) void sync.round(identity);
     });
     await reorderChain.current;
   }
@@ -1156,7 +1161,7 @@ export function useDaybookState(identity: Identity | null) {
     };
     await db.putRow({ kind: 'habits', id, ref, updatedAt: now, data });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function addHabit(draft: HabitDraft): Promise<string> {
@@ -1228,7 +1233,7 @@ export function useDaybookState(identity: Identity | null) {
       await db.deleteRow('habits', id);
       await syncMetricGoal(newId);
       await refresh();
-      if (identity) void sync.round(identity);
+      if (identity && !isV5Enabled()) void sync.round(identity);
       return;
     }
     await putHabit(id, merged, row);
@@ -1239,7 +1244,7 @@ export function useDaybookState(identity: Identity | null) {
       for (const lg of (await db.allRows('habitLogs')).filter((r) => String(r.data.habitId ?? '') === id)) {
         await db.putRow({ ...lg, ref: newRef, updatedAt: Date.now() });
       }
-      if (identity) void sync.round(identity);
+      if (identity && !isV5Enabled()) void sync.round(identity);
     }
   }
 
@@ -1257,7 +1262,7 @@ export function useDaybookState(identity: Identity | null) {
       await db.deleteRow('goals', gr.id);
     }
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   /** Tageswert setzen (null = Eintrag entfernen; -1 Skip; -2 Rückfall). */
@@ -1423,7 +1428,7 @@ export function useDaybookState(identity: Identity | null) {
       }
     }
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
     return { habits: createdHabits, entries: addedEntries, goals: createdGoals, removed: removedAuto };
   }
 
@@ -1453,7 +1458,7 @@ export function useDaybookState(identity: Identity | null) {
     const rowRef = keepRow && existing ? existing.ref : ref;
     await db.putRow({ kind: 'goals', id, ref: rowRef, updatedAt: now, data });
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   async function addGoal(draft: GoalDraft): Promise<string> {
@@ -1489,7 +1494,7 @@ export function useDaybookState(identity: Identity | null) {
       await sync.queueTombstone('goals', id, oldRef);
       await db.deleteRow('goals', id);
       await refresh();
-      if (identity) void sync.round(identity);
+      if (identity && !isV5Enabled()) void sync.round(identity);
       return;
     }
     await putGoal(id, merged, row);
@@ -1501,7 +1506,7 @@ export function useDaybookState(identity: Identity | null) {
     await sync.queueTombstone('goals', id, row.ref);
     await db.deleteRow('goals', id);
     await refresh();
-    if (identity) void sync.round(identity);
+    if (identity && !isV5Enabled()) void sync.round(identity);
   }
 
   return {
