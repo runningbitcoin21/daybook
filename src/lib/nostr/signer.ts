@@ -1,0 +1,185 @@
+import {
+  finalizeEvent, generateSecretKey, getPublicKey, nip44, type Event, type EventTemplate,
+} from 'nostr-tools';
+import { BunkerSigner, parseBunkerInput, type BunkerPointer } from 'nostr-tools/nip46';
+import * as nip49 from 'nostr-tools/nip49';
+import { SimplePool } from 'nostr-tools';
+import { deriveIdentity, exportMaster } from '@/lib/crypto';
+
+/** One interface for all signers: local, Amber (NIP-55), Bunker (NIP-46), browser extension (NIP-07). */
+export interface NostrSigner {
+  readonly kind: 'local' | 'amber' | 'bunker' | 'nip07';
+  getPublicKey(): Promise<string>;
+  signEvent(template: EventTemplate): Promise<Event>;
+  nip44Encrypt(pubkey: string, plaintext: string): Promise<string>;
+  nip44Decrypt(pubkey: string, ciphertext: string): Promise<string>;
+  close?(): Promise<void>;
+}
+
+export class LocalSigner implements NostrSigner {
+  readonly kind = 'local' as const;
+  private readonly sk: Uint8Array;
+  private cached?: string;
+
+  constructor(secretKey: Uint8Array) {
+    if (secretKey.length !== 32) throw new Error('secret key must be 32 bytes');
+    this.sk = secretKey;
+  }
+
+  async getPublicKey(): Promise<string> {
+    this.cached ??= getPublicKey(this.sk);
+    return this.cached;
+  }
+
+  async signEvent(template: EventTemplate): Promise<Event> {
+    return finalizeEvent(template, this.sk);
+  }
+
+  async nip44Encrypt(pubkey: string, plaintext: string): Promise<string> {
+    const key = nip44.v2.utils.getConversationKey(this.sk, pubkey);
+    return nip44.v2.encrypt(plaintext, key);
+  }
+
+  async nip44Decrypt(pubkey: string, ciphertext: string): Promise<string> {
+    const key = nip44.v2.utils.getConversationKey(this.sk, pubkey);
+    return nip44.v2.decrypt(ciphertext, key);
+  }
+
+  /** Raw key — only for NIP-49 export/import; never log it. */
+  exportSecret(): Uint8Array {
+    return this.sk;
+  }
+}
+
+/** Browser extension signer (NIP-07 / window.nostr). */
+export interface Nip07Provider {
+  getPublicKey(): Promise<string>;
+  signEvent(event: EventTemplate): Promise<Event>;
+  nip44?: {
+    encrypt(pubkey: string, plaintext: string): Promise<string>;
+    decrypt(pubkey: string, ciphertext: string): Promise<string>;
+  };
+}
+
+export class Nip07Signer implements NostrSigner {
+  readonly kind = 'nip07' as const;
+  constructor(private readonly provider: Nip07Provider) {}
+
+  getPublicKey(): Promise<string> {
+    return this.provider.getPublicKey();
+  }
+
+  signEvent(template: EventTemplate): Promise<Event> {
+    return this.provider.signEvent(template);
+  }
+
+  async nip44Encrypt(pubkey: string, plaintext: string): Promise<string> {
+    if (!this.provider.nip44) throw new Error('extension has no NIP-44 support');
+    return this.provider.nip44.encrypt(pubkey, plaintext);
+  }
+
+  async nip44Decrypt(pubkey: string, ciphertext: string): Promise<string> {
+    if (!this.provider.nip44) throw new Error('extension has no NIP-44 support');
+    return this.provider.nip44.decrypt(pubkey, ciphertext);
+  }
+}
+
+/** Android NIP-55 bridge (Amber). Native side returns JSON strings. */
+export interface Nip55Bridge {
+  getPublicKey(permissions?: unknown): Promise<string>;
+  signEvent(eventJson: string, currentUser?: string): Promise<string>;
+  nip44Encrypt(pubkey: string, plaintext: string, currentUser?: string): Promise<string>;
+  nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string): Promise<string>;
+}
+
+export class AmberSigner implements NostrSigner {
+  readonly kind = 'amber' as const;
+  constructor(private readonly bridge: Nip55Bridge, private readonly pubkey?: string) {}
+
+  async getPublicKey(): Promise<string> {
+    if (this.pubkey) return this.pubkey;
+    return this.bridge.getPublicKey();
+  }
+
+  async signEvent(template: EventTemplate): Promise<Event> {
+    const json = await this.bridge.signEvent(JSON.stringify(template), this.pubkey);
+    const ev = JSON.parse(json) as Event;
+    if (!ev || typeof ev.id !== 'string' || typeof ev.sig !== 'string') throw new Error('Amber returned no signed event');
+    return ev;
+  }
+
+  nip44Encrypt(pubkey: string, plaintext: string): Promise<string> {
+    return this.bridge.nip44Encrypt(pubkey, plaintext, this.pubkey);
+  }
+
+  nip44Decrypt(pubkey: string, ciphertext: string): Promise<string> {
+    return this.bridge.nip44Decrypt(pubkey, ciphertext, this.pubkey);
+  }
+}
+
+/** NIP-46 remote signer. Keeps the client key on this device. */
+export class BunkerNostrSigner implements NostrSigner {
+  readonly kind = 'bunker' as const;
+  constructor(private readonly inner: BunkerSigner) {}
+  getPublicKey() { return this.inner.getPublicKey(); }
+  async signEvent(t: EventTemplate) { return (await this.inner.signEvent(t)) as Event; }
+  nip44Encrypt(pub: string, text: string) { return this.inner.nip44Encrypt(pub, text); }
+  nip44Decrypt(pub: string, text: string) { return this.inner.nip44Decrypt(pub, text); }
+  close() { return this.inner.close(); }
+}
+
+export interface ConnectBunkerOptions {
+  clientSecretKey?: Uint8Array;
+  onAuth?: (url: string) => void;
+  pool?: SimplePool;
+}
+
+export async function connectBunker(bunkerUrl: string, opts: ConnectBunkerOptions = {}): Promise<BunkerNostrSigner> {
+  const bp: BunkerPointer | null = await parseBunkerInput(bunkerUrl.trim());
+  if (!bp) throw new Error('invalid bunker URL');
+  const sk = opts.clientSecretKey ?? generateSecretKey();
+  const inner = BunkerSigner.fromBunker(sk, bp, { pool: opts.pool ?? new SimplePool(), onauth: opts.onAuth });
+  await inner.getPublicKey(); // handshake (may prompt in signer)
+  return new BunkerNostrSigner(inner);
+}
+
+// ——— NIP-49 (ncryptsec) ———
+
+export function encryptNsec(secretKey: Uint8Array, password: string, logn = 16): string {
+  return nip49.encrypt(secretKey, password, logn);
+}
+
+export function decryptNsec(ncryptsec: string, password: string): LocalSigner {
+  return new LocalSigner(nip49.decrypt(ncryptsec.trim(), password));
+}
+
+// ——— v4 passphrase migration ———
+
+const fromB64 = (b64: string): Uint8Array => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const toHex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Deterministic secp256k1 key from the v4 passphrase so "same passphrase = same account"
+ * keeps working after migration. The v4 master key (PBKDF2, fixed salt) is hashed with a
+ * domain separator and reduced into the curve order.
+ */
+export async function deriveLegacyNostrKey(passphrase: string): Promise<LocalSigner> {
+  const id = await deriveIdentity(passphrase);
+  const masterB64 = await exportMaster(id);
+  const raw = fromB64(masterB64);
+  for (let i = 0; i < 32; i += 1) {
+    const input = new TextEncoder().encode(`daybook-v4-nostr:${toHex(raw)}:${i}`);
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
+    try {
+      getPublicKey(h); // rejects zero/out-of-range scalars (2^-128 chance)
+      return new LocalSigner(h);
+    } catch {
+      // try next counter deterministically
+    }
+  }
+  throw new Error('could not derive key');
+}
+
+export function newLocalSigner(): LocalSigner {
+  return new LocalSigner(generateSecretKey());
+}
