@@ -157,7 +157,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     authors,
     ...(since ? { since: Math.max(0, since - 300) } : {}),
   };
-  const events: NostrEvent[] = await client.query(filter, relays).catch(() => [] as NostrEvent[]);
+  const events: NostrEvent[] = await client.queryAll(filter, relays).catch(() => [] as NostrEvent[]);
   result.pulled = events.length;
   if (events.length > 0) result.applied += await rt.repo.ingestEvents(events);
   if (events.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
@@ -168,7 +168,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const left: string[] = [];
     for (const cal of backfill) {
       try {
-        const cevs = await client.query({ kinds: ITEM_KINDS, '#cal': [cal] }, relays);
+        const cevs = await client.queryAll({ kinds: ITEM_KINDS, '#cal': [cal] }, relays);
         if (cevs.length > 0) result.applied += await rt.repo.ingestEvents(cevs);
       } catch {
         left.push(cal);

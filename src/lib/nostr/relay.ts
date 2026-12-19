@@ -92,6 +92,27 @@ export class RelayClient {
     return [...seen.values()];
   }
 
+  /** Query with pagination for relays that cap each REQ (e.g. Primal 500): walks `until` backwards. */
+  async queryAll(filter: Filter, relays: string[] = this.relays, pageLimit = 500, maxPages = 20): Promise<NostrEvent[]> {
+    const seen = new Map<string, NostrEvent>();
+    let until = filter.until;
+    for (let page = 0; page < maxPages; page += 1) {
+      const pageFilter: Filter = { ...filter, limit: pageLimit, ...(until != null ? { until } : {}) };
+      const evs = await this.query(pageFilter, relays);
+      let added = 0;
+      let minTs = until ?? Number.MAX_SAFE_INTEGER;
+      for (const ev of evs) {
+        if (!seen.has(ev.id)) { seen.set(ev.id, ev); added += 1; }
+        if (ev.created_at < minTs) minTs = ev.created_at;
+      }
+      if (evs.length === 0 || added === 0) break;
+      if (evs.length < pageLimit) break;
+      if (until != null && minTs >= until) break;
+      until = minTs - 1;
+    }
+    return [...seen.values()];
+  }
+
   /** Flush due events (bounded batch) with worker pool; results applied in one tx if supported. */
   async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now(), concurrency = 16, maxJobs = 96, onProgress?: (ok: number, done: number, total: number) => void): Promise<RelayReport[]> {
     const jobs: { relay: string; ev: NostrEvent }[] = [];
