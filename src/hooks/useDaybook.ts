@@ -1,7 +1,7 @@
 // Datenschicht für die Oberfläche: liest/schreibt den verschlüsselten
 // v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as db from '@/lib/db';
+import * as db from '@/lib/nostr/v5db';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';

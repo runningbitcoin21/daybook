@@ -109,7 +109,7 @@ export async function migrateV4Rows(rows: Row[], opts: MigrateV4Options): Promis
         // account joins the id so two people can track the same shared habit
         const id = account ? `${habitId}:${account}` : habitId;
         await emit('habitLog', id, iso, row.ref || '', {
-          habitId, account, value, month, updatedAt: row.updatedAt,
+          habitId, account, value, month, logId: row.id, updatedAt: row.updatedAt,
         }, row.updatedAt);
       }
       continue;

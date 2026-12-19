@@ -65,7 +65,8 @@ export class ItemRepo {
     const k = this.keyFor(cal);
     if (cal && k?.role === 'read') throw new Error('calendar is read-only');
     const prev = await this.opts.store.get(input.type, input.id, input.iso);
-    const createdAt = input.createdAt ?? nextCreatedAt(prev?.createdAt, Math.floor(this.now() / 1000));
+    const base = input.createdAt ?? Math.floor(this.now() / 1000);
+    const createdAt = nextCreatedAt(prev?.createdAt, base);
     const deleted = input.body === null;
     const draft = buildItemDraft({
       type: input.type, id: input.id, iso: input.iso, cal,
