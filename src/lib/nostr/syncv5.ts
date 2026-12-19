@@ -100,6 +100,10 @@ export async function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult>
     const legacy = opts.legacyRows ?? (await v4.allRows());
     result.migrated = await migrateLegacyIntoV5(rt, legacy, relays);
     await rt.store.setMeta(migratedKey(pub), String(opts.now ?? Date.now()));
+    // show imported rows immediately; publishing continues in the background of this round
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('daybook5:ready'));
+    }
   }
 
   if (!client) {

@@ -91,17 +91,23 @@ export class RelayClient {
   }
 
   /** Flush due events for one relay (or all) through an outbox; returns reports. */
-  async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now()): Promise<RelayReport[]> {
-    const reports: RelayReport[] = [];
+  async flush(outbox: OutboxLike, relays: string[] = this.relays, now = Date.now(), concurrency = 16): Promise<RelayReport[]> {
+    const jobs: { relay: string; ev: NostrEvent }[] = [];
     for (const relay of relays) {
-      const events = await outbox.due(relay, now);
-      for (const ev of events) {
-        const [rep] = await this.publish(ev, [relay]);
-        reports.push(rep);
-        if (rep.ok) await outbox.ack(ev.id, relay);
-        else await outbox.fail(ev.id, relay, now);
-      }
+      for (const ev of await outbox.due(relay, now)) jobs.push({ relay, ev });
     }
+    const reports: RelayReport[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) {
+        const job = jobs[next++] as { relay: string; ev: NostrEvent };
+        const [rep] = await this.publish(job.ev, [job.relay]);
+        reports.push(rep);
+        if (rep.ok) await outbox.ack(job.ev.id, job.relay);
+        else await outbox.fail(job.ev.id, job.relay, now);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
     return reports;
   }
 

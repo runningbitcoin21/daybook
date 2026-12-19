@@ -156,11 +156,18 @@ export function SettingsPane({
   const [cat, setCat] = useState<CatId | null>(null);
   const [v5On, setV5On] = useState(() => isV5Enabled());
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
-  const [v5Npub] = useState(() => currentV5Npub());
+  const [v5Npub, setV5Npub] = useState(() => currentV5Npub());
 
   const refreshDevices = () => {
     void listDevices().then(setDevices).catch(() => setDevices([]));
   };
+
+  useEffect(() => {
+    const syncNpub = () => setV5Npub(currentV5Npub());
+    syncNpub();
+    window.addEventListener('daybook5:ready', syncNpub);
+    return () => window.removeEventListener('daybook5:ready', syncNpub);
+  }, []);
 
   useEffect(() => {
     refreshDevices();
