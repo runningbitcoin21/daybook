@@ -104,7 +104,7 @@ describe('v5 sync round (mini relay)', () => {
     clients.push(client);
     const r1 = await v5Round({ legacyRows: legacy, client, now: clock });
     expect(r1.migrated).toBe(3);
-    expect(r1.pushed).toBe(3);
+    expect(r1.pushed).toBe(4); // 3 items + self key wrap
     expect(r1.changed).toBe(true);
     expect(keyring.current('c1')).not.toBeNull();
     expect(memStore.get('daybook5:keyring')).toContain('c1');
@@ -180,6 +180,34 @@ describe('v5 sync round (mini relay)', () => {
     expect(r3.wraps).toBe(0); // seen wrap not counted again
   });
 
+  it('self-wrap restores calendar keys on a fresh second device (same npub)', async () => {
+    const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientA);
+    const rows: Row[] = [
+      { kind: 'calendars', id: 'c1', ref: '', updatedAt: clock, data: { name: 'Familie', color: '#8be9c1' } },
+      { kind: 'tasks', id: 't1', ref: 'c1', updatedAt: clock + 1000, data: { title: 'Müll' } },
+    ];
+    const ra = await v5Round({ legacyRows: rows, client: clientA, now: clock + 2000 });
+    expect(ra.migrated).toBe(2);
+    const wraps = await clientA.query({ kinds: [1059], '#p': [await new LocalSigner(sk).getPublicKey()] });
+    expect(wraps.length).toBeGreaterThanOrEqual(1);
+
+    // fresh device, same passphrase/npub, empty keyring
+    const krB = new CalendarKeyring();
+    const dbB = `syncv5-restore-${Math.random().toString(36).slice(2)}`;
+    v5db.configureV5({ signer: new LocalSigner(sk), keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    v5db.setV5Enabled(true);
+    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientB);
+    const rb = await v5Round({ legacyRows: [], client: clientB, now: clock + 3000 });
+    expect(rb.wraps).toBe(0); // self-backup wraps don't count as invitations
+    expect(krB.current('c1')).not.toBeNull();
+    expect(await v5Members()).toEqual([]); // self never becomes a member
+    const storeB = new NostrDB(dbB);
+    expect((await storeB.items.get('task:task:t1'))!.body).toMatchObject({ title: 'Müll' });
+    await storeB.close();
+  });
+
   it('link invite backfills a shared calendar on a second device; giftwrap registers member; revoke rotates key', async () => {
     const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(clientA);
@@ -188,7 +216,7 @@ describe('v5 sync round (mini relay)', () => {
     await v5db.putRow({ kind: 'calendars', id: 'c3', ref: 'c3', updatedAt: clock, data: { name: 'Reise', color: '#fff' } });
     await v5db.putRow({ kind: 'tasks', id: 't3', ref: 'c3', updatedAt: clock + 1000, data: { title: 'Koffer' } });
     const ra = await v5Round({ legacyRows: [], client: clientA, now: clock + 2000 });
-    expect(ra.pushed).toBe(2);
+    expect(ra.pushed).toBe(3); // 2 items + self key wrap
 
     // device B (own key, fresh v5 DB) joins via link
     const skB = generateSecretKey();

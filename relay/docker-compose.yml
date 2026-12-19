@@ -1,0 +1,24 @@
+services:
+  relay:
+    image: ghcr.io/hoytech/strfry:latest
+    container_name: daybook-relay
+    restart: unless-stopped
+    command: ["/app/strfry", "relay"]
+    working_dir: /app
+    volumes:
+      - ./strfry.conf:/app/strfry.conf:ro
+      - strfry-data:/app/strfry-db
+    ports:
+      - "127.0.0.1:7777:7777"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.daybook-relay.rule=Host(`relay.daybook.srv1804058.hstgr.cloud`)"
+      - "traefik.http.routers.daybook-relay.entrypoints=websecure"
+      - "traefik.http.routers.daybook-relay.tls.certresolver=letsencrypt"
+      - "traefik.http.services.daybook-relay.loadbalancer.server.port=7777"
+    # If Traefik runs in a container and cannot reach the bridge IP, add:
+    # networks: [traefik]
+    # and declare the external network below.
+
+volumes:
+  strfry-data:

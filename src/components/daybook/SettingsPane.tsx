@@ -26,6 +26,7 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
+import { republishAllV5 } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
@@ -483,6 +484,23 @@ export function SettingsPane({
                 onClick={() => setV5RelaysText(DEFAULT_RELAYS.join('\n'))}
               >
                 Standard
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={!v5On}
+                onClick={() => {
+                  toast({ title: 'Lade alles zu den Relays hoch …' });
+                  void republishAllV5()
+                    .then((r) => {
+                      toast({ title: `${r.count} Events neu angeboten`, description: r.pending ? `${r.pending} noch offen` : 'Relays aktuell' });
+                      window.dispatchEvent(new Event('daybook5:ready'));
+                    })
+                    .catch((err: Error) => toast({ title: 'Hochladen fehlgeschlagen', description: err.message }));
+                }}
+              >
+                Alles zu Relays hochladen
               </Button>
             </div>
             <p className="text-[11px] leading-snug text-muted-foreground">

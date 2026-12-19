@@ -1,11 +1,12 @@
-import { nip19, type Event as NostrEvent, type Filter } from 'nostr-tools';
+import { nip19, type Event as NostrEvent, type EventTemplate, type Filter } from 'nostr-tools';
 import * as v4 from '@/lib/db';
 import type { Row } from '@/lib/db';
 import { KINDS } from './kinds';
+import { buildItemDraft } from './codec';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
-import { buildSharePayload, createCalendarKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
+import { buildSharePayload, createCalendarKey, encryptWithKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -37,6 +38,7 @@ const membersKey = (pub: string) => `v5:members:${pub}`;
 const migratedKey = (pub: string) => `v5:migrated:${pub}`;
 const seenWrapsKey = (pub: string) => `v5:wraps:${pub}`;
 const backfillKey = (pub: string) => `v5:backfill:${pub}`;
+const selfWrappedKey = (pub: string) => `v5:selfwrapped:${pub}`;
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -116,7 +118,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     return result;
   }
 
-  // 2) push outbox (bounded batch; drop relays no longer configured)
+  // 2) push outbox (self-backup missing keys first, then bounded batch)
+  await ensureSelfWraps(rt, pub, relays);
   await rt.outbox.prune(relays);
   result.reports = await client.flush(rt.outbox, relays, opts.now, 32, opts.maxFlush ?? 2500, (ok, done, total) => opts.onProgress?.(`v5: ${ok}/${total} gesendet …`));
   result.pushed = result.reports.filter((r) => r.ok).length;
@@ -126,18 +129,21 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 3) giftwrapped share invites (no since — timestamps are fuzzed into the past)
   const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
   const wraps = await client.query({ kinds: [1059], '#p': [pub] });
+  let newSeen = 0;
   for (const w of wraps) {
     if (seen.has(w.id)) continue;
     try {
       const opened = await unwrapShareInvite(w, rt.cfg.signer);
+      const isSelf = opened.sender === pub;
       await addInvite(rt, pub, opened.payload, opened.sender);
       seen.add(w.id);
-      result.wraps += 1;
+      newSeen += 1;
+      if (!isSelf) result.wraps += 1;
     } catch {
       // not ours or malformed — ignore
     }
   }
-  if (result.wraps > 0) {
+  if (newSeen > 0) {
     await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
   }
 
@@ -187,14 +193,37 @@ async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: str
   const isNew = !rt.cfg.keyring.keyFor(payload.cal, payload.epoch);
   rt.cfg.keyring.add(payload);
   saveKeyring(rt.cfg.keyring);
-  const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
-  if (sender && !members.includes(sender)) {
-    await rt.store.setMeta(membersKey(pub), [...members, sender]);
+  if (sender === pub) {
+    // own key restored from self-backup — mark as wrapped, never a member
+    const done = (await rt.store.getMeta<string[]>(selfWrappedKey(pub))) ?? [];
+    const id = `${payload.cal}:${payload.epoch}`;
+    if (!done.includes(id)) await rt.store.setMeta(selfWrappedKey(pub), [...done, id]);
+  } else if (sender) {
+    const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
+    if (!members.includes(sender)) await rt.store.setMeta(membersKey(pub), [...members, sender]);
   }
   if (isNew) {
     const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
     if (!bf.includes(payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, payload.cal]);
   }
+}
+
+/** Self-backup: wrap every known calendar key to our own npub once (new device restore). */
+async function ensureSelfWraps(rt: Rt, pub: string, relays: string[]): Promise<number> {
+  if (relays.length === 0) return 0;
+  const done = new Set((await rt.store.getMeta<string[]>(selfWrappedKey(pub))) ?? []);
+  let added = 0;
+  for (const p of rt.cfg.keyring.all()) {
+    const id = `${p.cal}:${p.epoch}`;
+    if (done.has(id)) continue;
+    const payload = buildSharePayload({ cal: p.cal, epoch: p.epoch, key: p.key, role: p.role, createdAt: Math.floor(Date.now() / 1000) });
+    const wraps = await wrapShareInvites({ sender: rt.cfg.signer, recipients: [pub], payload });
+    for (const w of wraps) await rt.outbox.enqueue(w, relays, `self:${id}`);
+    done.add(id);
+    added += 1;
+  }
+  if (added > 0) await rt.store.setMeta(selfWrappedKey(pub), [...done]);
+  return added;
 }
 
 /** Manual/joint join via link data (no giftwrap needed). */
@@ -320,4 +349,36 @@ export async function revokeV5Member(calendarId: string, removePubkey: string, n
   for (const ev of rot.wraps) if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${calendarId}:${rot.epoch}`);
   if (relays.length > 0) await clientFor(relays).flush(rt.outbox, relays);
   return { epoch: rot.epoch, key: rot.key, wraps: rot.wraps.length };
+}
+
+
+/** Re-create and enqueue every live item (e.g. after adding a new relay). */
+export async function republishAllV5(relays?: string[]): Promise<{ count: number; pending: number }> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const target = relays ?? rt.cfg.relays ?? [];
+  const events: NostrEvent[] = [];
+  const queue: { event: NostrEvent; relays: string[]; address: string }[] = [];
+  const rows = await rt.store.live();
+  for (const row of rows) {
+    const body = row.body ?? rt.repo.read(row);
+    if (!body) continue;
+    const key = rt.repo.keyFor(row.cal, row.epoch);
+    const draft = buildItemDraft({
+      type: row.type, id: row.id, iso: row.iso, cal: row.cal,
+      body, epoch: row.epoch, createdAt: row.createdAt + 1,
+      encryptedContent: key ? encryptWithKey(key.key, JSON.stringify(body)) : undefined,
+    });
+    const event = await rt.cfg.signer.signEvent(draft as EventTemplate);
+    events.push(event);
+    if (target.length > 0) queue.push({ event, relays: target, address: row.d });
+  }
+  await rt.repo.ingestEvents(events);
+  await rt.outbox.enqueueMany(queue);
+  await rt.outbox.prune(target);
+  if (target.length > 0) {
+    const client = clientFor(target);
+    await client.flush(rt.outbox, target, Date.now(), 32, 2500);
+  }
+  return { count: events.length, pending: await rt.outbox.size() };
 }
