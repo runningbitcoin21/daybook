@@ -228,11 +228,9 @@ export async function deleteRow(kind: Kind, id: string): Promise<void> {
 export async function clearAll(): Promise<void> {
   if (!isV5Active()) return v4.clearAll();
   const h = getHandle();
-  await h.db.transaction('rw', h.db.items, h.db.outbox, h.db.meta, async () => {
-    await h.db.items.clear();
-    await h.db.outbox.clear();
-    await h.db.meta.clear();
-  });
+  await h.db.items.clear();
+  await h.db.outbox.clear();
+  await h.db.meta.clear();
   await v4.clearAll();
 }
 

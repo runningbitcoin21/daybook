@@ -389,11 +389,9 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
 export async function resetV5Local(): Promise<void> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
-  await rt.db.transaction('rw', rt.db.items, rt.db.outbox, rt.db.meta, async () => {
-    await rt.db.items.clear();
-    await rt.db.outbox.clear();
-    await rt.db.meta.clear();
-  });
+  await rt.db.items.clear();
+  await rt.db.outbox.clear();
+  await rt.db.meta.clear();
   rt.cfg.keyring.clear();
   saveKeyring(rt.cfg.keyring);
   resetV5RelayClient();
