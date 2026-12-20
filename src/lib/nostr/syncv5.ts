@@ -455,6 +455,15 @@ export async function createV5Invite(input: {
     cal: input.calendarId, epoch: cur.epoch, key: cur.key, role, name: input.name,
     createdAt: Math.floor(Date.now() / 1000),
   });
+  // shared calendars get a distinct label so a local calendar named "Familie"
+  // never gets confused with the actually shared one
+  try {
+    const row = await rt.store.get('calendar', input.calendarId);
+    const body = row ? (row.body ?? rt.repo.read(row)) : null;
+    if (body && typeof body.name === 'string' && !/· geteilt$/i.test(body.name)) {
+      await rt.repo.put({ type: 'calendar', id: input.calendarId, cal: input.calendarId, body: { ...body, name: `${body.name} · geteilt` } });
+    }
+  } catch { /* label is optional */ }
   const base = input.baseUrl ?? (typeof window !== 'undefined' ? window.location.origin : '');
   const wraps: NostrEvent[] = [];
   const reports: RelayReport[] = [];
