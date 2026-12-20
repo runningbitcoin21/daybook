@@ -1,12 +1,14 @@
 // Anmeldung und Hülle: die eigentliche Oberfläche liegt in pages/Index.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } from '@/lib/crypto';
 import * as db from '@/lib/db';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
 import { bootstrapV5, teardownV5 } from '@/lib/nostr/bootstrap';
-import { isV5Enabled } from '@/lib/nostr/v5db';
+import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
+import { acceptV5Invite } from '@/lib/nostr/syncv5';
+import { parseInviteFragment } from '@/lib/nostr/sharing';
 import { useDaybookState } from '@/hooks/useDaybook';
 import Index from '@/pages/Index';
 import { Button } from '@/components/ui/button';
@@ -45,6 +47,12 @@ export default function App() {
   const daybook = useDaybookState(identity);
 
   useEffect(() => {
+    // Invite link (#i=…): v5 on automatically, then auto-join after login/bootstrap.
+    if (window.location.hash.startsWith('#i=') && parseInviteFragment(window.location.hash) && !isV5Enabled()) {
+      setV5Enabled(true);
+      window.location.reload();
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     if (params.get('reset') === '1' || window.location.search.includes('frisch=')) {
       localStorage.removeItem('daybook4:token');
@@ -113,6 +121,28 @@ export default function App() {
     return () => { alive = false; };
   }, [identity]);
 
+  // Opening an invite link (#i=cal:epoch:key:role): join automatically once v5 is ready.
+  const joiningRef = useRef(false);
+  useEffect(() => {
+    if (!identity || !window.location.hash.startsWith('#i=')) return;
+    const tryJoin = () => {
+      if (joiningRef.current || !isV5Active()) return;
+      joiningRef.current = true;
+      void acceptV5Invite(window.location.hash)
+        .then(() => {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          window.dispatchEvent(new Event('daybook5:ready'));
+        })
+        .catch((err) => {
+          console.error('invite join failed', err);
+          joiningRef.current = false;
+        });
+    };
+    tryJoin();
+    window.addEventListener('daybook5:ready', tryJoin);
+    return () => window.removeEventListener('daybook5:ready', tryJoin);
+  }, [identity, phase]);
+
   async function finish(id: Identity) {
     // Anderes Konto als zuvor? Dann alte Zeilen (mit dem alten Master
     // verschlüsselt) und Cursor wegwerfen, sonst wandern sie ins neue Konto.
@@ -149,6 +179,11 @@ export default function App() {
       const id = await withTimeout(deriveIdentity(pass), 15_000, 'Ableitung dauert zu lange — nochmal versuchen.');
       const stored = await withTimeout(db.getMeta<string>(META_VERIFIER), 8_000, 'Speicher antwortet nicht — Seite neu laden.');
       if (stored && stored !== id.verifier) throw new Error('Passphrase passt nicht zu diesem Konto.');
+      if (isV5Enabled()) {
+        // v5: identity is derived locally; no v4 server round-trip / "new account?" prompt.
+        await withTimeout(finish(id), 15_000, 'Anmeldung dauert zu lange — Seite neu laden.');
+        return;
+      }
       try {
         // Kennt der Server das Konto? Wenn nicht, ist es neu — vorher nachfragen.
         await withTimeout(sync.login(id), 15_000, 'Server antwortet nicht — Verbindung prüfen.');
