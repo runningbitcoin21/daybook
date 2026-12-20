@@ -413,7 +413,7 @@ async function oldCalendarLabel(rt: Rt, cal: string, client: RelayClient | null,
         const ep = Number(ev.tags.find((t) => t[0] === 'epoch')?.[1] ?? 0);
         const parsed = parseItemEvent(ev, { decrypt: rt.repo.decryptFor(cal, ep) });
         const b = parsed?.body;
-        if (b && typeof b.name === 'string' && b.name.trim()) {
+        if (b && typeof b.name === 'string' && b.name.trim() && !/^Kalender( · geteilt)?$/i.test(b.name.trim())) {
           return { name: b.name, color: typeof b.color === 'string' ? b.color : undefined };
         }
       }
