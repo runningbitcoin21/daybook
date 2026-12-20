@@ -214,6 +214,16 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   }
   if (bfChanged) await rt.store.setMeta(backfillKey(pub), bfNow);
 
+  // 1b2) live calendar but peer-tombstoned items -> restore them from relay history
+  if (client) {
+    for (const p of rt.cfg.keyring.all()) {
+      const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
+      if (dead.length === 0) continue;
+      const n = await restoreTombstoned(rt, pub, p.cal, dead.map((r) => ({ d: r.d, type: r.type, id: r.id, iso: r.iso, epoch: r.epoch, createdAt: r.createdAt, eventId: r.eventId })), relays, client, opts.onProgress);
+      result.applied += n;
+    }
+  }
+
   // 1c) new relay added to the list -> upload existing history automatically
   const knownRelays = (await rt.store.getMeta<string[]>(relaysKnownKey(pub))) ?? [];
   const newRelays = knownRelays.length > 0 ? relays.filter((r) => !knownRelays.includes(r)) : [];

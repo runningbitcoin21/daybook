@@ -214,6 +214,16 @@ describe('v5 sync round (mini relay)', () => {
     expect(task?.deleted).toBe(false);
     expect(task?.body).toMatchObject({ title: 'Müll' });
     await st.close();
+    // second round: calendar is already live -> 1b2 path must still restore tombstoned items
+    const tomb2 = finalizeEvent({ kind: 30302, created_at: ts + 100, tags: [['d', 'task:t1'], ['v', 'v5'], ['t', 'daybook'], ['cal', 'c1'], ['c', 'c1'], ['epoch', '0'], ['deleted', '1']], content: '' }, skOther);
+    await client.publish(tomb2);
+    await v5Round({ legacyRows: [], client, now: clock + 4000 });
+    await v5Round({ legacyRows: [], client, now: clock + 5000 });
+    st = new NostrDB(dbName);
+    const task2 = await st.items.get('task:task:t1');
+    expect(task2?.deleted).toBe(false);
+    expect(task2?.body).toMatchObject({ title: 'Müll' });
+    await st.close();
   });
 
   it('self-wrap restores calendar keys on a fresh second device (same npub)', async () => {
