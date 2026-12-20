@@ -50,7 +50,11 @@ export function buildItemDraft(input: ItemInput): ItemDraft {
     ['v', SCHEMA_TAG],
     ['t', 'daybook'],
   ];
-  if (input.cal) tags.push(['cal', input.cal]);
+  if (input.cal) {
+    tags.push(['cal', input.cal]);
+    // single-letter tag: relays only index '#'-filters for single-letter tags
+    tags.push(['c', input.cal]);
+  }
   if (input.epoch != null) tags.push(['epoch', String(input.epoch)]);
   if (input.encryptedContent != null && !deleted) tags.push(['enc', 'nip44']);
   if (deleted) tags.push(['deleted', '1']);
@@ -117,7 +121,7 @@ export function parseItemEvent(ev: NostrEvent, opts: ParseItemOptions = {}): Par
     d,
     id,
     iso,
-    cal: tag(ev, 'cal') ?? '',
+    cal: tag(ev, 'cal') || tag(ev, 'c') || '',
     epoch: Number.isFinite(epochRaw) ? epochRaw : 0,
     body,
     deleted,

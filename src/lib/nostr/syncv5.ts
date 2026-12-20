@@ -41,6 +41,7 @@ const backfillKey = (pub: string) => `v5:backfill:${pub}`;
 const selfWrappedKey = (pub: string) => `v5:selfwrapped:${pub}`;
 const relaysKnownKey = (pub: string) => `v5:relaysKnown:${pub}`;
 const invitesKey = (pub: string) => `v5:invites:${pub}`;
+const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -154,6 +155,18 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     return result;
   }
 
+  // 1a) one-time: re-sign already-migrated events with the single-letter `c` tag
+  // (fresh migrations already carry `c`; restored devices have no new local rows to push)
+  const schemaTag = await rt.store.getMeta<number>(schemaTagKey(pub));
+  if (schemaTag !== 2) {
+    if (result.migrated === 0 && migrated && (await rt.store.count()) > 0) {
+      opts.onProgress?.('v5: Events für #c-Tag neu signieren …');
+      const rep = await republishAllV5(relays);
+      result.pushed += rep.count;
+    }
+    await rt.store.setMeta(schemaTagKey(pub), 2);
+  }
+
   // 1b) self-heal: calendars we have keys for but no row yet -> full backfill
   const liveCals = new Set((await rt.store.live('calendar')).map((r) => r.id));
   const bfNow = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
@@ -176,7 +189,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   await ensureSelfWraps(rt, pub, relays);
   await rt.outbox.prune(relays);
   result.reports = await client.flush(rt.outbox, relays, opts.now, 32, opts.maxFlush ?? 2500, (ok, done, total) => opts.onProgress?.(`v5: ${ok}/${total} gesendet …`));
-  result.pushed = result.reports.filter((r) => r.ok).length;
+  result.pushed += result.reports.filter((r) => r.ok).length;
   result.pending = (await rt.outbox.size?.()) ?? 0;
   if (result.pending > 0) opts.onProgress?.(`v5: ${result.pushed} gesendet · ${result.pending} offen …`);
 
@@ -211,7 +224,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     for (const cal of calPull) {
       const full = backfill.has(cal);
       try {
-        const cf: Filter = { kinds: ITEM_KINDS, '#cal': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 300) }) };
+        const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 300) }) };
         const cevs = await client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
           opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
         });
