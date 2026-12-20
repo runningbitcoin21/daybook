@@ -42,6 +42,8 @@ const selfWrappedKey = (pub: string) => `v5:selfwrapped:${pub}`;
 const relaysKnownKey = (pub: string) => `v5:relaysKnown:${pub}`;
 const invitesKey = (pub: string) => `v5:invites:${pub}`;
 const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
+const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
+const FULL_RECONCILE_MS = 60_000;
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -170,6 +172,18 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     await rt.store.setMeta(backfillKey(pub), [...bfSeed]);
     await rt.store.setMeta(cursorKey(pub), 0);
     await rt.store.setMeta(schemaTagKey(pub), 3);
+  }
+
+  // 1a2) periodic reconciliation: every 60 s full-pull all key calendars (redundant safety net)
+  {
+    const lastFull = (await rt.store.getMeta<number>(lastFullKey(pub))) ?? 0;
+    const nowMs = opts.now ?? Date.now();
+    if (nowMs - lastFull > FULL_RECONCILE_MS) {
+      const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+      for (const k of rt.cfg.keyring.all()) bf.add(k.cal);
+      await rt.store.setMeta(backfillKey(pub), [...bf]);
+      await rt.store.setMeta(lastFullKey(pub), nowMs);
+    }
   }
 
   // 1b) self-heal: calendars we have keys for but no row yet -> full backfill
