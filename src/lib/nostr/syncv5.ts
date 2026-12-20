@@ -233,15 +233,22 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const full = backfill.has(cal);
       try {
         const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 3600) }) };
-        const cevs = await client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
-          opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
-        });
-        if (cevs.length > 0) {
-          for (const ev of cevs) {
+        const [cevs, latest] = await Promise.all([
+          client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
+            opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
+          }),
+          // head check: newest N per calendar regardless of cursor (late/backdated publishes never lost)
+          full ? Promise.resolve([] as NostrEvent[]) : client.query({ kinds: ITEM_KINDS, '#c': [cal], limit: 100 }, relays).catch(() => [] as NostrEvent[]),
+        ]);
+        const mergedCal = new Map<string, NostrEvent>();
+        for (const ev of [...cevs, ...latest]) mergedCal.set(ev.id, ev);
+        const calEvents = [...mergedCal.values()];
+        if (calEvents.length > 0) {
+          for (const ev of calEvents) {
             pulledIds.add(ev.id);
             newestSeen = Math.max(newestSeen, ev.created_at);
           }
-          result.applied += await rt.repo.ingestEvents(cevs);
+          result.applied += await rt.repo.ingestEvents(calEvents);
         }
       } catch {
         if (full) left.push(cal);
