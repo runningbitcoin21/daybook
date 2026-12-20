@@ -188,6 +188,27 @@ describe('v5 sync round (mini relay)', () => {
     expect(r3.wraps).toBe(0); // seen wrap not counted again
   });
 
+  it('resurrects a shared calendar tombstoned by another author', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    await v5Round({ legacyRows: [legacy[0]], client, now: clock + 1000 });
+    const skOther = generateSecretKey();
+    const tomb = finalizeEvent({ kind: 30300, created_at: Math.floor(clock / 1000) + 50, tags: [['d', 'cal:c1'], ['v', 'v5'], ['t', 'daybook'], ['cal', 'c1'], ['c', 'c1'], ['epoch', '0'], ['deleted', '1']], content: '' }, skOther);
+    await client.publish(tomb);
+    const r2 = await v5Round({ legacyRows: [], client, now: clock + 2000 });
+    expect(r2.applied).toBeGreaterThanOrEqual(1);
+    let st = new NostrDB(dbName);
+    expect(await st.items.get('calendar:cal:c1')).toMatchObject({ deleted: true });
+    await st.close();
+    const r3 = await v5Round({ legacyRows: [], client, now: clock + 3000 });
+    expect(r3.pushed + r3.applied).toBeGreaterThanOrEqual(1);
+    st = new NostrDB(dbName);
+    const row = await st.items.get('calendar:cal:c1');
+    expect(row?.deleted).toBe(false);
+    expect(row?.body?.name).toMatch(/geteilt/i);
+    await st.close();
+  });
+
   it('self-wrap restores calendar keys on a fresh second device (same npub)', async () => {
     const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(clientA);

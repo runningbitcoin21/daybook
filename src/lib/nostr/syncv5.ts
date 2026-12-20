@@ -186,12 +186,26 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     }
   }
 
-  // 1b) self-heal: calendars we have keys for but no row yet -> full backfill
+  // 1b) self-heal: deleted-by-peer shared calendar -> resurrect from keyring (name in payload);
+  //     calendars we have keys for but no row yet -> full backfill
   const liveCals = new Set((await rt.store.live('calendar')).map((r) => r.id));
   const bfNow = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
   let bfChanged = false;
   for (const p of rt.cfg.keyring.all()) {
-    if (!liveCals.has(p.cal) && !bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
+    if (!liveCals.has(p.cal)) {
+      const row = await rt.store.get('calendar', p.cal);
+      if (row?.deleted && row.author !== pub) {
+        try {
+          const baseName = p.name || 'Kalender';
+          const name = /· geteilt$/i.test(baseName) ? baseName : `${baseName} · geteilt`;
+          await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color: p.color || '#8be9c1' } });
+          liveCals.add(p.cal);
+          opts.onProgress?.(`v5: „${baseName}“ wiederhergestellt`);
+          continue;
+        } catch { /* read-only or failed -> backfill attempt below */ }
+      }
+      if (!bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
+    }
   }
   if (bfChanged) await rt.store.setMeta(backfillKey(pub), bfNow);
 
