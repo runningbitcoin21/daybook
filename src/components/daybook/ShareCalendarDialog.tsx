@@ -1,6 +1,7 @@
 // Teilen über Einladungscode (v4): Code erzeugen, Code einlösen.
 import { useEffect, useState } from 'react';
-import { Copy, Share2, Trash2 } from 'lucide-react';
+import { Copy, QrCode, ScanLine, Share2, Trash2 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -43,6 +44,35 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
   const [v5Role, setV5Role] = useState<'write' | 'read'>('write');
   const [v5Link, setV5Link] = useState('');
   const [v5Code, setV5Code] = useState('');
+  const [v5QrFor, setV5QrFor] = useState<'own' | 'code' | null>(null);
+  const [v5QrData, setV5QrData] = useState('');
+  const ownNpub = v5Npub();
+
+  useEffect(() => {
+    if (!v5QrFor) return;
+    const val = v5QrFor === 'own' ? ownNpub : v5Code;
+    if (!val) return;
+    let alive = true;
+    void QRCode.toDataURL(val, { margin: 1, width: 320, errorCorrectionLevel: 'M' }).then((u) => { if (alive) setV5QrData(u); }).catch(() => { if (alive) setV5QrData(''); });
+    return () => { alive = false; };
+  }, [v5QrFor, v5Code, ownNpub]);
+
+  async function scanQrFile(file: File) {
+    const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => { detect: (s: ImageBitmap) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;
+    if (!BD) { toast({ title: 'QR-Scan nicht verfügbar', description: 'Bitte npub/Code einfügen' }); return; }
+    try {
+      const bmp = await createImageBitmap(file);
+      const det = new BD({ formats: ['qr_code'] });
+      const hit = (await det.detect(bmp))[0]?.rawValue?.trim() ?? '';
+      bmp.close();
+      if (/^npub1/i.test(hit)) { setV5Recipient(hit); toast({ title: 'npub erkannt' }); }
+      else if (/^DB5-/i.test(hit)) { setInvite(hit); toast({ title: 'Einladungscode erkannt' }); }
+      else if (hit.includes('#i=')) { setInvite(hit); toast({ title: 'Einladungslink erkannt' }); }
+      else toast({ title: 'QR nicht erkannt', description: hit.slice(0, 32) });
+    } catch {
+      toast({ title: 'QR konnte nicht gelesen werden' });
+    }
+  }
   const [v5MemberList, setV5MemberList] = useState<string[]>([]);
 
   const loadMembers = () => {
@@ -190,12 +220,36 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
               <input
                 aria-label="Empfänger npub"
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
-                placeholder="npub… (optional, Giftwrap)"
+                placeholder="npub… (Einladung in seine App)"
                 value={v5Recipient}
                 onChange={(e) => setV5Recipient(e.target.value)}
                 spellCheck={false}
               />
+              <label className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input" aria-label="npub/Code per QR scannen">
+                <ScanLine className="size-4" aria-hidden="true" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ''; if (f) void scanQrFile(f); }}
+                />
+              </label>
             </div>
+            {contacts.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {contacts.slice(0, 12).map((c) => (
+                  <button
+                    key={c.pubkey}
+                    type="button"
+                    onClick={() => setV5Recipient(c.pubkey)}
+                    className={`rounded-full border px-2 py-0.5 text-[11px] ${v5Recipient === c.pubkey ? 'border-primary bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground'}`}
+                  >
+                    {c.name || c.pubkey.slice(0, 10) + '…'}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <Button onClick={() => void makeV5()} disabled={busy}>Einladung erzeugen</Button>
             {v5Code ? (
               <div className="space-y-1 rounded border border-border/60 p-2">
@@ -217,7 +271,13 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
                   >
                     <Copy className="size-3.5" aria-hidden="true" /> Code kopieren
                   </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setV5QrFor(v5QrFor === 'code' ? null : 'code')}>
+                    <QrCode className="size-3.5" aria-hidden="true" /> QR
+                  </Button>
                 </div>
+                {v5QrFor === 'code' && v5QrData ? (
+                  <img src={v5QrData} alt="QR-Code der Einladung" className="mx-auto size-40 rounded bg-white p-1" />
+                ) : null}
                 <details className="text-[11px] text-muted-foreground">
                   <summary className="cursor-pointer">Oder als Link</summary>
                   <textarea
@@ -231,8 +291,21 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
               </div>
             ) : null}
             <div className="space-y-1 rounded border border-border/60 p-2">
-              <p className="text-xs font-medium">Mein npub</p>
-              <p className="break-all font-mono text-[10px]">{v5Npub() || '—'}</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium">Mein npub</p>
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => { void navigator.clipboard?.writeText(ownNpub); toast({ title: 'npub kopiert' }); }}>
+                    <Copy className="size-3" aria-hidden="true" /> Kopieren
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setV5QrFor(v5QrFor === 'own' ? null : 'own')}>
+                    <QrCode className="size-3" aria-hidden="true" /> QR
+                  </Button>
+                </div>
+              </div>
+              <p className="break-all font-mono text-[10px]">{ownNpub || '—'}</p>
+              {v5QrFor === 'own' && v5QrData ? (
+                <img src={v5QrData} alt="QR-Code meines npub" className="mx-auto size-40 rounded bg-white p-1" />
+              ) : null}
             </div>
             <div className="space-y-1 rounded border border-border/60 p-2">
               <p className="text-xs font-medium">Mitglieder ({v5MemberList.length})</p>

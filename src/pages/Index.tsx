@@ -1007,7 +1007,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           onRole={daybook.setCalendarShareRole}
           onRemove={daybook.removeCalendarShare}
           onResendKeys={daybook.resendCalendarKeys}
-          contacts={daybook.contacts.filter((c) => c.account).map((c) => ({ pubkey: String(c.account), name: c.name }))}
+          contacts={daybook.contacts.filter((c) => c.npub || c.account).map((c) => ({ pubkey: String(c.npub || c.account), name: c.name }))}
         />
       ) : null}
 
