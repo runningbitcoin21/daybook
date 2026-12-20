@@ -245,13 +245,13 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
               <div className="flex gap-1">
                 <input
                   aria-label="Empfänger npub"
-                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm"
-                  placeholder="npub1…"
+                  className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                  placeholder="npub1… oder Kontakt"
                   value={v5Recipient}
                   onChange={(e) => setV5Recipient(e.target.value)}
                   spellCheck={false}
                 />
-                <label className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input" aria-label="npub/Code per QR scannen">
+                <label className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input" aria-label="npub/Code per QR scannen">
                   <ScanLine className="size-4" aria-hidden="true" />
                   <input
                     type="file"
@@ -261,16 +261,18 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
                     onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ''; if (f) void scanQrFile(f); }}
                   />
                 </label>
+              </div>
+              <div className="flex gap-1">
                 <select
                   aria-label="Rolle"
-                  className="h-9 rounded-md border border-input bg-background px-1 text-xs"
+                  className="h-10 w-28 shrink-0 rounded-md border border-input bg-background px-2 text-xs"
                   value={v5Role}
                   onChange={(e) => setV5Role(e.target.value === 'read' ? 'read' : 'write')}
                 >
                   <option value="write">schreiben</option>
                   <option value="read">lesen</option>
                 </select>
-                <Button size="sm" className="h-9 shrink-0" onClick={() => void invitePerson()} disabled={busy || !v5Recipient.trim()}>
+                <Button className="h-10 min-w-0 flex-1" onClick={() => void invitePerson()} disabled={busy || !v5Recipient.trim()}>
                   Einladen
                 </Button>
               </div>
