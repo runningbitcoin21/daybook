@@ -116,6 +116,65 @@ export function parseInviteFragment(input: string): InviteLinkData | null {
   return { cal, epoch, key, role };
 }
 
+// ——— compact invite code (works in installed PWA without deep links) ———
+
+const uuidToBytes = (cal: string): Uint8Array | null => {
+  const hex = cal.replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/i.test(hex)) return null;
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+};
+const bytesToUuid = (b: Uint8Array): string => {
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+
+/** `DB5-…`: 54 bytes (v, role, 16B cal UUID, 4B epoch, 32B key) → 72 base64url chars. */
+export function encodeInviteCode(p: InviteLinkData): string {
+  const cal = uuidToBytes(p.cal);
+  const key = calendarKeyBytes(p.key);
+  if (!cal || !Number.isInteger(p.epoch) || p.epoch < 0 || p.epoch > 0xffffffff) {
+    // fallback for non-UUID ids: base64url JSON
+    const json = bytesToB64url(new TextEncoder().encode(JSON.stringify(p)));
+    return `DB5J-${json}`;
+  }
+  const out = new Uint8Array(54);
+  out[0] = 5;
+  out[1] = p.role === 'read' ? 1 : 0;
+  out.set(cal, 2);
+  out[18] = (p.epoch >>> 24) & 0xff;
+  out[19] = (p.epoch >>> 16) & 0xff;
+  out[20] = (p.epoch >>> 8) & 0xff;
+  out[21] = p.epoch & 0xff;
+  out.set(key, 22);
+  return `DB5-${bytesToB64url(out)}`;
+}
+
+export function decodeInviteCode(input: string): InviteLinkData | null {
+  const t = input.trim().replace(/\s+/g, '');
+  if (!t) return null;
+  if (/^DB5J-/i.test(t)) {
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(b64urlToBytes(t.slice(5)))) as InviteLinkData;
+      if (!parsed || typeof parsed.cal !== 'string' || !Number.isInteger(parsed.epoch)) return null;
+      calendarKeyBytes(parsed.key);
+      return { cal: parsed.cal, epoch: parsed.epoch, key: parsed.key, role: parsed.role === 'read' ? 'read' : 'write' };
+    } catch { return null; }
+  }
+  if (!/^DB5-/i.test(t)) return null;
+  let b: Uint8Array;
+  try { b = b64urlToBytes(t.slice(4)); } catch { return null; }
+  if (b.length !== 54 || b[0] !== 5) return null;
+  const epoch = ((b[18] << 24) | (b[19] << 16) | (b[20] << 8) | b[21]) >>> 0;
+  return {
+    cal: bytesToUuid(b.slice(2, 18)),
+    epoch,
+    key: bytesToB64url(b.slice(22, 54)),
+    role: b[1] === 1 ? 'read' : 'write',
+  };
+}
+
 // ——— gift wrap (NIP-59 over any signer, incl. Amber/Bunker) ———
 
 export interface WrapShareOptions {

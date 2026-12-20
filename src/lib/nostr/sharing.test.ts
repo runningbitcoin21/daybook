@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools';
 import {
-  b64urlToBytes, bytesToB64url, buildSharePayload, CalendarKeyring, createCalendarKey, decryptBody,
+  b64urlToBytes, bytesToB64url, buildSharePayload, CalendarKeyring, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode,
   encryptBody, inviteFragment, inviteLink, newLocalSigner, Nip07Signer, parseInviteFragment, parseShareRumor,
   rotateCalendar, unwrapShareInvite, wrapShareInvites,
 } from './index';
@@ -36,6 +36,28 @@ describe('sharing: calendar key + invite link', () => {
     expect(decryptBody(key, ct)).toEqual({ title: 'Arzt', done: false });
     expect(decryptBody(createCalendarKey(), ct)).toBeNull();
     expect(decryptBody(key, 'not-ciphertext')).toBeNull();
+  });
+});
+
+describe('sharing: compact invite code', () => {
+  it('round-trips UUID calendar codes (DB5-…, 72 chars) incl. role/epoch; rejects junk', () => {
+    const p = { cal: '6140c5f8-1234-4abc-8def-1234567890ab', epoch: 3, key, role: 'read' as const };
+    const code = encodeInviteCode(p);
+    expect(code.startsWith('DB5-')).toBe(true);
+    expect(code.length).toBe(4 + 72);
+    expect(decodeInviteCode(code)).toEqual(p);
+    expect(decodeInviteCode(`  ${code}  `)).toEqual(p);
+    expect(decodeInviteCode(encodeInviteCode({ ...p, role: 'write', epoch: 0 }))).toEqual({ ...p, role: 'write', epoch: 0 });
+    expect(decodeInviteCode('DB5-nope')).toBeNull();
+    expect(decodeInviteCode('hello')).toBeNull();
+    expect(decodeInviteCode('DB5J-e30')).toBeNull();
+  });
+
+  it('falls back to DB5J- JSON for non-UUID calendar ids', () => {
+    const p = { cal: 'c1', epoch: 0, key, role: 'write' as const };
+    const code = encodeInviteCode(p);
+    expect(code.startsWith('DB5J-')).toBe(true);
+    expect(decodeInviteCode(code)).toEqual(p);
   });
 });
 

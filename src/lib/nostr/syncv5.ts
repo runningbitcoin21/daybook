@@ -6,7 +6,7 @@ import { buildItemDraft } from './codec';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
-import { buildSharePayload, createCalendarKey, encryptWithKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
+import { buildSharePayload, createCalendarKey, decodeInviteCode, encodeInviteCode, encryptWithKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -322,6 +322,7 @@ function decodeRecipient(input: string): string {
 
 export interface CreatedV5Invite {
   payload: SharePayload;
+  code: string;
   link: string;
   fragment: string;
   wraps: NostrEvent[];
@@ -372,15 +373,16 @@ export async function createV5Invite(input: {
       reports.push(...await client.flush(rt.outbox, rt.cfg.relays));
     }
   }
-  return { payload, link: inviteLink(base, payload), fragment: inviteFragment(payload), wraps, reports };
+  return { payload, code: encodeInviteCode(payload), link: inviteLink(base, payload), fragment: inviteFragment(payload), wraps, reports };
 }
 
 /** Join from a link/fragment: add key, mark calendar for backfill, next round pulls it. */
 export async function acceptV5Invite(input: string): Promise<SharePayload> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
-  const link = parseInviteFragment(input.trim());
-  if (!link) throw new Error('Einladungslink nicht erkannt');
+  const trimmed = input.trim();
+  const link = parseInviteFragment(trimmed) ?? decodeInviteCode(trimmed);
+  if (!link) throw new Error('Code/Link nicht erkannt');
   const payload: SharePayload = { v: 5, cal: link.cal, epoch: link.epoch, key: link.key, role: link.role };
   const pub = await rt.cfg.signer.getPublicKey();
   await addInvite(rt, pub, payload, '');

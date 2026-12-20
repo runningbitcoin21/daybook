@@ -42,6 +42,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
   const [v5Recipient, setV5Recipient] = useState('');
   const [v5Role, setV5Role] = useState<'write' | 'read'>('write');
   const [v5Link, setV5Link] = useState('');
+  const [v5Code, setV5Code] = useState('');
   const [v5MemberList, setV5MemberList] = useState<string[]>([]);
 
   const loadMembers = () => {
@@ -61,6 +62,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
         calendarId: calendar.id, name: calendar.name,
         recipient: v5Recipient.trim() || undefined, role: v5Role,
       });
+      setV5Code(res.code);
       setV5Link(res.link);
       toast({ title: 'Einladung erstellt', description: res.wraps.length ? `${res.wraps.length} Giftwrap an Relay` : 'Link teilen' });
     } catch (err) {
@@ -100,8 +102,8 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
   }
 
   async function shareV5() {
-    if (!v5Link) return;
-    const body = `Daybook: Kalender „${calendar.name}“ teilen: ${v5Link}`;
+    if (!v5Code) return;
+    const body = `Daybook: Kalender „${calendar.name}“ mit dir geteilt. Code: ${v5Code}`;
     try {
       if (navigator.share) { await navigator.share({ title: 'Daybook-Kalender', text: body }); return; }
     } catch { /* cancelled */ }
@@ -195,31 +197,37 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
               />
             </div>
             <Button onClick={() => void makeV5()} disabled={busy}>Einladung erzeugen</Button>
-            {v5Link ? (
+            {v5Code ? (
               <div className="space-y-1 rounded border border-border/60 p-2">
-                <p className="text-xs font-medium">Einladungslink</p>
-                <textarea
-                  readOnly
-                  rows={3}
-                  className="w-full break-all rounded border border-border/60 bg-background p-1 font-mono text-[10px]"
-                  value={v5Link}
-                  onFocus={(e) => e.currentTarget.select()}
-                />
+                <p className="text-xs font-medium">Einladungscode</p>
+                <p className="select-all break-all rounded bg-muted p-2 text-center font-mono text-[13px] tracking-tight">
+                  {v5Code}
+                </p>
                 <div className="flex flex-wrap gap-1">
                   <Button size="sm" variant="outline" onClick={() => void shareV5()}>
-                    <Share2 className="size-3.5" aria-hidden="true" /> Teilen
+                    <Share2 className="size-3.5" aria-hidden="true" /> Code teilen
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(v5Link);
-                      toast({ title: 'Link kopiert' });
+                      void navigator.clipboard?.writeText(v5Code);
+                      toast({ title: 'Code kopiert' });
                     }}
                   >
-                    <Copy className="size-3.5" aria-hidden="true" /> Kopieren
+                    <Copy className="size-3.5" aria-hidden="true" /> Code kopieren
                   </Button>
                 </div>
+                <details className="text-[11px] text-muted-foreground">
+                  <summary className="cursor-pointer">Oder als Link</summary>
+                  <textarea
+                    readOnly
+                    rows={2}
+                    className="mt-1 w-full break-all rounded border border-border/60 bg-background p-1 font-mono text-[10px]"
+                    value={v5Link}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                </details>
               </div>
             ) : null}
             <div className="space-y-1 rounded border border-border/60 p-2">
@@ -249,7 +257,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
             <div className="flex gap-2">
               <input
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
-                placeholder="#i=… oder Einladungslink"
+                placeholder="Code DB5-… oder Link"
                 value={invite}
                 onChange={(e) => setInvite(e.target.value)}
               />
