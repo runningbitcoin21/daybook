@@ -18,7 +18,7 @@ function snoozed(hash: string): boolean {
   }
 }
 
-export function UpdateBanner({ pollMs = 5 * 60 * 1000 }: { pollMs?: number }) {
+export function UpdateBanner({ pollMs = 30 * 1000 }: { pollMs?: number }) {
   const [stale, setStale] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +42,21 @@ export function UpdateBanner({ pollMs = 5 * 60 * 1000 }: { pollMs?: number }) {
       document.removeEventListener('visibilitychange', check);
     };
   }, [pollMs]);
+
+  // Auto-reload once the user is idle (no focused editable, no dialog) — no manual version bumps.
+  useEffect(() => {
+    if (!stale) return;
+    const reload = () => {
+      if (document.visibilityState !== 'visible') return;
+      const el = document.activeElement;
+      const editing = el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      if (editing || document.querySelector('[role="dialog"]')) return;
+      window.location.reload();
+    };
+    const t = window.setTimeout(reload, 1500);
+    const iv = window.setInterval(reload, 5000);
+    return () => { window.clearTimeout(t); window.clearInterval(iv); };
+  }, [stale]);
 
   if (!stale) return null;
   return (

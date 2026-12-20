@@ -26,7 +26,7 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
-import { republishAllV5, resetV5Local, rewrapAllKeys, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
+import { republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
@@ -477,7 +477,8 @@ export function SettingsPane({
                 onClick={() => {
                   const clean = setRelays(v5Relays);
                   setV5RelaysText(clean.join('\n'));
-                  toast({ title: `${clean.length} Relays gespeichert` });
+                  toast({ title: `${clean.length} Relays gespeichert`, description: 'Neue Relays bekommen die Historie automatisch' });
+                  scheduleV5Round({}, 300);
                 }}
               >
                 Relays speichern

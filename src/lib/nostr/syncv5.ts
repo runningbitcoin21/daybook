@@ -39,6 +39,7 @@ const migratedKey = (pub: string) => `v5:migrated:${pub}`;
 const seenWrapsKey = (pub: string) => `v5:wraps:${pub}`;
 const backfillKey = (pub: string) => `v5:backfill:${pub}`;
 const selfWrappedKey = (pub: string) => `v5:selfwrapped:${pub}`;
+const relaysKnownKey = (pub: string) => `v5:relaysKnown:${pub}`;
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -145,6 +146,24 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     return result;
   }
 
+  // 1b) self-heal: calendars we have keys for but no row yet -> full backfill
+  const liveCals = new Set((await rt.store.live('calendar')).map((r) => r.id));
+  const bfNow = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+  let bfChanged = false;
+  for (const p of rt.cfg.keyring.all()) {
+    if (!liveCals.has(p.cal) && !bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
+  }
+  if (bfChanged) await rt.store.setMeta(backfillKey(pub), bfNow);
+
+  // 1c) new relay added to the list -> upload existing history automatically
+  const knownRelays = (await rt.store.getMeta<string[]>(relaysKnownKey(pub))) ?? [];
+  const newRelays = knownRelays.length > 0 ? relays.filter((r) => !knownRelays.includes(r)) : [];
+  if (newRelays.length > 0 && (await rt.store.count()) > 0) {
+    opts.onProgress?.(`v5: neuer Relay (${newRelays.length}) → Historie hochladen …`);
+    const rep = await republishAllV5(relays);
+    result.pushed += rep.count;
+  }
+
   // 2) push outbox (self-backup missing keys first, then bounded batch)
   await ensureSelfWraps(rt, pub, relays);
   await rt.outbox.prune(relays);
@@ -199,12 +218,27 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     await rt.store.setMeta(backfillKey(pub), left);
   }
 
+  await rt.store.setMeta(relaysKnownKey(pub), relays);
   result.pulled = pulledIds.size;
   result.changed = result.migrated > 0 || result.pushed > 0 || result.applied > 0 || result.wraps > 0;
   return result;
 }
 
 let roundInFlight: Promise<V5RoundResult> | null = null;
+let scheduledTimer: ReturnType<typeof setTimeout> | null = null;
+let scheduledOpts: V5RoundOptions = {};
+
+/** Debounced background round after local writes / relay changes. */
+export function scheduleV5Round(opts: V5RoundOptions = {}, delay = 500): void {
+  scheduledOpts = opts;
+  if (scheduledTimer) clearTimeout(scheduledTimer);
+  scheduledTimer = setTimeout(() => {
+    scheduledTimer = null;
+    const o = scheduledOpts;
+    scheduledOpts = {};
+    void v5Round(o).catch(() => undefined);
+  }, delay);
+}
 
 /** One sync round; concurrent callers (tick + button) share the running round. */
 export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
@@ -418,6 +452,7 @@ export async function resetV5Local(): Promise<void> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
   roundGeneration += 1;
+  if (scheduledTimer) { clearTimeout(scheduledTimer); scheduledTimer = null; }
   if (roundInFlight) await roundInFlight.catch(() => undefined);
   await rt.db.items.clear();
   await rt.db.outbox.clear();
