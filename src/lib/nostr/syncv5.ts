@@ -185,7 +185,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const full = backfill.has(cal);
       try {
         const cf: Filter = { kinds: ITEM_KINDS, '#cal': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 300) }) };
-        const cevs = await client.queryAll(cf, relays);
+        const cevs = await client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
+          opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
+        });
         if (cevs.length > 0) {
           for (const ev of cevs) pulledIds.add(ev.id);
           result.applied += await rt.repo.ingestEvents(cevs);

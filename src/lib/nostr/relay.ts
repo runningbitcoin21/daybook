@@ -105,7 +105,7 @@ export class RelayClient {
         if (!seen.has(ev.id)) { seen.set(ev.id, ev); added += 1; }
         if (ev.created_at < minTs) minTs = ev.created_at;
       }
-      onPage?.(page + 1, evs.length, seen.size);
+      if (evs.length > 0 || seen.size > 0) onPage?.(page + 1, evs.length, seen.size);
       if (evs.length === 0 || added === 0) break;
       // Never treat a short page as the end: Primal sometimes returns < limit (or our
       // query timeout fires before EOSE). Keep walking until a page adds nothing.

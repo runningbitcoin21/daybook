@@ -496,7 +496,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
               <div className="ml-auto flex items-center gap-1.5">
                 {/* Zustand: Punkt mit Zeit, antippbar für Details. */}
-                {/^(Stand|läuft)/.test(daybook.status) ? (
+                {/^(Stand|läuft|v5:)/.test(daybook.status) ? (
                   <span className="hidden tabular-nums text-xs text-muted-foreground lg:inline">
                     {daybook.status}
                   </span>
