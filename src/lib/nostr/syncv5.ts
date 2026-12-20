@@ -384,10 +384,9 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
   const events: NostrEvent[] = [];
   const queue: { event: NostrEvent; relays: string[]; address: string }[] = [];
   const rows = await rt.store.live();
-  const maxOld = rows.reduce((m, r) => Math.max(m, r.createdAt), 0);
   const nowSec = Math.floor(Date.now() / 1000);
-  // strictly increasing created_at (one per second) so relay pagination by `until` never hits ties
-  const base = Math.max(maxOld + 1, nowSec + 700 - rows.length);
+  // unique timestamps in the past (ends now-5): no relay 'too far in future' rejections, no until-ties
+  const base = nowSec - rows.length - 5;
   let idx = 0;
   for (const row of rows) {
     const body = row.body ?? rt.repo.read(row);
@@ -404,7 +403,7 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
     if (target.length > 0) queue.push({ event, relays: target, address: row.d });
   }
   await rt.repo.ingestEvents(events);
-  await rt.outbox.enqueueMany(queue);
+  await rt.outbox.enqueueMany(queue, { force: true });
   await rt.outbox.prune(target);
   if (target.length > 0) {
     const client = clientFor(target);

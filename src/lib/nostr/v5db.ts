@@ -5,6 +5,7 @@ import { ItemRepo } from './repo';
 import type { CalendarKeyring } from './sharing';
 import type { NostrSigner } from './signer';
 import type { ItemType } from './kinds';
+import { buildSharePayload, createCalendarKey } from './sharing';
 
 export const MEMORY = v4.MEMORY;
 export const V5_FLAG = 'daybook5:useV5';
@@ -193,6 +194,11 @@ export async function putRow(row: Row): Promise<void> {
   if (row.kind === 'habitLogs') return putHabitLog(h, row);
   const type = LEGACY_TO_TYPE[row.kind]!;
   const cal = type === 'calendar' ? row.id : (row.ref || String(row.data?.calendarId ?? '') || '');
+  if (type === 'calendar' && cfg && !cfg.keyring.current(row.id)) {
+    // brand new calendar: give it a key immediately so every item is encrypted + self-backed-up
+    cfg.keyring.add(buildSharePayload({ cal: row.id, epoch: 0, key: createCalendarKey(), role: 'write' }));
+    try { localStorage.setItem('daybook5:keyring', JSON.stringify(cfg.keyring.all())); } catch { /* ignore */ }
+  }
   await h.repo.put({
     type, id: row.id, cal, body: { ...row.data },
     createdAt: Math.floor(row.updatedAt / 1000),

@@ -161,7 +161,7 @@ export class DexieOutbox {
   }
 
   /** Bulk enqueue in one transaction (migration). Newer event supersedes same address. */
-  async enqueueMany(items: { event: NostrEvent; relays: string[]; address: string }[]): Promise<void> {
+  async enqueueMany(items: { event: NostrEvent; relays: string[]; address: string }[], opts: { force?: boolean } = {}): Promise<void> {
     const valid = items.filter((it) => it.relays.length > 0);
     if (valid.length === 0) return;
     const addresses = [...new Set(valid.map((it) => it.address))];
@@ -176,7 +176,7 @@ export class DexieOutbox {
     const del: string[] = [];
     for (const it of valid) {
       for (const o of byAddr.get(it.address) ?? []) {
-        if (o.event.created_at < it.event.created_at) { del.push(o.eventId); rows.delete(o.eventId); }
+        if (opts.force || o.event.created_at < it.event.created_at) { del.push(o.eventId); rows.delete(o.eventId); }
       }
       rows.set(it.event.id, {
         eventId: it.event.id, address: it.address, event: it.event,
