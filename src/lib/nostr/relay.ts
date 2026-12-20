@@ -37,7 +37,7 @@ export class RelayClient {
     this.pool = opts.pool ?? new SimplePool();
     this.connectTimeoutMs = opts.connectTimeoutMs ?? 5000;
     this.publishTimeoutMs = opts.publishTimeoutMs ?? 6000;
-    this.queryTimeoutMs = opts.queryTimeoutMs ?? 4000;
+    this.queryTimeoutMs = opts.queryTimeoutMs ?? 12000;
   }
 
   private async withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -106,7 +106,8 @@ export class RelayClient {
         if (ev.created_at < minTs) minTs = ev.created_at;
       }
       if (evs.length === 0 || added === 0) break;
-      if (evs.length < pageLimit) break;
+      // Never treat a short page as the end: Primal sometimes returns < limit (or our
+      // query timeout fires before EOSE). Keep walking until a page adds nothing.
       if (until != null && minTs >= until) break;
       until = minTs - 1;
     }
