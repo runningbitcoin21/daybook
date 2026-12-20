@@ -158,13 +158,18 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 1a) one-time: re-sign already-migrated events with the single-letter `c` tag
   // (fresh migrations already carry `c`; restored devices have no new local rows to push)
   const schemaTag = await rt.store.getMeta<number>(schemaTagKey(pub));
-  if (schemaTag !== 2) {
-    if (result.migrated === 0 && migrated && (await rt.store.count()) > 0) {
+  if (schemaTag !== 3) {
+    if (schemaTag !== 2 && result.migrated === 0 && migrated && (await rt.store.count()) > 0) {
       opts.onProgress?.('v5: Events für #c-Tag neu signieren …');
       const rep = await republishAllV5(relays);
       result.pushed += rep.count;
     }
-    await rt.store.setMeta(schemaTagKey(pub), 2);
+    // republished events are backdated (up to ~40 min) -> full #c backfill + cursor reset
+    const bfSeed = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+    for (const k of rt.cfg.keyring.all()) bfSeed.add(k.cal);
+    await rt.store.setMeta(backfillKey(pub), [...bfSeed]);
+    await rt.store.setMeta(cursorKey(pub), 0);
+    await rt.store.setMeta(schemaTagKey(pub), 3);
   }
 
   // 1b) self-heal: calendars we have keys for but no row yet -> full backfill
@@ -197,23 +202,26 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
   const authors = [pub, ...members.filter((m) => m !== pub)];
   const since = await rt.store.getMeta<number>(cursorKey(pub));
+  let newestSeen = 0;
   const filter: Filter = {
     kinds: ITEM_KINDS,
     authors,
-    ...(since ? { since: Math.max(0, since - 300) } : {}),
+    ...(since ? { since: Math.max(0, since - 3600) } : {}),
   };
   const pageProgress = (p: number, got: number, total: number) => opts.onProgress?.(`v5: hole Seite ${p} · ${total} …`);
   const events: NostrEvent[] = await client.queryAll(filter, relays, 500, 20, pageProgress).catch(() => [] as NostrEvent[]);
   // calendars separately (tiny, critical for the UI) so they land even if event pagination hiccups
-  const calFilter: Filter = { kinds: [KINDS.calendar], authors, ...(since ? { since: Math.max(0, since - 300) } : {}) };
+  const calFilter: Filter = { kinds: [KINDS.calendar], authors, ...(since ? { since: Math.max(0, since - 3600) } : {}) };
   const calEvents: NostrEvent[] = await client.queryAll(calFilter, relays).catch(() => [] as NostrEvent[]);
   if (gen !== roundGeneration) return result; // reset happened mid-pull — discard stale data
   const merged = new Map<string, NostrEvent>();
   for (const ev of [...events, ...calEvents]) if (!merged.has(ev.id)) merged.set(ev.id, ev);
   const allEvents = [...merged.values()];
-  for (const ev of allEvents) pulledIds.add(ev.id);
+  for (const ev of allEvents) {
+    pulledIds.add(ev.id);
+    newestSeen = Math.max(newestSeen, ev.created_at);
+  }
   if (allEvents.length > 0) result.applied += await rt.repo.ingestEvents(allEvents);
-  if (allEvents.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
 
   // 5) shared calendars: pull by #cal tag (works for link joins where the peer's pubkey is unknown)
   const backfill = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
@@ -224,12 +232,15 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     for (const cal of calPull) {
       const full = backfill.has(cal);
       try {
-        const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 300) }) };
+        const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 3600) }) };
         const cevs = await client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
           opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
         });
         if (cevs.length > 0) {
-          for (const ev of cevs) pulledIds.add(ev.id);
+          for (const ev of cevs) {
+            pulledIds.add(ev.id);
+            newestSeen = Math.max(newestSeen, ev.created_at);
+          }
           result.applied += await rt.repo.ingestEvents(cevs);
         }
       } catch {
@@ -239,6 +250,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     await rt.store.setMeta(backfillKey(pub), left);
   }
 
+  // cursor = newest event we actually saw (wall clock could jump past backdated publishes)
+  if (newestSeen > 0) await rt.store.setMeta(cursorKey(pub), newestSeen);
   await rt.store.setMeta(relaysKnownKey(pub), relays);
   result.pulled = pulledIds.size;
   result.changed = result.migrated > 0 || result.pushed > 0 || result.applied > 0 || result.wraps > 0;
