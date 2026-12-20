@@ -26,7 +26,7 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
-import { republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
+import { createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
@@ -157,6 +157,8 @@ export function SettingsPane({
   const [cat, setCat] = useState<CatId | null>(null);
   const [v5On, setV5On] = useState(() => isV5Enabled());
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
+  const [v5Partner, setV5Partner] = useState('');
+  const [v5BulkBusy, setV5BulkBusy] = useState(false);
   const [v5Npub, setV5Npub] = useState(() => currentV5Npub());
   const [v5Diag, setV5Diag] = useState<V5Stats | null>(null);
 
@@ -524,6 +526,45 @@ export function SettingsPane({
               >
                 Alles zu Relays hochladen
               </Button>
+            </div>
+            <div className="space-y-1 rounded border border-border/60 p-2">
+              <p className="text-xs font-medium">Alle Kalender an Partner teilen</p>
+              <div className="flex gap-1">
+                <input
+                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
+                  placeholder="npub1… oder DB5-Code"
+                  value={v5Partner}
+                  onChange={(e) => setV5Partner(e.target.value)}
+                  spellCheck={false}
+                />
+                <Button
+                  size="sm"
+                  className="h-9 shrink-0 text-xs"
+                  disabled={v5BulkBusy || !v5Partner.trim()}
+                  onClick={() => {
+                    const to = v5Partner.trim();
+                    setV5BulkBusy(true);
+                    void (async () => {
+                      let n = 0;
+                      try {
+                        for (const c of daybook.calendars) {
+                          await createV5Invite({ calendarId: c.id, name: c.name, baseUrl: window.location.origin, recipient: to, role: 'write' });
+                          n += 1;
+                        }
+                        toast({ title: `${n} Einladungen gesendet`, description: 'Partner: oben nacheinander Annehmen' });
+                        window.dispatchEvent(new Event('daybook5:ready'));
+                      } catch (err) {
+                        toast({ title: 'Teilen fehlgeschlagen', description: err instanceof Error ? err.message : '' });
+                      } finally {
+                        setV5BulkBusy(false);
+                      }
+                    })();
+                  }}
+                >
+                  {v5BulkBusy ? '…' : `Alle (${daybook.calendars.length}) teilen`}
+                </Button>
+              </div>
+              <p className="text-[10px] text-muted-foreground">Einmal npub einfügen → alle Kalender als „· geteilt“ an den Partner (Banner: Annehmen).</p>
             </div>
             {v5Diag ? (
               <div className="space-y-1 rounded border border-border/60 bg-muted/20 p-2 font-mono text-[10px] leading-relaxed">
