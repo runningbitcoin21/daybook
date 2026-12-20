@@ -28,12 +28,12 @@ export function configureV5(config: V5Config | null): void {
 }
 
 export function setV5Enabled(on: boolean): void {
-  if (on) localStorage.setItem(V5_FLAG, '1');
-  else localStorage.removeItem(V5_FLAG);
+  // explicit value: v5 is the default from now on, only an explicit '0' turns it off
+  try { localStorage.setItem(V5_FLAG, on ? '1' : '0'); } catch { /* ignore */ }
 }
 
 export function isV5Enabled(): boolean {
-  try { return localStorage.getItem(V5_FLAG) === '1'; } catch { return false; }
+  try { return localStorage.getItem(V5_FLAG) !== '0'; } catch { return true; }
 }
 
 export function isV5Active(): boolean {
