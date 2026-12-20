@@ -101,6 +101,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
   const pub = await rt.cfg.signer.getPublicKey();
   const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
+  const pulledIds = new Set<string>();
 
   // 0) wraps first: a self-backup wrap means this npub already has v5 data -> restore, don't re-import v4
   const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
@@ -170,25 +171,33 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const merged = new Map<string, NostrEvent>();
   for (const ev of [...events, ...calEvents]) if (!merged.has(ev.id)) merged.set(ev.id, ev);
   const allEvents = [...merged.values()];
-  result.pulled = allEvents.length;
+  for (const ev of allEvents) pulledIds.add(ev.id);
   if (allEvents.length > 0) result.applied += await rt.repo.ingestEvents(allEvents);
   if (allEvents.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
 
-  // 5) backfill for newly joined calendars (no since, by #cal tag)
-  const backfill = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
-  if (backfill.length > 0) {
+  // 5) shared calendars: pull by #cal tag (works for link joins where the peer's pubkey is unknown)
+  const backfill = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+  const keyCals = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
+  const calPull = [...new Set([...keyCals, ...backfill])];
+  if (calPull.length > 0) {
     const left: string[] = [];
-    for (const cal of backfill) {
+    for (const cal of calPull) {
+      const full = backfill.has(cal);
       try {
-        const cevs = await client.queryAll({ kinds: ITEM_KINDS, '#cal': [cal] }, relays);
-        if (cevs.length > 0) result.applied += await rt.repo.ingestEvents(cevs);
+        const cf: Filter = { kinds: ITEM_KINDS, '#cal': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 300) }) };
+        const cevs = await client.queryAll(cf, relays);
+        if (cevs.length > 0) {
+          for (const ev of cevs) pulledIds.add(ev.id);
+          result.applied += await rt.repo.ingestEvents(cevs);
+        }
       } catch {
-        left.push(cal);
+        if (full) left.push(cal);
       }
     }
     await rt.store.setMeta(backfillKey(pub), left);
   }
 
+  result.pulled = pulledIds.size;
   result.changed = result.migrated > 0 || result.pushed > 0 || result.applied > 0 || result.wraps > 0;
   return result;
 }

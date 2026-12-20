@@ -259,9 +259,19 @@ describe('v5 sync round (mini relay)', () => {
     expect((await storeB.items.get('task:task:t3'))!.body).toMatchObject({ title: 'Koffer' });
     await storeB.close();
 
-    // back on A: giftwrap registers B as member; revoke rotates epoch+key
+    // B edits the shared calendar via link (A doesn't know B's pubkey) -> A pulls it by #cal
+    await v5db.putRow({ kind: 'tasks', id: 't4', ref: 'c3', updatedAt: clock + 3200, data: { title: 'von B' } });
+    const rb2 = await v5Round({ legacyRows: [], client: clientB, now: clock + 3300 });
+    expect(rb2.pushed).toBe(1);
     v5db.configureV5({ signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName, now: () => clock });
     v5db.setV5Enabled(true);
+    const ra2 = await v5Round({ legacyRows: [], client: clientA, now: clock + 3400 });
+    expect(ra2.applied).toBeGreaterThanOrEqual(1);
+    const storeA = new NostrDB(dbName);
+    expect((await storeA.items.get('task:task:t4'))!.body).toMatchObject({ title: 'von B' });
+    await storeA.close();
+
+    // back on A: giftwrap registers B as member; revoke rotates epoch+key
     const invC4 = await createV5Invite({ calendarId: 'c4', name: 'C4', recipient: nip19.npubEncode(pubB), baseUrl: 'https://x.test' });
     expect(invC4.wraps.length).toBe(2);
     expect(await v5Members()).toContain(pubB);
