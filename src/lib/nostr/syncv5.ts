@@ -1,8 +1,8 @@
 import { nip19, type Event as NostrEvent, type EventTemplate, type Filter } from 'nostr-tools';
 import * as v4 from '@/lib/db';
 import type { Row } from '@/lib/db';
-import { KINDS } from './kinds';
-import { buildItemDraft } from './codec';
+import { KINDS, addressFor } from './kinds';
+import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
@@ -201,6 +201,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color: p.color || '#8be9c1' } });
           liveCals.add(p.cal);
           opts.onProgress?.(`v5: „${baseName}“ wiederhergestellt`);
+          const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
+          if (dead.length > 0 && client) {
+            const n = await restoreTombstoned(rt, pub, p.cal, dead.map((r) => ({ d: r.d, type: r.type, id: r.id, iso: r.iso, epoch: r.epoch, createdAt: r.createdAt, eventId: r.eventId })), relays, client, opts.onProgress);
+            result.applied += n;
+          }
           continue;
         } catch { /* read-only or failed -> backfill attempt below */ }
       }
@@ -314,6 +319,53 @@ export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (roundInFlight) return roundInFlight;
   roundInFlight = doV5Round(opts).finally(() => { roundInFlight = null; });
   return roundInFlight;
+}
+
+/** Re-sign old item versions that a peer tombstoned (relay keeps history via #d query). */
+async function restoreTombstoned(rt: Rt, pub: string, cal: string, tombstones: { d: string; type: string; id: string; iso?: string; epoch: number; createdAt: number; eventId: string }[], relays: string[], client: RelayClient, onProgress?: (m: string) => void): Promise<number> {
+  if (tombstones.length === 0) return 0;
+  const byD = new Map(tombstones.map((t) => [t.d, t]));
+  const oldByD = new Map<string, NostrEvent>();
+  const ds = [...byD.keys()];
+  for (let i = 0; i < ds.length; i += 50) {
+    const chunk = ds.slice(i, i + 50);
+    const evs = await client.query({ kinds: ITEM_KINDS, '#d': chunk, limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+    for (const ev of evs) {
+      if (ev.tags.some((t) => t[0] === 'deleted' && t[1] === '1')) continue;
+      const d = ev.tags.find((t) => t[0] === 'd')?.[1] ?? '';
+      const cur = oldByD.get(d);
+      if (cur && cur.created_at >= ev.created_at) continue;
+      oldByD.set(d, ev);
+    }
+  }
+  const queue: { event: NostrEvent; relays: string[]; address: string }[] = [];
+  const events: NostrEvent[] = [];
+  for (const [d, old] of oldByD) {
+    const tomb = byD.get(d)!;
+    const parsed = parseItemEvent(old, { decrypt: rt.repo.decryptFor(cal, tomb.epoch) });
+    const body = parsed?.body ?? null;
+    if (!body || !parsed) continue;
+    const key = rt.repo.keyFor(cal, tomb.epoch);
+    let createdAt = Math.max(tomb.createdAt + 1, Math.floor(Date.now() / 1000));
+    let ev: NostrEvent | null = null;
+    for (let tries = 0; tries < 12; tries += 1) {
+      const draft = buildItemDraft({
+        type: tomb.type as never, id: tomb.id, iso: tomb.iso, cal, body, epoch: tomb.epoch, createdAt,
+        encryptedContent: key ? encryptWithKey(key.key, JSON.stringify(body)) : undefined,
+      });
+      const signed = await rt.cfg.signer.signEvent(draft as EventTemplate);
+      if (signed.id < tomb.eventId || createdAt > tomb.createdAt + 5) { ev = signed; break; }
+      createdAt += 1;
+    }
+    if (!ev) continue;
+    events.push(ev);
+    queue.push({ event: ev, relays, address: addressFor(tomb.type as never, tomb.id, tomb.iso) });
+  }
+  if (events.length === 0) return 0;
+  await rt.repo.ingestEvents(events);
+  await rt.outbox.enqueueMany(queue, { force: true });
+  onProgress?.(`v5: ${events.length} Einträge wiederhergestellt`);
+  return events.length;
 }
 
 async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string): Promise<void> {
