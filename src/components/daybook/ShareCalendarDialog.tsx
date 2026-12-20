@@ -85,6 +85,27 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
 
   useEffect(loadMembers, [calendar.id, v5]);
 
+  async function invitePerson() {
+    if (!v5Recipient.trim()) return;
+    setBusy(true);
+    try {
+      await createV5Invite({
+        calendarId: calendar.id, name: calendar.name, baseUrl: window.location.origin,
+        recipient: v5Recipient.trim(), role: v5Role,
+      });
+      toast({ title: 'Einladung gesendet', description: 'Oben in der Partner-App: Annehmen.' });
+      setV5Recipient('');
+      setV5Code('');
+      setV5Link('');
+      loadMembers();
+      window.dispatchEvent(new Event('daybook5:ready'));
+    } catch (err) {
+      toast({ title: 'Senden fehlgeschlagen', description: err instanceof Error ? err.message : '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function makeV5() {
     setBusy(true);
     try {
@@ -199,125 +220,73 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
         <DialogHeader>
           <DialogTitle>Teilen · {calendar.name}</DialogTitle>
           <DialogDescription>
-            Code erzeugen und weitergeben — 7 Tage gültig. Wer ihn einlöst, sieht den Kalender und schreibt mit.
+            {v5 ? 'Person per npub einladen — oder Code teilen.' : 'Code erzeugen und weitergeben — 7 Tage gültig. Wer ihn einlöst, sieht den Kalender und schreibt mit.'}
           </DialogDescription>
         </DialogHeader>
         {v5 ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-muted-foreground">
-              Link + optional Giftwrap an npub. Key nur im Link-Fragment.
-            </p>
-            <div className="flex gap-2">
-              <select
-                aria-label="Rolle"
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-                value={v5Role}
-                onChange={(e) => setV5Role(e.target.value === 'read' ? 'read' : 'write')}
-              >
-                <option value="write">schreiben</option>
-                <option value="read">lesen</option>
-              </select>
-              <input
-                aria-label="Empfänger npub"
-                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
-                placeholder="npub… (Einladung in seine App)"
-                value={v5Recipient}
-                onChange={(e) => setV5Recipient(e.target.value)}
-                spellCheck={false}
-              />
-              <label className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input" aria-label="npub/Code per QR scannen">
-                <ScanLine className="size-4" aria-hidden="true" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ''; if (f) void scanQrFile(f); }}
-                />
-              </label>
-            </div>
-            {contacts.length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {contacts.slice(0, 12).map((c) => (
-                  <button
-                    key={c.pubkey}
-                    type="button"
-                    onClick={() => setV5Recipient(c.pubkey)}
-                    className={`rounded-full border px-2 py-0.5 text-[11px] ${v5Recipient === c.pubkey ? 'border-primary bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground'}`}
-                  >
-                    {c.name || c.pubkey.slice(0, 10) + '…'}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <Button onClick={() => void makeV5()} disabled={busy}>Einladung erzeugen</Button>
-            {v5Code ? (
-              <div className="space-y-1 rounded border border-border/60 p-2">
-                <p className="text-xs font-medium">Einladungscode</p>
-                <p className="select-all break-all rounded bg-muted p-2 text-center font-mono text-[13px] tracking-tight">
-                  {v5Code}
-                </p>
+          <div className="flex flex-col gap-3">
+            <section className="space-y-1.5">
+              <p className="text-sm font-medium">Person einladen</p>
+              <p className="text-[11px] text-muted-foreground">Kontakt antippen oder npub einfügen. Die Person bekommt oben in Daybook „Annehmen“.</p>
+              {contacts.length > 0 ? (
                 <div className="flex flex-wrap gap-1">
-                  <Button size="sm" variant="outline" onClick={() => void shareV5()}>
-                    <Share2 className="size-3.5" aria-hidden="true" /> Code teilen
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(v5Code);
-                      toast({ title: 'Code kopiert' });
-                    }}
-                  >
-                    <Copy className="size-3.5" aria-hidden="true" /> Code kopieren
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setV5QrFor(v5QrFor === 'code' ? null : 'code')}>
-                    <QrCode className="size-3.5" aria-hidden="true" /> QR
-                  </Button>
+                  {contacts.slice(0, 12).map((c) => (
+                    <button
+                      key={c.pubkey}
+                      type="button"
+                      onClick={() => setV5Recipient(c.pubkey)}
+                      className={`rounded-full border px-2 py-0.5 text-[11px] ${v5Recipient === c.pubkey ? 'border-primary bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground'}`}
+                    >
+                      {c.name || c.pubkey.slice(0, 10) + '…'}
+                    </button>
+                  ))}
                 </div>
-                {v5QrFor === 'code' && v5QrData ? (
-                  <img src={v5QrData} alt="QR-Code der Einladung" className="mx-auto size-40 rounded bg-white p-1" />
-                ) : null}
-                <details className="text-[11px] text-muted-foreground">
-                  <summary className="cursor-pointer">Oder als Link</summary>
-                  <textarea
-                    readOnly
-                    rows={2}
-                    className="mt-1 w-full break-all rounded border border-border/60 bg-background p-1 font-mono text-[10px]"
-                    value={v5Link}
-                    onFocus={(e) => e.currentTarget.select()}
-                  />
-                </details>
-              </div>
-            ) : null}
-            <div className="space-y-1 rounded border border-border/60 p-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium">Mein npub</p>
-                <div className="flex gap-1">
-                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => { void navigator.clipboard?.writeText(ownNpub); toast({ title: 'npub kopiert' }); }}>
-                    <Copy className="size-3" aria-hidden="true" /> Kopieren
-                  </Button>
-                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setV5QrFor(v5QrFor === 'own' ? null : 'own')}>
-                    <QrCode className="size-3" aria-hidden="true" /> QR
-                  </Button>
-                </div>
-              </div>
-              <p className="break-all font-mono text-[10px]">{ownNpub || '—'}</p>
-              {v5QrFor === 'own' && v5QrData ? (
-                <img src={v5QrData} alt="QR-Code meines npub" className="mx-auto size-40 rounded bg-white p-1" />
               ) : null}
-            </div>
-            <div className="space-y-1 rounded border border-border/60 p-2">
+              <div className="flex gap-1">
+                <input
+                  aria-label="Empfänger npub"
+                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                  placeholder="npub1…"
+                  value={v5Recipient}
+                  onChange={(e) => setV5Recipient(e.target.value)}
+                  spellCheck={false}
+                />
+                <label className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border border-input" aria-label="npub/Code per QR scannen">
+                  <ScanLine className="size-4" aria-hidden="true" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ''; if (f) void scanQrFile(f); }}
+                  />
+                </label>
+                <select
+                  aria-label="Rolle"
+                  className="h-9 rounded-md border border-input bg-background px-1 text-xs"
+                  value={v5Role}
+                  onChange={(e) => setV5Role(e.target.value === 'read' ? 'read' : 'write')}
+                >
+                  <option value="write">schreiben</option>
+                  <option value="read">lesen</option>
+                </select>
+                <Button size="sm" className="h-9 shrink-0" onClick={() => void invitePerson()} disabled={busy || !v5Recipient.trim()}>
+                  Einladen
+                </Button>
+              </div>
+            </section>
+
+            <section className="space-y-1 rounded border border-border/60 p-2">
               <p className="text-xs font-medium">Mitglieder ({v5MemberList.length})</p>
               {v5MemberList.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">Noch keine weiteren Mitglieder bekannt.</p>
+                <p className="text-[11px] text-muted-foreground">Noch niemand da.</p>
               ) : v5MemberList.map((m) => (
                 <div key={m} className="flex items-center justify-between gap-2 text-xs">
                   <span className="truncate font-mono">{m.slice(0, 12)}…</span>
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-9 w-9 shrink-0 p-0"
+                    className="h-8 w-8 shrink-0 p-0"
                     aria-label={`Zugriff für ${m.slice(0, 8)} entziehen`}
                     onClick={() => void revokeV5(m)}
                     disabled={busy}
@@ -326,16 +295,74 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
                   </Button>
                 </div>
               ))}
-            </div>
-            <div className="flex gap-2">
-              <input
-                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
-                placeholder="Code DB5-… oder Link"
-                value={invite}
-                onChange={(e) => setInvite(e.target.value)}
-              />
-              <Button size="sm" onClick={() => void joinV5()} disabled={busy || !invite.trim()}>Beitreten</Button>
-            </div>
+            </section>
+
+            <section className="space-y-1.5">
+              <p className="text-sm font-medium">Ohne npub: Code teilen</p>
+              <Button size="sm" variant="outline" onClick={() => void makeV5()} disabled={busy}>
+                Einladungscode erzeugen
+              </Button>
+              {v5Code ? (
+                <div className="space-y-1 rounded border border-border/60 p-2">
+                  <p className="select-all break-all rounded bg-muted p-2 text-center font-mono text-[13px] tracking-tight">
+                    {v5Code}
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    <Button size="sm" variant="outline" onClick={() => void shareV5()}>
+                      <Share2 className="size-3.5" aria-hidden="true" /> Teilen
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard?.writeText(v5Code); toast({ title: 'Code kopiert' }); }}>
+                      <Copy className="size-3.5" aria-hidden="true" /> Kopieren
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setV5QrFor(v5QrFor === 'code' ? null : 'code')}>
+                      <QrCode className="size-3.5" aria-hidden="true" /> QR
+                    </Button>
+                  </div>
+                  {v5QrFor === 'code' && v5QrData ? (
+                    <img src={v5QrData} alt="QR-Code der Einladung" className="mx-auto size-40 rounded bg-white p-1" />
+                  ) : null}
+                  <details className="text-[11px] text-muted-foreground">
+                    <summary className="cursor-pointer">Als Link</summary>
+                    <textarea
+                      readOnly
+                      rows={2}
+                      className="mt-1 w-full break-all rounded border border-border/60 bg-background p-1 font-mono text-[10px]"
+                      value={v5Link}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </details>
+                </div>
+              ) : null}
+            </section>
+
+            <details className="rounded border border-border/60 p-2">
+              <summary className="cursor-pointer text-xs font-medium">Einladung erhalten? Code einfügen</summary>
+              <div className="mt-1.5 flex gap-1">
+                <input
+                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                  placeholder="DB5-… oder Link"
+                  value={invite}
+                  onChange={(e) => setInvite(e.target.value)}
+                />
+                <Button size="sm" className="h-9" onClick={() => void joinV5()} disabled={busy || !invite.trim()}>Beitreten</Button>
+              </div>
+            </details>
+
+            <details className="rounded border border-border/60 p-2 text-xs">
+              <summary className="cursor-pointer font-medium">Mein npub</summary>
+              <div className="mt-1.5 flex items-center gap-1">
+                <p className="min-w-0 flex-1 break-all font-mono text-[10px]">{ownNpub || '—'}</p>
+                <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[11px]" onClick={() => { void navigator.clipboard?.writeText(ownNpub); toast({ title: 'npub kopiert' }); }}>
+                  Kopieren
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[11px]" onClick={() => setV5QrFor(v5QrFor === 'own' ? null : 'own')}>
+                  QR
+                </Button>
+              </div>
+              {v5QrFor === 'own' && v5QrData ? (
+                <img src={v5QrData} alt="QR-Code meines npub" className="mx-auto mt-1 size-40 rounded bg-white p-1" />
+              ) : null}
+            </details>
           </div>
         ) : (
         <div className="flex flex-col gap-2">
