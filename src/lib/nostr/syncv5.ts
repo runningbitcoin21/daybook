@@ -196,9 +196,12 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const row = await rt.store.get('calendar', p.cal);
       if (row?.deleted && row.author !== pub) {
         try {
-          const baseName = p.name || 'Kalender';
+          const old = await oldCalendarLabel(rt, p.cal, client, relays);
+          const baseName = old.name || p.name || rt.cfg.keyring.label(p.cal).name || 'Kalender';
           const name = /· geteilt$/i.test(baseName) ? baseName : `${baseName} · geteilt`;
-          await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color: p.color || '#8be9c1' } });
+          const color = old.color || p.color || rt.cfg.keyring.label(p.cal).color || '#8be9c1';
+          rt.cfg.keyring.setLabel(p.cal, name, color);
+          await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color } });
           liveCals.add(p.cal);
           opts.onProgress?.(`v5: „${baseName}“ wiederhergestellt`);
           const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
@@ -214,14 +217,35 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   }
   if (bfChanged) await rt.store.setMeta(backfillKey(pub), bfNow);
 
-  // 1b2) live calendar but peer-tombstoned items -> restore them from relay history
+  // 1b2) live calendar but peer-tombstoned items -> restore them from relay history;
+  //      also remember names in the keyring + fix generic "Kalender · geteilt" labels
   if (client) {
+    let labelsDirty = false;
     for (const p of rt.cfg.keyring.all()) {
+      const calRow = await rt.store.get('calendar', p.cal);
+      if (calRow && !calRow.deleted) {
+        const body = calRow.body ?? rt.repo.read(calRow);
+        const cname = typeof body?.name === 'string' ? body.name : '';
+        const ccolor = typeof body?.color === 'string' ? body.color : undefined;
+        if (cname && /^Kalender( · geteilt)?$/i.test(cname)) {
+          const old = await oldCalendarLabel(rt, p.cal, client, relays);
+          if (old.name && old.name !== cname) {
+            const fixed = /· geteilt$/i.test(old.name) ? old.name : `${old.name} · geteilt`;
+            rt.cfg.keyring.setLabel(p.cal, fixed, old.color || ccolor);
+            labelsDirty = true;
+            await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { ...(body ?? {}), name: fixed, color: old.color || ccolor || '#8be9c1' } });
+          }
+        } else if (cname && (rt.cfg.keyring.label(p.cal).name !== cname || (ccolor && rt.cfg.keyring.label(p.cal).color !== ccolor))) {
+          rt.cfg.keyring.setLabel(p.cal, cname, ccolor);
+          labelsDirty = true;
+        }
+      }
       const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
       if (dead.length === 0) continue;
       const n = await restoreTombstoned(rt, pub, p.cal, dead.map((r) => ({ d: r.d, type: r.type, id: r.id, iso: r.iso, epoch: r.epoch, createdAt: r.createdAt, eventId: r.eventId })), relays, client, opts.onProgress);
       result.applied += n;
     }
+    if (labelsDirty) saveKeyring(rt.cfg.keyring);
   }
 
   // 1c) new relay added to the list -> upload existing history automatically
@@ -376,6 +400,32 @@ async function restoreTombstoned(rt: Rt, pub: string, cal: string, tombstones: {
   await rt.outbox.enqueueMany(queue, { force: true });
   onProgress?.(`v5: ${events.length} Einträge wiederhergestellt`);
   return events.length;
+}
+
+/** Recover a calendar's original name/color from relay history (#d) or v4 rows. */
+async function oldCalendarLabel(rt: Rt, cal: string, client: RelayClient | null, relays: string[]): Promise<{ name?: string; color?: string }> {
+  if (client) {
+    try {
+      const evs = await client.query({ kinds: [KINDS.calendar], '#d': [`cal:${cal}`], limit: 10 }, relays);
+      const olds = evs.filter((e) => !e.tags.some((t) => t[0] === 'deleted' && t[1] === '1') && e.content.length > 0)
+        .sort((a, b) => b.created_at - a.created_at);
+      for (const ev of olds) {
+        const ep = Number(ev.tags.find((t) => t[0] === 'epoch')?.[1] ?? 0);
+        const parsed = parseItemEvent(ev, { decrypt: rt.repo.decryptFor(cal, ep) });
+        const b = parsed?.body;
+        if (b && typeof b.name === 'string' && b.name.trim()) {
+          return { name: b.name, color: typeof b.color === 'string' ? b.color : undefined };
+        }
+      }
+    } catch { /* relay history optional */ }
+  }
+  try {
+    const rows = await v4.allRows();
+    const row = rows.find((r) => r.kind === 'calendars' && r.id === cal);
+    const b = row?.data as { name?: string; color?: string } | undefined;
+    if (b?.name) return { name: b.name, color: b.color };
+  } catch { /* ignore */ }
+  return {};
 }
 
 async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string): Promise<void> {

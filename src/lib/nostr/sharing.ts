@@ -293,6 +293,19 @@ export async function rotateCalendar(opts: {
 
 export class CalendarKeyring {
   private byCal = new Map<string, Map<number, { key: string; role: ShareRole }>>();
+  private labels = new Map<string, { name?: string; color?: string }>();
+
+  /** Remember display name/color per calendar (survives resurrects). */
+  setLabel(cal: string, name?: string, color?: string): void {
+    const cur = this.labels.get(cal) ?? {};
+    if (name) cur.name = name;
+    if (color) cur.color = color;
+    if (cur.name || cur.color) this.labels.set(cal, cur);
+  }
+
+  label(cal: string): { name?: string; color?: string } {
+    return this.labels.get(cal) ?? {};
+  }
 
   add(payload: SharePayload): void {
     calendarKeyBytes(payload);
@@ -301,6 +314,7 @@ export class CalendarKeyring {
     const cur = m.get(payload.epoch);
     // write role wins if the same epoch arrives twice
     if (!cur || (cur.role === 'read' && payload.role === 'write')) m.set(payload.epoch, { key: payload.key, role: payload.role });
+    if (payload.name || payload.color) this.setLabel(payload.cal, payload.name, payload.color);
   }
 
   current(cal: string): { epoch: number; key: string; role: ShareRole } | null {
@@ -331,7 +345,8 @@ export class CalendarKeyring {
   all(): SharePayload[] {
     const out: SharePayload[] = [];
     for (const [cal, m] of this.byCal) {
-      for (const [epoch, v] of m) out.push({ v: 5, cal, epoch, key: v.key, role: v.role });
+      const lb = this.labels.get(cal) ?? {};
+      for (const [epoch, v] of m) out.push({ v: 5, cal, epoch, key: v.key, role: v.role, ...lb });
     }
     return out;
   }
