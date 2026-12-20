@@ -26,7 +26,7 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
-import { republishAllV5, resetV5Local } from '@/lib/nostr/syncv5';
+import { republishAllV5, resetV5Local, rewrapAllKeys, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
@@ -158,16 +158,21 @@ export function SettingsPane({
   const [v5On, setV5On] = useState(() => isV5Enabled());
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
   const [v5Npub, setV5Npub] = useState(() => currentV5Npub());
+  const [v5Diag, setV5Diag] = useState<V5Stats | null>(null);
 
   const refreshDevices = () => {
     void listDevices().then(setDevices).catch(() => setDevices([]));
   };
 
   useEffect(() => {
-    const syncNpub = () => setV5Npub(currentV5Npub());
+    const syncNpub = () => {
+      setV5Npub(currentV5Npub());
+      void v5Stats().then(setV5Diag).catch(() => setV5Diag(null));
+    };
     syncNpub();
+    const t = window.setInterval(syncNpub, 2500);
     window.addEventListener('daybook5:ready', syncNpub);
-    return () => window.removeEventListener('daybook5:ready', syncNpub);
+    return () => { window.removeEventListener('daybook5:ready', syncNpub); window.clearInterval(t); };
   }, []);
 
   useEffect(() => {
@@ -517,6 +522,28 @@ export function SettingsPane({
                 }}
               >
                 Alles zu Relays hochladen
+              </Button>
+            </div>
+            {v5Diag ? (
+              <div className="space-y-1 rounded border border-border/60 bg-muted/20 p-2 font-mono text-[10px] leading-relaxed">
+                <div>keys {v5Diag.keys.length}: {v5Diag.keys.map((k) => `${k.cal.slice(0, 6)}:${k.epoch}:${k.role[0]}`).join(' · ') || '—'}</div>
+                <div>items {v5Diag.live}/{v5Diag.items} · locked {v5Diag.locked} · cals {v5Diag.cals} (locked {v5Diag.calsLocked})</div>
+                <div>backfill {v5Diag.backfill.length} · self {v5Diag.selfwrapped} · wraps {v5Diag.seenWraps}</div>
+              </div>
+            ) : null}
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={!v5On}
+                onClick={() => {
+                  void rewrapAllKeys()
+                    .then((n) => toast({ title: `${n} Keys neu gesichert`, description: 'Auf den Relays abgelegt' }))
+                    .catch((err: Error) => toast({ title: 'Sichern fehlgeschlagen', description: err.message }));
+                }}
+              >
+                Keys neu sichern
               </Button>
             </div>
             <p className="text-[11px] leading-snug text-muted-foreground">

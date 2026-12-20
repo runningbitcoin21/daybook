@@ -419,3 +419,61 @@ export async function resetV5Local(): Promise<void> {
     window.dispatchEvent(new Event('daybook5:ready'));
   }
 }
+
+
+export interface V5Stats {
+  keys: { cal: string; epoch: number; role: string }[];
+  items: number;
+  live: number;
+  locked: number;
+  cals: number;
+  calsLocked: number;
+  backfill: string[];
+  selfwrapped: number;
+  seenWraps: number;
+}
+
+export async function v5Stats(): Promise<V5Stats | null> {
+  const rt = getV5Runtime();
+  if (!rt) return null;
+  const pub = await rt.cfg.signer.getPublicKey();
+  const rows = await rt.store.list();
+  let locked = 0, cals = 0, calsLocked = 0;
+  for (const r of rows) {
+    if (r.deleted) continue;
+    const body = r.body ?? rt.repo.read(r);
+    if (r.type === 'calendar') {
+      cals += 1;
+      if (!body) calsLocked += 1;
+    }
+    if (r.encrypted && !body) locked += 1;
+  }
+  const m = await rt.store.getMeta<string[]>(selfWrappedKey(pub));
+  const seen = await rt.store.getMeta<string[]>(seenWrapsKey(pub));
+  const bf = await rt.store.getMeta<string[]>(backfillKey(pub));
+  return {
+    keys: rt.cfg.keyring.all().map((p) => ({ cal: p.cal, epoch: p.epoch, role: p.role })),
+    items: rows.length,
+    live: rows.filter((r) => !r.deleted).length,
+    locked,
+    cals,
+    calsLocked,
+    backfill: bf ?? [],
+    selfwrapped: m?.length ?? 0,
+    seenWraps: seen?.length ?? 0,
+  };
+}
+
+/** Forget which keys were backed up and wrap every key in the keyring again (publish next rounds). */
+export async function rewrapAllKeys(): Promise<number> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const pub = await rt.cfg.signer.getPublicKey();
+  await rt.store.setMeta(selfWrappedKey(pub), []);
+  const n = await ensureSelfWraps(rt, pub, rt.cfg.relays ?? []);
+  if ((rt.cfg.relays?.length ?? 0) > 0) {
+    const client = clientFor(rt.cfg.relays ?? []);
+    await client.flush(rt.outbox, rt.cfg.relays ?? [], Date.now(), 32, 2500);
+  }
+  return n;
+}
