@@ -93,7 +93,7 @@ export class RelayClient {
   }
 
   /** Query with pagination for relays that cap each REQ (e.g. Primal 500): walks `until` backwards. */
-  async queryAll(filter: Filter, relays: string[] = this.relays, pageLimit = 500, maxPages = 20): Promise<NostrEvent[]> {
+  async queryAll(filter: Filter, relays: string[] = this.relays, pageLimit = 500, maxPages = 20, onPage?: (page: number, got: number, total: number) => void): Promise<NostrEvent[]> {
     const seen = new Map<string, NostrEvent>();
     let until = filter.until;
     for (let page = 0; page < maxPages; page += 1) {
@@ -105,6 +105,7 @@ export class RelayClient {
         if (!seen.has(ev.id)) { seen.set(ev.id, ev); added += 1; }
         if (ev.created_at < minTs) minTs = ev.created_at;
       }
+      onPage?.(page + 1, evs.length, seen.size);
       if (evs.length === 0 || added === 0) break;
       // Never treat a short page as the end: Primal sometimes returns < limit (or our
       // query timeout fires before EOSE). Keep walking until a page adds nothing.

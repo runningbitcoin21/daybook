@@ -91,7 +91,10 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
   return res.events.length;
 }
 
+let roundGeneration = 0;
+
 async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
+  const gen = roundGeneration;
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
   const relays = opts.relays ?? rt.cfg.relays ?? [];
@@ -121,6 +124,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     }
     if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
   }
+  if (gen !== roundGeneration) return result; // reset while we were querying
 
   // 1) first run on an empty v5 store: import v4 rows (once per account, never on restore)
   const hasData = (await rt.store.count()) > 0;
@@ -157,10 +161,18 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     authors,
     ...(since ? { since: Math.max(0, since - 300) } : {}),
   };
-  const events: NostrEvent[] = await client.queryAll(filter, relays).catch(() => [] as NostrEvent[]);
-  result.pulled = events.length;
-  if (events.length > 0) result.applied += await rt.repo.ingestEvents(events);
-  if (events.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
+  const pageProgress = (p: number, got: number, total: number) => opts.onProgress?.(`v5: hole Seite ${p} · ${total} …`);
+  const events: NostrEvent[] = await client.queryAll(filter, relays, 500, 20, pageProgress).catch(() => [] as NostrEvent[]);
+  // calendars separately (tiny, critical for the UI) so they land even if event pagination hiccups
+  const calFilter: Filter = { kinds: [KINDS.calendar], authors, ...(since ? { since: Math.max(0, since - 300) } : {}) };
+  const calEvents: NostrEvent[] = await client.queryAll(calFilter, relays).catch(() => [] as NostrEvent[]);
+  if (gen !== roundGeneration) return result; // reset happened mid-pull — discard stale data
+  const merged = new Map<string, NostrEvent>();
+  for (const ev of [...events, ...calEvents]) if (!merged.has(ev.id)) merged.set(ev.id, ev);
+  const allEvents = [...merged.values()];
+  result.pulled = allEvents.length;
+  if (allEvents.length > 0) result.applied += await rt.repo.ingestEvents(allEvents);
+  if (allEvents.length > 0) await rt.store.setMeta(cursorKey(pub), Math.floor((opts.now ?? Date.now()) / 1000));
 
   // 5) backfill for newly joined calendars (no since, by #cal tag)
   const backfill = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
@@ -395,6 +407,8 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
 export async function resetV5Local(): Promise<void> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
+  roundGeneration += 1;
+  if (roundInFlight) await roundInFlight.catch(() => undefined);
   await rt.db.items.clear();
   await rt.db.outbox.clear();
   await rt.db.meta.clear();
