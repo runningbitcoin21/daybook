@@ -248,6 +248,44 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     if (labelsDirty) saveKeyring(rt.cfg.keyring);
   }
 
+  // 1b3) undo orphan-repair misassignments: body.calendarId (or relay history c-tag) points to a known calendar
+  {
+    const cals = await rt.store.live('calendar');
+    const knownCals = new Set(cals.map((c) => c.id));
+    const nameById = new Map(cals.map((c) => [c.id, String((c.body ?? rt.repo.read(c))?.name ?? '')]));
+    const privIds = new Set(cals.filter((c) => /^Private$/i.test(nameById.get(c.id) ?? '')).map((c) => c.id));
+    const liveItems = (await rt.store.live()).filter((r) => r.type !== 'calendar' && r.cal);
+    const moves: { r: (typeof liveItems)[number]; to: string }[] = [];
+    const ambiguous: (typeof liveItems)[number][] = [];
+    for (const r of liveItems) {
+      const body = r.body ?? rt.repo.read(r);
+      const bc = body && typeof body.calendarId === 'string' ? body.calendarId : '';
+      if (bc && bc !== r.cal && knownCals.has(bc)) { moves.push({ r, to: bc }); continue; }
+      if (privIds.has(r.cal) && client) ambiguous.push(r);
+    }
+    if (ambiguous.length > 0 && client) {
+      const byD = new Map(ambiguous.map((r) => [r.d, r]));
+      for (let i = 0; i < ambiguous.length; i += 50) {
+        const chunk = ambiguous.slice(i, i + 50);
+        const evs = await client.query({ kinds: ITEM_KINDS, '#d': chunk.map((r) => r.d), limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+        for (const ev of evs) {
+          if (ev.tags.some((t) => t[0] === 'deleted' && t[1] === '1') || ev.content.length === 0) continue;
+          const d = ev.tags.find((t) => t[0] === 'd')?.[1] ?? '';
+          const r = byD.get(d);
+          if (!r) continue;
+          const ec = ev.tags.find((t) => t[0] === 'c')?.[1] ?? ev.tags.find((t) => t[0] === 'cal')?.[1] ?? '';
+          if (ec && ec !== r.cal && knownCals.has(ec)) { moves.push({ r, to: ec }); byD.delete(d); }
+        }
+      }
+    }
+    for (const { r, to } of moves) {
+      const body = r.body ?? rt.repo.read(r);
+      if (!body) continue;
+      await rt.repo.put({ type: r.type, id: r.id, iso: r.iso, cal: to, body: { ...body, calendarId: to } });
+    }
+    if (moves.length > 0) opts.onProgress?.(`v5: ${moves.length} Einträge dem richtigen Kalender zugeordnet`);
+  }
+
   // 1c) new relay added to the list -> upload existing history automatically
   const knownRelays = (await rt.store.getMeta<string[]>(relaysKnownKey(pub))) ?? [];
   const newRelays = knownRelays.length > 0 ? relays.filter((r) => !knownRelays.includes(r)) : [];

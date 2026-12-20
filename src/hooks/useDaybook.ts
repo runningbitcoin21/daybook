@@ -134,7 +134,8 @@ export function useDaybookState(identity: Identity | null) {
     const all = await db.allRows();
     const cals = all.filter((r) => r.kind === 'calendars');
     const orphans = all.filter((r) => r.kind === 'events' && !cals.some((c) => c.id === r.ref));
-    if (orphans.length === 0) return;
+    // v5: never steal events of a temporarily missing calendar into Private
+    if (orphans.length === 0 || (await import('@/lib/nostr/v5db')).isV5Active()) return;
     let target = cals[0]?.id;
     if (!target) {
       target = crypto.randomUUID();

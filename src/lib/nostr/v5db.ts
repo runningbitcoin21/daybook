@@ -86,12 +86,14 @@ function itemToLegacyRow(h: ReturnType<typeof getHandle>, row: ItemRow): Row | n
   const body = row.deleted ? null : (row.body ?? h.repo.read(row));
   if (!body) return null;
   const kind = TYPE_TO_LEGACY[row.type];
+  // v5 row.cal is the source of truth; old bodies may carry a stale/foreign calendarId
+  const data = row.type === 'calendar' || !row.cal ? { ...body } : { ...body, calendarId: row.cal };
   return {
     kind,
     id: row.id,
     ref: row.type === 'calendar' ? '' : row.cal,
-    updatedAt: rowUpdatedAt(row, body),
-    data: { ...body },
+    updatedAt: rowUpdatedAt(row, data),
+    data,
   };
 }
 
