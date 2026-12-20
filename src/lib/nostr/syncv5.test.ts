@@ -6,7 +6,7 @@ import { finalizeEvent, generateSecretKey, nip19, type Event as NostrEvent, type
 import type { Row } from '@/lib/db';
 import {
   acceptV5Invite, buildItemDraft, buildSharePayload, createCalendarKey, createV5Invite, decryptBody, encryptWithKey,
-  NostrDB, RelayClient, republishAllV5, revokeV5Member, signItem, v5Members, v5Round, wrapShareInvites,
+  acceptV5InviteById, listV5Invites, NostrDB, RelayClient, republishAllV5, revokeV5Member, signItem, v5Members, v5Round, wrapShareInvites,
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
@@ -170,8 +170,16 @@ describe('v5 sync round (mini relay)', () => {
 
     const r2 = await v5Round({ legacyRows: [], client, now: clock + 2000 });
     expect(r2.wraps).toBe(1);
+    // standard flow: invite waits as pending banner until accepted
+    expect(keyring.current('c2')).toBeNull();
+    const pending = await listV5Invites();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ cal: 'c2', epoch: 1, key: c2key, role: 'write', name: 'Shared' });
+    await acceptV5InviteById(pending[0].id);
     expect(keyring.current('c2')!.key).toBe(c2key);
-    expect(r2.applied).toBe(1);
+    expect(await listV5Invites()).toHaveLength(0);
+    const r2b = await v5Round({ legacyRows: [], client, now: clock + 2500 });
+    expect(r2b.applied).toBe(1);
     const store2 = new NostrDB(dbName);
     expect((await store2.items.get('task:task:s1'))!.body).toEqual({ title: 'geteilt' });
     await store2.close();

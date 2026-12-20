@@ -40,6 +40,7 @@ const seenWrapsKey = (pub: string) => `v5:wraps:${pub}`;
 const backfillKey = (pub: string) => `v5:backfill:${pub}`;
 const selfWrappedKey = (pub: string) => `v5:selfwrapped:${pub}`;
 const relaysKnownKey = (pub: string) => `v5:relaysKnown:${pub}`;
+const invitesKey = (pub: string) => `v5:invites:${pub}`;
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -115,11 +116,18 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       try {
         const opened = await unwrapShareInvite(w, rt.cfg.signer);
         const isSelf = opened.sender === pub;
-        if (isSelf) restored = true;
-        await addInvite(rt, pub, opened.payload, opened.sender);
+        if (isSelf) {
+          restored = true;
+          await addInvite(rt, pub, opened.payload, opened.sender);
+        } else {
+          await addPendingInvite(rt, pub, {
+            id: w.id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
+            role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: w.created_at,
+          });
+          result.wraps += 1;
+        }
         seen.add(w.id);
         newSeen += 1;
-        if (!isSelf) result.wraps += 1;
       } catch {
         // not ours or malformed — ignore
       }
@@ -264,6 +272,54 @@ async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: str
     const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
     if (!bf.includes(payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, payload.cal]);
   }
+}
+
+export interface PendingV5Invite {
+  id: string;
+  cal: string;
+  epoch: number;
+  key: string;
+  role: ShareRole;
+  name?: string;
+  sender: string; // npub hex
+  at: number;
+}
+
+async function addPendingInvite(rt: Rt, pub: string, inv: PendingV5Invite): Promise<void> {
+  const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+  if (list.some((x) => x.id === inv.id)) return;
+  await rt.store.setMeta(invitesKey(pub), [...list, inv].slice(-50));
+}
+
+export async function listV5Invites(): Promise<PendingV5Invite[]> {
+  const rt = getV5Runtime();
+  if (!rt) return [];
+  const pub = await rt.cfg.signer.getPublicKey();
+  return (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+}
+
+export async function acceptV5InviteById(id: string): Promise<PendingV5Invite | null> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const pub = await rt.cfg.signer.getPublicKey();
+  const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+  const inv = list.find((x) => x.id === id);
+  if (!inv) return null;
+  const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
+  await addInvite(rt, pub, payload, inv.sender);
+  await rt.store.setMeta(invitesKey(pub), list.filter((x) => x.id !== id));
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event('daybook5:ready'));
+  }
+  return inv;
+}
+
+export async function declineV5Invite(id: string): Promise<void> {
+  const rt = getV5Runtime();
+  if (!rt) return;
+  const pub = await rt.cfg.signer.getPublicKey();
+  const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+  await rt.store.setMeta(invitesKey(pub), list.filter((x) => x.id !== id));
 }
 
 /** Self-backup: wrap every known calendar key to our own npub once (new device restore). */
