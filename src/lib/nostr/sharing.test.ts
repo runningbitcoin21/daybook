@@ -39,6 +39,22 @@ describe('sharing: calendar key + invite link', () => {
   });
 });
 
+describe('sharing: keyring key rotation at same epoch', () => {
+  it('incoming key wins, old key stays as decrypt fallback and survives JSON round-trip', () => {
+    const oldKey = createCalendarKey();
+    const newKey = createCalendarKey();
+    const kr = new CalendarKeyring();
+    kr.add(buildSharePayload({ cal: 'c9', epoch: 0, key: oldKey, role: 'write', name: 'Fam' }));
+    kr.add(buildSharePayload({ cal: 'c9', epoch: 0, key: newKey, role: 'write', name: 'Fam' }));
+    expect(kr.current('c9')?.key).toBe(newKey);
+    expect(kr.keysFor('c9', 0)).toEqual([newKey, oldKey]);
+    const kr2 = new CalendarKeyring();
+    for (const p of kr.all()) kr2.add(p);
+    expect(kr2.current('c9')?.key).toBe(newKey);
+    expect(kr2.keysFor('c9', 0)).toEqual([newKey, oldKey]);
+  });
+});
+
 describe('sharing: compact invite code', () => {
   it('round-trips UUID calendar codes (DB5-…, 72 chars) incl. role/epoch; rejects junk', () => {
     const p = { cal: '6140c5f8-1234-4abc-8def-1234567890ab', epoch: 3, key, role: 'read' as const };

@@ -15,6 +15,8 @@ export interface SharePayload {
   role: ShareRole;
   name?: string;
   color?: string;
+  /** older keys kept for decrypting legacy items at the same epoch */
+  alts?: string[];
   createdAt?: number;
 }
 
@@ -294,6 +296,7 @@ export async function rotateCalendar(opts: {
 export class CalendarKeyring {
   private byCal = new Map<string, Map<number, { key: string; role: ShareRole }>>();
   private labels = new Map<string, { name?: string; color?: string }>();
+  private alts = new Map<string, string[]>();
 
   /** Remember display name/color per calendar (survives resurrects). */
   setLabel(cal: string, name?: string, color?: string): void {
@@ -312,8 +315,21 @@ export class CalendarKeyring {
     let m = this.byCal.get(payload.cal);
     if (!m) { m = new Map(); this.byCal.set(payload.cal, m); }
     const cur = m.get(payload.epoch);
-    // write role wins if the same epoch arrives twice
-    if (!cur || (cur.role === 'read' && payload.role === 'write')) m.set(payload.epoch, { key: payload.key, role: payload.role });
+    if (cur && cur.key !== payload.key) {
+      // same epoch, new key (e.g. key was regenerated): keep the old one as decrypt fallback
+      const list = this.alts.get(payload.cal) ?? [];
+      if (!list.includes(cur.key)) list.push(cur.key);
+      for (const a of payload.alts ?? []) if (!list.includes(a)) list.push(a);
+      this.alts.set(payload.cal, list);
+    }
+    for (const a of payload.alts ?? []) {
+      if (a === payload.key) continue;
+      const list = this.alts.get(payload.cal) ?? [];
+      if (!list.includes(a)) list.push(a);
+      this.alts.set(payload.cal, list);
+    }
+    // incoming/write wins for encryption; old keys stay as fallback
+    if (!cur || (cur.role === 'read' && payload.role === 'write') || cur.key !== payload.key) m.set(payload.epoch, { key: payload.key, role: payload.role });
     if (payload.name || payload.color) this.setLabel(payload.cal, payload.name, payload.color);
   }
 
@@ -327,6 +343,13 @@ export class CalendarKeyring {
 
   keyFor(cal: string, epoch: number): string | null {
     return this.byCal.get(cal)?.get(epoch)?.key ?? null;
+  }
+
+  /** Primary key first, then older keys (best-effort decrypt). */
+  keysFor(cal: string, epoch: number): string[] {
+    const primary = this.keyFor(cal, epoch);
+    const list = this.alts.get(cal) ?? [];
+    return primary ? [primary, ...list.filter((k) => k !== primary)] : [...list];
   }
 
   epochs(cal: string): number[] {
@@ -346,7 +369,8 @@ export class CalendarKeyring {
     const out: SharePayload[] = [];
     for (const [cal, m] of this.byCal) {
       const lb = this.labels.get(cal) ?? {};
-      for (const [epoch, v] of m) out.push({ v: 5, cal, epoch, key: v.key, role: v.role, ...lb });
+      const alt = this.alts.get(cal);
+      for (const [epoch, v] of m) out.push({ v: 5, cal, epoch, key: v.key, role: v.role, ...lb, ...(alt && alt.length ? { alts: alt } : {}) });
     }
     return out;
   }

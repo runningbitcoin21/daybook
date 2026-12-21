@@ -53,11 +53,15 @@ export class ItemRepo {
 
   decryptFor(cal: string, epoch?: number): ((ct: string) => string) | undefined {
     const k = this.keyFor(cal, epoch);
-    return k ? (ct) => {
-      const body = decryptBody(k.key, ct);
-      if (!body) throw new Error('cannot decrypt');
-      return JSON.stringify(body);
-    } : undefined;
+    const keys = k ? this.opts.keyring.keysFor(cal, k.epoch) : [];
+    if (keys.length === 0) return undefined;
+    return (ct) => {
+      for (const key of keys) {
+        const body = decryptBody(key, ct);
+        if (body) return JSON.stringify(body);
+      }
+      throw new Error('cannot decrypt');
+    };
   }
 
   async put(input: PutItemInput): Promise<PutItemResult> {
