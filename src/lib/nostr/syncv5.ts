@@ -123,11 +123,20 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           restored = true;
           await addInvite(rt, pub, opened.payload, opened.sender);
         } else {
-          await addPendingInvite(rt, pub, {
-            id: w.id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
-            role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: w.created_at,
-          });
-          result.wraps += 1;
+          const curKey = rt.cfg.keyring.keyFor(opened.payload.cal, opened.payload.epoch);
+          if (curKey && curKey !== opened.payload.key) {
+            // key refresh for a calendar we already have: update silently (old key kept as fallback)
+            await addInvite(rt, pub, opened.payload, opened.sender);
+            const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+            if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
+            result.wraps += 1;
+          } else if (!curKey) {
+            await addPendingInvite(rt, pub, {
+              id: w.id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
+              role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: w.created_at,
+            });
+            result.wraps += 1;
+          }
         }
         seen.add(w.id);
         newSeen += 1;
