@@ -346,6 +346,8 @@ const en: Record<string, string> = {
   "Person": "Person",
   "Hinzufügen": "Add",
   "Entfernen": "Remove",
+  "Relay hat Einladung abgelehnt": "Relay rejected the invitation",
+  "Server/Verbindung prüfen – oder Code unten erzeugen und teilen.": "Check server/connection – or create a code below and share it.",
   "Hinweis": "Note",
   "Notizen-Tab": "Notes tab",
   "Filter": "Filters",

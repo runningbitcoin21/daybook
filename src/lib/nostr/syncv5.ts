@@ -714,10 +714,16 @@ export async function createV5Invite(input: {
   if (input.recipient?.trim()) {
     const recipient = decodeRecipient(input.recipient);
     const w = await wrapShareInvites({ sender: rt.cfg.signer, recipients: [recipient], payload, includeSelf: true });
+    const relaysNow = rt.cfg.relays ?? [];
+    const clientNow = relaysNow.length > 0 ? clientFor(relaysNow) : null;
     for (const ev of w) {
       wraps.push(ev);
-      const relays = rt.cfg.relays ?? [];
-      if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${payload.cal}:${recipient}:${ev.id.slice(0, 10)}`);
+      if (relaysNow.length === 0 || !clientNow) continue;
+      // publish immediately; only queue retries for relays that did not accept
+      const reps = await clientNow.publish(ev, relaysNow);
+      reports.push(...reps);
+      const failed = reps.filter((r) => !r.ok).map((r) => r.relay);
+      if (failed.length > 0) await rt.outbox.enqueue(ev, failed, `share:${payload.cal}:${recipient}:${ev.id.slice(0, 10)}`);
     }
     const pub = await rt.cfg.signer.getPublicKey();
     const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
@@ -731,7 +737,7 @@ export async function createV5Invite(input: {
     }
     if (rt.cfg.relays && rt.cfg.relays.length > 0) {
       const client = clientFor(rt.cfg.relays);
-      reports.push(...await client.flush(rt.outbox, rt.cfg.relays, Date.now(), 8, 800));
+      await client.flush(rt.outbox, rt.cfg.relays, Date.now(), 8, 800);
     }
   }
   return { payload, code: encodeInviteCode(payload), link: inviteLink(base, payload), fragment: inviteFragment(payload), wraps, reports };

@@ -89,11 +89,16 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
     if (!v5Recipient.trim()) return;
     setBusy(true);
     try {
-      await createV5Invite({
+      const res = await createV5Invite({
         calendarId: calendar.id, name: calendar.name, baseUrl: window.location.origin,
         recipient: v5Recipient.trim(), role: v5Role,
       });
-      toast({ title: 'Einladung gesendet', description: 'Oben in der Partner-App: Annehmen.' });
+      const ok = res.reports.filter((r) => r.ok).length;
+      if (ok === 0) {
+        toast({ title: 'Relay hat Einladung abgelehnt', description: 'Server/Verbindung prüfen – oder Code unten erzeugen und teilen.', variant: 'destructive' });
+      } else {
+        toast({ title: 'Einladung gesendet', description: `${ok} Relay OK · oben in der Partner-App: Annehmen` });
+      }
       setV5Recipient('');
       setV5Code('');
       setV5Link('');
