@@ -43,6 +43,7 @@ const relaysKnownKey = (pub: string) => `v5:relaysKnown:${pub}`;
 const invitesKey = (pub: string) => `v5:invites:${pub}`;
 const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
 const contactsMigKey = (pub: string) => `v5:contactsMig:${pub}`;
+const calMembersKey = (pub: string) => `v5:calMembers:${pub}`;
 const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
 const FULL_RECONCILE_MS = 60_000;
 
@@ -125,12 +126,17 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           await addInvite(rt, pub, opened.payload, opened.sender);
         } else {
           const curKey = rt.cfg.keyring.keyFor(opened.payload.cal, opened.payload.epoch);
-          if (curKey && curKey !== opened.payload.key) {
-            // key refresh for a calendar we already have: update silently (old key kept as fallback)
+          if (curKey) {
+            // key/alt refresh for a calendar we already have: update silently (old keys stay as alts)
+            const curAll = rt.cfg.keyring.keysFor(opened.payload.cal, opened.payload.epoch);
+            const incoming = [opened.payload.key, ...(opened.payload.alts ?? [])];
+            const changed = opened.payload.key !== curKey || incoming.some((k) => !curAll.includes(k));
             await addInvite(rt, pub, opened.payload, opened.sender);
-            const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
-            if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
-            result.wraps += 1;
+            if (changed) {
+              const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+              if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
+              result.wraps += 1;
+            }
           } else if (!curKey) {
             if (getDevicePubkeys().includes(opened.sender)) {
               // key for a new calendar sent by one of my own devices -> accept silently + backfill
@@ -600,11 +606,18 @@ export async function declineV5Invite(id: string): Promise<void> {
 async function ensureSelfWraps(rt: Rt, pub: string, relays: string[]): Promise<number> {
   if (relays.length === 0) return 0;
   const done = new Set((await rt.store.getMeta<string[]>(selfWrappedKey(pub))) ?? []);
-  const recipients = [...new Set([pub, ...getDevicePubkeys()])];
+  const devices = getDevicePubkeys();
+  const calMap = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
+  const legacyMembers = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
   let added = 0;
   for (const p of rt.cfg.keyring.all()) {
+    // legacy fallback: calendars already marked shared distribute to known members once
+    const sharedLabel = /·\s*geteilt/i.test(p.name ?? '');
+    const members = [...(calMap[p.cal] ?? []), ...(sharedLabel || calMap[p.cal]?.length ? legacyMembers : [])];
+    const recipients = [...new Set([pub, ...devices, ...members])];
     const fp = p.key.slice(0, 10) + ':' + (p.alts ?? []).map((a) => a.slice(0, 6)).join(',');
-    const id = `${p.cal}:${p.epoch}:${fp}:${recipients.length}`;
+    const rid = recipients.map((x) => x.slice(0, 4)).sort().join('');
+    const id = `${p.cal}:${p.epoch}:${fp}:${recipients.length}:${rid}`;
     if (done.has(id)) continue;
     const payload: SharePayload = { ...p, v: 5, createdAt: Math.floor(Date.now() / 1000) };
     const wraps = await wrapShareInvites({ sender: rt.cfg.signer, recipients, payload });
@@ -684,6 +697,8 @@ export async function createV5Invite(input: {
     cal: input.calendarId, epoch: cur.epoch, key: cur.key, role, name: input.name,
     createdAt: Math.floor(Date.now() / 1000),
   });
+  const curAllKeys = kr.all().find((x) => x.cal === input.calendarId && x.epoch === cur.epoch);
+  if (curAllKeys?.alts?.length) payload.alts = curAllKeys.alts;
   // shared calendars get a distinct label so a local calendar named "Familie"
   // never gets confused with the actually shared one
   try {
@@ -708,6 +723,11 @@ export async function createV5Invite(input: {
     const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
     if (recipient !== pub && !members.includes(recipient)) {
       await rt.store.setMeta(membersKey(pub), [...members, recipient]);
+    }
+    if (recipient !== pub) {
+      const cm = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
+      const list = cm[input.calendarId] ?? [];
+      if (!list.includes(recipient)) await rt.store.setMeta(calMembersKey(pub), { ...cm, [input.calendarId]: [...list, recipient] });
     }
     if (rt.cfg.relays && rt.cfg.relays.length > 0) {
       const client = clientFor(rt.cfg.relays);
