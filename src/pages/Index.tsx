@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Flame, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote } from 'lucide-react';
+import { CalendarDays, Flame, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -17,6 +17,7 @@ import { IcsControls } from '@/components/daybook/IcsControls';
 import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { InviteBanner } from '@/components/daybook/InviteBanner';
 import { Onboarding } from '@/components/daybook/Onboarding';
+import { DonateDialog } from '@/components/daybook/DonateCard';
 import { onboardingDone } from '@/components/daybook/onboardingFlag';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
@@ -98,6 +99,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
   const [welcome, setWelcome] = useState(false);
+  const [zapOpen, setZapOpen] = useState(false);
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(() =>
     localStorage.getItem('daybook4:weekStart') === '0' ? 0 : 1,
   );
@@ -447,6 +449,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           onClose={() => setWelcome(false)}
         />
       ) : null}
+      {zapOpen ? <DonateDialog onClose={() => setZapOpen(false)} /> : null}
       <StorageHint onBackup={() => daybook.exportBackup()} />
       {/keine Verbindung|Netzwerk|Zeitüberschreitung/.test(daybook.status) ? (
         <div className="mx-auto mt-2 w-[calc(100%-1.5rem)] max-w-3xl rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200" role="status">
@@ -575,6 +578,19 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   </>
                 )}
 
+                {daybook.calendars.length > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-10 w-10 text-muted-foreground hover:text-amber-400"
+                    onClick={() => setZapOpen(true)}
+                    aria-label="Unterstützen"
+                    title="Unterstützen ⚡"
+                    data-testid="zap-open"
+                  >
+                    <Zap className="size-4" aria-hidden="true" />
+                  </Button>
+                ) : null}
                 <Button
                   variant="ghost"
                   size="icon"

@@ -25,9 +25,9 @@ interface LnurlMeta {
 }
 
 /** Unobtrusive LNURL-pay (optionally NIP-57 zap) card for the About page. */
-export function DonateCard() {
+export function DonateCard({ initialOpen = false, onClose }: { initialOpen?: boolean; onClose?: () => void } = {}) {
   const { toast } = useToast();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const [meta, setMeta] = useState<LnurlMeta | null>(null);
   const [metaErr, setMetaErr] = useState(false);
   const [sats, setSats] = useState<number>(500);
@@ -111,20 +111,24 @@ export function DonateCard() {
 
   const copy = (v: string) => { void navigator.clipboard?.writeText(v); setCopied(v); window.setTimeout(() => setCopied(''), 1500); };
 
+  const close = () => { if (onClose) onClose(); else setOpen(false); };
+
   if (!open) {
     return (
-      <div className="flex items-center justify-between gap-2 border-t border-border/60 px-4 py-3">
+      <div className={initialOpen ? '' : 'flex items-center justify-between gap-2 border-t border-border/60 px-4 py-3'}>
+        {initialOpen ? null : <>
         <span className="text-xs text-muted-foreground">Daybook ist kostenlos. Wenn's hilft: ⚡</span>
         <Button variant="ghost" size="sm" className="h-8 shrink-0 text-xs" onClick={() => setOpen(true)}>Unterstützen</Button>
+        </>}
       </div>
     );
   }
 
   return (
-    <div className="space-y-2.5 border-t border-border/60 px-4 py-3">
+    <div className={`space-y-2.5 px-4 py-3 ${initialOpen ? '' : 'border-t border-border/60'}`}>
       <div className="flex items-center justify-between">
         <p className="flex items-center gap-1.5 text-sm font-medium"><Zap className="size-4 text-amber-400" aria-hidden="true" /> Unterstützen</p>
-        <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={() => setOpen(false)}>zuklappen</Button>
+        <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={close}>{onClose ? 'schließen' : 'zuklappen'}</Button>
       </div>
 
       {metaErr ? (
@@ -195,6 +199,25 @@ export function DonateCard() {
           ) : null}
         </>
       )}
+    </div>
+  );
+}
+
+export function DonateDialog({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-3 sm:items-center"
+      role="dialog" aria-modal="true" aria-label="Unterstützen"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl">
+        <DonateCard initialOpen onClose={onClose} />
+      </div>
     </div>
   );
 }

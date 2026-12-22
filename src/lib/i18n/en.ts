@@ -771,6 +771,7 @@ const en: Record<string, string> = {
   "Kommentar (optional, max": "Comment (optional, max",
   "QR mit Wallet scannen": "Scan QR with a wallet",
   "Warte auf Zahlung …": "Waiting for payment …",
+  "schließen": "close",
 };
 
 export default en;
