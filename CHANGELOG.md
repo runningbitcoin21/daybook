@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.3] — 2026-12-22
+
+### Fixed
+- Release workflow split into `web` / `apk` / `release` jobs: web zip + checksums release independently; APK uploads as artifact, fallback to debug APK if `assembleRelease` fails; SDK diagnostics (ANDROID_HOME, platforms, java, sdkmanager) and visible platform install.
+
 ## [0.6.2] — 2026-12-22
 
 ### Fixed

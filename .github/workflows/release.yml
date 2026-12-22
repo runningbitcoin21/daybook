@@ -6,11 +6,36 @@ on:
 permissions:
   contents: write
 jobs:
-  apk:
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+  web:
     runs-on: ubuntu-latest
-    env:
-      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Version from tag
+        id: v
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = "tag" ] || V="0.1.0-dev.${GITHUB_RUN_NUMBER}"
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+      - name: Build web + zip + checksums
+        run: |
+          npm run build
+          cd dist && zip -qr ../daybook-web-${{ steps.v.outputs.name }}.zip . && cd ..
+          sha256sum daybook-web-${{ steps.v.outputs.name }}.zip > SHA256SUMS
+          ls -lh daybook-web-*.zip SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: |
+            daybook-web-*.zip
+            SHA256SUMS
+
+  apk:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,14 +47,20 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
-      - name: Android SDK info
+      - name: Android SDK diagnostics
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>/dev/null || true
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          command -v sdkmanager || true
+          ls "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/platforms" 2>/dev/null || true
+          java -version 2>&1 | head -2
       - name: Ensure Android SDK 36
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" | tail -5
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$(command -v sdkmanager || echo "$SDK/cmdline-tools/latest/bin/sdkmanager")"
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0" 2>&1 | tail -8
+          ls "$SDK/platforms" || true
       - name: Version from tag
         id: v
         run: |
@@ -37,43 +68,52 @@ jobs:
           [ "$GITHUB_REF_TYPE" = "tag" ] || V="0.1.0-dev.${GITHUB_RUN_NUMBER}"
           echo "name=$V" >> "$GITHUB_OUTPUT"
       - name: Build web
-        run: |
-          npm run build
-          cd dist && zip -qr ../daybook-web-${{ steps.v.outputs.name }}.zip . && cd ..
-          sha256sum daybook-web-${{ steps.v.outputs.name }}.zip > SHA256SUMS
-      - name: Release web zip (always, even if APK fails)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            daybook-web-${{ steps.v.outputs.name }}.zip
-            SHA256SUMS
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
+        run: npm run build
       - name: Sync Capacitor
         run: npx cap sync android
-      - name: Decode keystore
-        if: env.HAS_KEYSTORE == 'true'
+      - name: Decode keystore (if secret present)
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: echo "$KS" | base64 -d > android/app/daybook-release.jks
-      - name: Build signed APK
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > android/app/daybook-release.jks; echo "keystore written"; else echo "no keystore secret -> debug signing"; fi
+      - name: Build APK (release, fallback debug)
         env:
           VERSION_NAME: ${{ steps.v.outputs.name }}
           VERSION_CODE: ${{ github.run_number }}
-          ANDROID_KEYSTORE_PATH: ${{ env.HAS_KEYSTORE == 'true' && 'daybook-release.jks' || '' }}
+          ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'daybook-release.jks' || '' }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           cd android
-          ./gradlew assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../daybook-v${{ steps.v.outputs.name }}.apk
+          if ./gradlew assembleRelease --no-daemon --stacktrace; then
+            APK=app/build/outputs/apk/release/app-release.apk
+          else
+            echo "::warning::assembleRelease failed, falling back to debug APK"
+            ./gradlew assembleDebug --no-daemon --stacktrace
+            APK=app/build/outputs/apk/debug/app-debug.apk
+          fi
+          cp "$APK" ../daybook-v${{ steps.v.outputs.name }}.apk
           ls -lh ../daybook-v${{ steps.v.outputs.name }}.apk
-      - name: GitHub Release (APK)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          files: daybook-v${{ steps.v.outputs.name }}.apk
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          name: apk
+          path: daybook-v*.apk
+
+  release:
+    needs: [web, apk]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.web.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-assets
+          merge-multiple: true
+      - name: List assets
+        run: ls -lh dist-assets
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist-assets/*
           fail_on_unmatched_files: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
