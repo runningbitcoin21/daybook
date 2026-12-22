@@ -97,6 +97,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
 
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
+  const [welcome, setWelcome] = useState(false);
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(() =>
     localStorage.getItem('daybook4:weekStart') === '0' ? 0 : 1,
   );
@@ -105,6 +106,13 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     setWeekStartsOn(value);
   };
   const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    // Latch: status can briefly reset during sync; don't unmount the wizard mid-step.
+    if (!welcome && daybook.status !== '' && daybook.calendars.length === 0 && !onboardingDone()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setWelcome(true);
+    }
+  }, [welcome, daybook.status, daybook.calendars.length]);
   // Erst nach kurzer Tipp-Pause suchen — sonst springt die Ansicht ab dem
   // zweiten Buchstaben weg, während man noch tippt.
   // Suche startet erst auf Bestätigung (Enter oder Lupe), nicht nach Zeit.
@@ -432,10 +440,11 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
       <UpdateBanner />
       <InviteBanner />
-      {daybook.status !== '' && daybook.calendars.length === 0 && !onboardingDone() ? (
+      {welcome ? (
         <Onboarding
           onCreate={async (name) => { await daybook.addCalendar({ name, color: '' }); }}
           onJoin={() => daybook.refresh()}
+          onClose={() => setWelcome(false)}
         />
       ) : null}
       <StorageHint onBackup={() => daybook.exportBackup()} />

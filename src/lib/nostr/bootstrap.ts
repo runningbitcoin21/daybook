@@ -49,7 +49,54 @@ export function clearRelays(): void {
   try { localStorage.removeItem(RELAY_KEY); } catch { /* ignore */ }
 }
 
-/** Calendar keys known on this device (plain base64url in localStorage for now). */
+let keyCrypt: CryptoKey | null = null;
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+const unb64 = (x: string) => Uint8Array.from(atob(x), (c) => c.charCodeAt(0));
+
+export function parseKeyringList(raw: string): CalendarKeyring {
+  const kr = new CalendarKeyring();
+  try {
+    const list = JSON.parse(raw) as unknown;
+    if (!Array.isArray(list)) return kr;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const p = item as Partial<SharePayload>;
+      if (p.v !== 5 || typeof p.cal !== 'string' || typeof p.epoch !== 'number' || typeof p.key !== 'string') continue;
+      try { calendarKeyBytes(p.key); } catch { continue; }
+      kr.add({ v: 5, cal: p.cal, epoch: p.epoch, key: p.key, role: p.role === 'read' ? 'read' : 'write' });
+    }
+  } catch { /* corrupt -> empty */ }
+  return kr;
+}
+
+/** Unlock at-rest encryption for the keyring (AES-GCM key from passphrase master). */
+export async function initKeyringAtRest(identity: Identity): Promise<void> {
+  const keyRaw = `daybook5:keyring:${await exportMaster(identity)}`;
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(keyRaw));
+  keyCrypt = await crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+/** Async load: decrypts encrypted keyring, migrates legacy plaintext to encrypted. */
+export async function loadKeyringSecure(): Promise<CalendarKeyring> {
+  try {
+    const raw = localStorage.getItem(KEYRING_KEY);
+    if (!raw) return new CalendarKeyring();
+    if (raw.startsWith('{') && keyCrypt) {
+      const box = JSON.parse(raw) as { enc?: number; iv?: string; ct?: string };
+      if (box.enc === 1 && box.iv && box.ct) {
+        const plain = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, keyCrypt, unb64(box.ct)));
+        return parseKeyringList(plain);
+      }
+    }
+    const kr = parseKeyringList(raw);
+    saveKeyring(kr); // migrate to encrypted form
+    return kr;
+  } catch { /* corrupt */ return new CalendarKeyring(); }
+}
+
+/** Calendar keys known on this device (legacy plaintext reader; sync tests). */
 export function loadKeyring(): CalendarKeyring {
   const kr = new CalendarKeyring();
   try {
@@ -69,7 +116,19 @@ export function loadKeyring(): CalendarKeyring {
 }
 
 export function saveKeyring(kr: CalendarKeyring): void {
-  try { localStorage.setItem(KEYRING_KEY, JSON.stringify(kr.all())); } catch { /* ignore */ }
+  const json = JSON.stringify(kr.all());
+  if (!keyCrypt) {
+    try { localStorage.setItem(KEYRING_KEY, json); } catch { /* ignore */ }
+    return;
+  }
+  const key = keyCrypt;
+  void (async () => {
+    try {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(json)));
+      localStorage.setItem(KEYRING_KEY, JSON.stringify({ enc: 1, v: 1, iv: b64(iv), ct: b64(ct) }));
+    } catch { /* ignore */ }
+  })();
 }
 
 /**
@@ -98,7 +157,8 @@ export async function bootstrapV5(identity: Identity, opts: { force?: boolean } 
   const signer = await deriveLegacyNostrKeyFromIdentity(identity);
   const pubkey = await signer.getPublicKey();
   const masterKey = await deriveMasterKey(identity);
-  const keyring = loadKeyring();
+  await initKeyringAtRest(identity);
+  const keyring = await loadKeyringSecure();
   const relays = getRelays();
   const npub = nip19.npubEncode(pubkey);
   const enabled = opts.force === true || isV5Enabled();
@@ -116,6 +176,7 @@ export async function bootstrapV5(identity: Identity, opts: { force?: boolean } 
 /** Drop the in-memory signer/keyring (lock / logout). Flag stays for next login. */
 export function teardownV5(): void {
   configureV5(null);
+  keyCrypt = null;
   try { localStorage.removeItem(NPUB_KEY); } catch { /* ignore */ }
 }
 

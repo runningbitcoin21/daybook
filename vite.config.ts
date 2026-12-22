@@ -26,6 +26,8 @@ export default defineConfig(() => ({
       '**/dist/**',
       '**/{vite,eslint}.config.*',
       '.agents/**',
+      'e2e/**',
+      'test-results/**',
       'legacy/**',
       'legacy-scripts/**',
     ],

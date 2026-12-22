@@ -8,7 +8,7 @@ import { v5Npub } from '@/lib/nostr/bootstrap';
 import { closeOnboarding } from './onboardingFlag';
 
 /** First-run: 3 small steps — what an account is, your address, first calendar / join. */
-export function Onboarding({ onCreate, onJoin }: { onCreate: (name: string) => Promise<void> | void; onJoin: () => void }) {
+export function Onboarding({ onCreate, onJoin, onClose }: { onCreate: (name: string) => Promise<void> | void; onJoin: () => void; onClose: () => void }) {
   const { toast } = useToast();
   const [step, setStep] = useState(0);
   const [name, setName] = useState('Familie');
@@ -17,7 +17,7 @@ export function Onboarding({ onCreate, onJoin }: { onCreate: (name: string) => P
   const npub = v5Npub();
   const npubFull = (() => { try { return npub ? nip19.npubEncode(nip19.decode(npub).data as string) : ''; } catch { return npub; } })();
 
-  const done = () => { closeOnboarding(); onJoin(); };
+  const done = () => { closeOnboarding(); onClose(); onJoin(); };
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-background/95 p-4 backdrop-blur" role="dialog" aria-modal="true" aria-label="Willkommen">
@@ -63,7 +63,7 @@ export function Onboarding({ onCreate, onJoin }: { onCreate: (name: string) => P
                 onClick={() => {
                   setBusy(true);
                   void Promise.resolve(onCreate(name.trim()))
-                    .then(() => { closeOnboarding(); toast({ title: 'Kalender angelegt' }); })
+                    .then(() => { closeOnboarding(); onClose(); toast({ title: 'Kalender angelegt' }); })
                     .catch((err: Error) => toast({ title: 'Fehlgeschlagen', description: err.message }))
                     .finally(() => setBusy(false));
                 }}

@@ -270,6 +270,20 @@ export default function App() {
             onKeyDown={(e) => e.key === 'Enter' && void unlock()}
           />
         </div>
+        {pass ? (() => {
+          const score = pass.length < 8 ? 0 : Math.min(4, 1 + (pass.length >= 12 ? 1 : 0) + (pass.length >= 16 ? 1 : 0) + (/[a-zäöü]/i.test(pass) && /[^a-zäöü]/i.test(pass) ? 1 : 0)) as 1 | 2 | 3 | 4;
+          const label = score <= 1 ? 'schwach' : score === 2 ? 'mittel' : score === 3 ? 'gut' : 'stark';
+          return (
+            <div className="space-y-1" aria-live="polite">
+              <div className="flex gap-1" aria-hidden="true">
+                {[1, 2, 3, 4].map((n) => <span key={n} className={`h-1 flex-1 rounded ${n <= score ? (score <= 1 ? 'bg-destructive' : score === 2 ? 'bg-amber-500' : 'bg-emerald-500') : 'bg-muted'}`} />)}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+			  Passphrase: <span className="font-medium">{label}</span>{score < 3 ? ' — Tipp: 4 Wörter oder 16+ Zeichen' : ''}
+              </p>
+            </div>
+          );
+        })() : null}
         <p className="text-xs text-muted-foreground">
           Gleiche Passphrase wie auf deinen Geräten. Andere Kalender holst du danach in der App mit einem Code.
         </p>

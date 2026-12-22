@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { deriveIdentity } from '@/lib/crypto';
 import {
-  bootstrapV5, DEFAULT_RELAYS, deriveMasterKey, getRelays, KEYRING_KEY, loadKeyring, normalizeRelays,
+  bootstrapV5, DEFAULT_RELAYS, deriveMasterKey, getRelays, initKeyringAtRest, KEYRING_KEY, loadKeyring, loadKeyringSecure, normalizeRelays,
   saveKeyring, setRelays, teardownV5, v5Npub,
 } from './bootstrap';
 import { buildSharePayload, createCalendarKey, CalendarKeyring } from './sharing';
@@ -74,6 +74,22 @@ describe('v5 bootstrap: master key + keyring', () => {
     expect(loadKeyring().all()).toEqual([]);
     memStore.set(KEYRING_KEY, 'not json');
     expect(loadKeyring().all()).toEqual([]);
+  });
+
+  it('encrypts keyring at rest with the passphrase master and decrypts it back', async () => {
+    const id = await deriveIdentity('keyring-rest-pass');
+    await initKeyringAtRest(id);
+    const c1 = createCalendarKey();
+    localStorage.setItem(KEYRING_KEY, JSON.stringify([{ v: 5, cal: 'c1', epoch: 0, key: c1, role: 'write' }]));
+    const first = await loadKeyringSecure();
+    expect(first.keyFor('c1', 0)).toBe(c1);
+    await new Promise((r) => setTimeout(r, 20));
+    const stored = localStorage.getItem(KEYRING_KEY) ?? '';
+    expect(stored).toContain('"enc":1');
+    expect(stored).not.toContain(c1);
+    const second = await loadKeyringSecure();
+    expect(second.keyFor('c1', 0)).toBe(c1);
+    teardownV5();
   });
 });
 

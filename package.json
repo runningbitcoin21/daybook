@@ -9,7 +9,8 @@
     "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "cd android && ./gradlew assembleRelease",
-    "audit:prod": "npm audit --omit=dev --audit-level=high"
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.1",
@@ -62,6 +63,7 @@
     "@eslint/js": "^10.0.1",
     "@html-eslint/eslint-plugin": "^0.59.0",
     "@html-eslint/parser": "^0.59.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.2.4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

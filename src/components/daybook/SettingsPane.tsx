@@ -25,6 +25,7 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
+import { pingRelay } from '@/lib/nostr/relay';
 import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
@@ -155,6 +156,8 @@ export function SettingsPane({
   const [cat, setCat] = useState<CatId | null>(null);
   const [v5On, setV5On] = useState(() => isV5Enabled());
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
+  const [relayPing, setRelayPing] = useState<string>('');
+  const [relayPinging, setRelayPinging] = useState(false);
   const [v5Partner, setV5Partner] = useState('');
   const [v5BulkBusy, setV5BulkBusy] = useState(false);
   const [v5Picked, setV5Picked] = useState<string[] | null>(null);
@@ -504,6 +507,24 @@ export function SettingsPane({
                 <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setV5RelaysText(DEFAULT_RELAYS.join('\n'))}>
                   Standard
                 </Button>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline" size="sm" className="h-8 text-xs"
+                  disabled={relayPinging}
+                  onClick={() => {
+                    setRelayPinging(true);
+                    setRelayPing('…');
+                    const urls = getRelays();
+                    void Promise.all(urls.map(async (u) => {
+                      const r = await pingRelay(u);
+                      const name = u.replace(/^wss?:\/\//, '').replace(/\/$/, '');
+                      return `${name}: ${r.ok ? `${r.ms} ms ✓` : `✗ ${r.error ?? 'offline'}`}`;
+                    })).then((lines) => setRelayPing(lines.join(' · '))).catch(() => setRelayPing('✗')).finally(() => setRelayPinging(false));
+                  }}
+                >Server testen</Button>
+                {relayPing ? <span className="text-[11px] text-muted-foreground" data-testid="relay-ping">{relayPing}</span> : null}
+              </div>
+
               </div>
             </div>
             <div className="space-y-1.5">

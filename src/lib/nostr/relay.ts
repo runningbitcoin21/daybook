@@ -162,3 +162,33 @@ export class RelayClient {
 }
 
 export type { MemoryOutbox, DexieOutbox };
+
+/** Quick reachability + latency probe for a relay (WS open + REQ limit 1 + EOSE). */
+export function pingRelay(url: string, timeoutMs = 6000): Promise<{ ok: boolean; ms: number; error?: string }> {
+  const t0 = performance.now();
+  return new Promise((resolve) => {
+    let done = false;
+    let ws: WebSocket | null = null;
+    const finish = (ok: boolean, error?: string) => {
+      if (done) return;
+      done = true;
+      try { ws?.close(); } catch { /* ignore */ }
+      resolve({ ok, ms: Math.round(performance.now() - t0), error });
+    };
+    const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+    try {
+      ws = new WebSocket(url);
+      ws.onopen = () => { try { ws?.send(JSON.stringify(['REQ', 'ping', { limit: 1 }])); } catch { finish(false, 'send'); } };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as unknown[];
+          if (msg[0] === 'EOSE' || msg[0] === 'EVENT') { clearTimeout(timer); finish(true); }
+        } catch { /* ignore */ }
+      };
+      ws.onerror = () => { clearTimeout(timer); finish(false, 'error'); };
+      ws.onclose = () => { clearTimeout(timer); finish(false, 'closed'); };
+    } catch {
+      clearTimeout(timer); finish(false, 'invalid');
+    }
+  });
+}

@@ -712,6 +712,13 @@ const en: Record<string, string> = {
   "Jetzt in WhatsApp o. Ä. einfügen.": "Now paste into WhatsApp etc.",
   "z. B. Arbeit": "e.g. Work",
   "v5 Relays": "v5 relays",
+  "schwach": "weak",
+  "mittel": "medium",
+  "gut": "good",
+  "stark": "strong",
+  "Passphrase:": "Passphrase:",
+  " — Tipp: 4 Wörter oder 16+ Zeichen": " — tip: 4 words or 16+ chars",
+  "Server testen": "Test servers",
 };
 
 export default en;
