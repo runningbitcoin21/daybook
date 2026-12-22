@@ -70,7 +70,7 @@ function dec(ctx: Ctx, cal: string, ct: string): Record<string, unknown> | null 
 }
 
 /** Snapshot events for a calendar (header + chunks). Deterministic chunking = addressable chunks overwritten in place. */
-export async function buildSnapshot(ctx: Ctx, cal: string, pub: string): Promise<{ events: NostrEvent[]; header: SnapHeader; hash: string } | null> {
+export async function buildSnapshot(ctx: Ctx, cal: string, pub: string, tsOverride?: number): Promise<{ events: NostrEvent[]; header: SnapHeader; hash: string } | null> {
   const k = calKey(ctx, cal);
   if (!k) return null;
   const rows = await ctx.store.list(undefined, cal);
@@ -78,7 +78,7 @@ export async function buildSnapshot(ctx: Ctx, cal: string, pub: string): Promise
   const header: SnapHeader = {
     v: 6,
     rev: entries.reduce((m, [, r]) => Math.max(m, r), 0),
-    ts: Math.floor(ctx.now() / 1000),
+    ts: tsOverride ?? Math.floor(ctx.now() / 1000),
     epoch: k.epoch,
     count: entries.length,
     chunks: [],
@@ -160,7 +160,10 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   const entries = localEntries(rows, cal);
   const hash = stateHash(entries);
   if (prev[cal] === hash) return { sent: 0, hash };
-  const built = await buildSnapshot(ctx, cal, pub);
+  const tsKey = `v6:snapTs:${pub}`;
+  const prevTsMap = (await ctx.store.getMeta<Record<string, number>>(tsKey)) ?? {};
+  const tsNow = Math.max(Math.floor(ctx.now() / 1000), (prevTsMap[cal] ?? 0) + 1);
+  const built = await buildSnapshot(ctx, cal, pub, tsNow);
   if (!built) return null;
   let sent = 0;
   for (const ev of built.events) {
@@ -170,6 +173,8 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   if (sent > 0) {
     prev[cal] = hash;
     await ctx.store.setMeta(key, prev);
+    prevTsMap[cal] = tsNow;
+    await ctx.store.setMeta(tsKey, prevTsMap);
   }
   return { sent, hash };
 }
@@ -190,9 +195,12 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
   };
   const e = await enc(ctx, cal, body);
   if (!e) return false;
+  const manTsKey = `v6:manTs:${pub}`;
+  const manTsMap = (await ctx.store.getMeta<Record<string, number>>(manTsKey)) ?? {};
+  const manTs = Math.max(Math.floor(ctx.now() / 1000), (manTsMap[cal] ?? 0) + 1);
   const ev = await ctx.signer.signEvent({
     kind: KINDS.calManifest,
-    created_at: Math.floor(ctx.now() / 1000),
+    created_at: manTs,
     tags: [['d', manifestD(cal)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)], ['kh', body.keyhash]],
     content: e.content,
   });
@@ -205,7 +213,7 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
     const reps = await client.publish(ev, relays).catch(() => []);
     if (reps.some((r) => r.ok)) ok = true;
   }
-  if (ok) { prev[cal] = stamp; await ctx.store.setMeta(key, prev); }
+  if (ok) { prev[cal] = stamp; await ctx.store.setMeta(key, prev); manTsMap[cal] = manTs; await ctx.store.setMeta(manTsKey, manTsMap); }
   return ok;
 }
 
@@ -248,16 +256,24 @@ export async function publishAck(ctx: Ctx, pub: string, cal: string, client: Rel
   const cur = calKey(ctx, cal);
   if (!cur) return;
   const entries = localEntries(await ctx.store.list(undefined, cal), cal);
-  const body = { v: 6, cal, epoch: cur.epoch, count: entries.length, hash: stateHash(entries), ts: Math.floor(ctx.now() / 1000) };
+  const ackLastKey = `v6:ackLast:${pub}`;
+  const ackLast = (await ctx.store.getMeta<Record<string, string>>(ackLastKey)) ?? {};
+  const stampNow = `${cur.epoch}:${entries.length}:${stateHash(entries)}`;
+  if (ackLast[cal] === stampNow) return;
+  const ackTsKey = `v6:ackTs:${pub}`;
+  const ackTsMap = (await ctx.store.getMeta<Record<string, number>>(ackTsKey)) ?? {};
+  const ackTs = Math.max(Math.floor(ctx.now() / 1000), (ackTsMap[cal] ?? 0) + 1);
+  const body = { v: 6, cal, epoch: cur.epoch, count: entries.length, hash: stateHash(entries), ts: ackTs };
   const e = await enc(ctx, cal, body);
   if (!e) return;
   const ev = await ctx.signer.signEvent({
     kind: KINDS.ack,
-    created_at: body.ts,
+    created_at: ackTs,
     tags: [['d', ackD(cal, pub)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)]],
     content: e.content,
   });
-  await client.publish(ev, relays).catch(() => []);
+  const reps = await client.publish(ev, relays).catch(() => []);
+  if (reps.some((r) => r.ok)) { ackTsMap[cal] = ackTs; await ctx.store.setMeta(ackTsKey, ackTsMap); ackLast[cal] = stampNow; await ctx.store.setMeta(ackLastKey, ackLast); }
 }
 
 export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<PeerAck[]> {
