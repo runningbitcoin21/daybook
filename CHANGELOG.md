@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.5] — 2026-12-22
+
+### Fixed
+- Relay sync: server list applies to the running session immediately (`setRelays` → runtime), upload flushes per relay in 400 batches (no 2500-cap/loss), relay `nofiles`/command/network/entrypoint fixes documented in `relay/`.
+- Update check: poll 20 s, snooze 5 min; auto-reload when idle (no version param needed).
+
 ## [0.6.4] — 2026-12-22
 
 ### Fixed

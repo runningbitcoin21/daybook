@@ -5,7 +5,7 @@ import { loadedBundleName, servedBundleName } from '@/lib/updateCheck';
 import { report } from '@/lib/sync';
 
 const SNOOZE_KEY = 'daybook4:updateSnooze';
-const SNOOZE_MS = 30 * 60 * 1000;
+const SNOOZE_MS = 5 * 60 * 1000;
 
 function snoozed(hash: string): boolean {
   try {
@@ -18,7 +18,7 @@ function snoozed(hash: string): boolean {
   }
 }
 
-export function UpdateBanner({ pollMs = 30 * 1000 }: { pollMs?: number }) {
+export function UpdateBanner({ pollMs = 20 * 1000 }: { pollMs?: number }) {
   const [stale, setStale] = useState<string | null>(null);
 
   useEffect(() => {
