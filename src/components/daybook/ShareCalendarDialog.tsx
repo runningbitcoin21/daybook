@@ -96,7 +96,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
         recipient: v5Recipient.trim(), role: v5Role,
       });
       const ok = res.reports.filter((r) => r.ok).length;
-      const errs = res.reports.filter((r) => !r.ok).map((r) => `${r.relay.split('//')[1]?.split('/')[0]}: ${r.message || 'offline'}`).join(' · ');
+      const errs = res.reports.filter((r) => !r.ok).map((r) => `${r.relay.split('//')[1]?.split('/')[0]}: ${r.reason || 'offline'}`).join(' · ');
       setV5Code(res.code);
       setV5Link(res.link);
       setInviteMsg(ok > 0 ? `✅ ${ok}/${res.reports.length} Relay OK · iPad „Jetzt syncen“` : `❌ Relay abgelehnt${errs ? ' — ' + errs : ''}`);
