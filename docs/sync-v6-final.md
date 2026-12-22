@@ -40,3 +40,8 @@ Walk fallback (`#c` until bottom) only if header/chunks missing/corrupt, or `rep
 4. 30313 ack + peer mismatch line. (0.2 d)
 5. CI matrix 8 + 100-device/10k-item sim (in-process signers, mini relay; assert all d→rev equal, max 2 rounds). (0.3 d)
 Total ~2.2 d. Fallback toggle `daybook5:snap=0` keeps walk.
+
+## Implemented (v0.7.0)
+- `sync6.ts`: build/parse/fetch snapshot, publish-if-hash-changed, manifest pull/publish, ack publish/pull.
+- round: manifest pull (1a4) → per cal snapshot diff (`meta.local/snap/missing/stale`) + stale re-put → fallback walk → snapshot publish → manifest → ack → peer diff.
+- UI diag line: `a7afd5: 1271/1271 · miss 0 · stale 0 · +0 · locked 0 · peer 1270≠`.

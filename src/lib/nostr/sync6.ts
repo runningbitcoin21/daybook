@@ -1,0 +1,279 @@
+// Sync v6 helpers: snapshot index (d->rev), cal manifest (epoch/keys/members), device ack.
+// All events encrypted with the calendar key (calendar root row = cal itself).
+import type { Event as NostrEvent } from 'nostr-tools';
+import { KINDS, type ItemType } from './kinds';
+import type { DexieItemStore, ItemRow } from './dexie';
+import type { CalendarKeyring, SharePayload } from './sharing';
+import { decryptBody, encryptWithKey } from './sharing';
+import type { NostrSigner } from './signer';
+import type { RelayClient } from './relay';
+
+export const SNAP_CHUNK = 420; // entries per chunk (~20 KB)
+
+export interface Ctx {
+  store: DexieItemStore;
+  keyring: CalendarKeyring;
+  signer: NostrSigner;
+  now: () => number;
+}
+
+export type Entry = [d: string, rev: number];
+export interface SnapHeader { v: 6; rev: number; ts: number; epoch: number; count: number; chunks: string[] }
+export interface SnapData { header: SnapHeader; entries: Entry[] }
+export interface PeerAck { pub: string; epoch: number; count: number; hash: string; ts: number }
+
+export function fnv(s: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + c + i, 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+export function rowRev(r: ItemRow): number {
+  return r.rev || (r.body && typeof r.body.rev === 'number' ? r.body.rev : 0) || r.createdAt * 1000;
+}
+
+export function localEntries(rows: ItemRow[], cal: string): Entry[] {
+  return rows.filter((r) => r.cal === cal).map((r) => [r.d, rowRev(r)] as Entry);
+}
+
+export function stateHash(entries: Entry[]): string {
+  const sorted = [...entries].sort((a, b) => a[0].localeCompare(b[0]));
+  return fnv(sorted.map(([d, rev]) => `${d}=${rev}`).join('\n'));
+}
+
+function calKey(ctx: Ctx, cal: string): { key: string; epoch: number } | null {
+  const cur = ctx.keyring.current(cal);
+  return cur ? { key: cur.key, epoch: cur.epoch } : null;
+}
+
+export function keyhashOf(key: string, alts?: string[]): string {
+  return fnv(`${key}|${(alts ?? []).join(',')}`);
+}
+
+async function enc(ctx: Ctx, cal: string, obj: unknown): Promise<{ key: string; epoch: number; content: string } | null> {
+  const k = calKey(ctx, cal);
+  if (!k) return null;
+  return { ...k, content: encryptWithKey(k.key, JSON.stringify(obj)) };
+}
+
+function dec(ctx: Ctx, cal: string, ct: string): Record<string, unknown> | null {
+  for (const k of ctx.keyring.keysFor(cal, ctx.keyring.current(cal)?.epoch ?? 0)) {
+    const b = decryptBody(k, ct);
+    if (b) return b;
+  }
+  const cur = ctx.keyring.current(cal);
+  return cur ? decryptBody(cur.key, ct) : null;
+}
+
+/** Snapshot events for a calendar (header + chunks). Deterministic chunking = addressable chunks overwritten in place. */
+export async function buildSnapshot(ctx: Ctx, cal: string, pub: string): Promise<{ events: NostrEvent[]; header: SnapHeader; hash: string } | null> {
+  const k = calKey(ctx, cal);
+  if (!k) return null;
+  const rows = await ctx.store.list(undefined, cal);
+  const entries = localEntries(rows, cal);
+  const header: SnapHeader = {
+    v: 6,
+    rev: entries.reduce((m, [, r]) => Math.max(m, r), 0),
+    ts: Math.floor(ctx.now() / 1000),
+    epoch: k.epoch,
+    count: entries.length,
+    chunks: [],
+  };
+  const events: NostrEvent[] = [];
+  for (let i = 0; i * SNAP_CHUNK < Math.max(1, entries.length); i += 1) {
+    const part = entries.slice(i * SNAP_CHUNK, (i + 1) * SNAP_CHUNK);
+    const json = JSON.stringify(part);
+    header.chunks.push(fnv(json));
+    events.push(await ctx.signer.signEvent({
+      kind: KINDS.snapChunk,
+      created_at: header.ts,
+      tags: [['d', `snap:${cal}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
+      content: encryptWithKey(k.key, json),
+    }));
+  }
+  if (entries.length === 0) header.chunks = [fnv('[]')];
+  const headerEv = await ctx.signer.signEvent({
+    kind: KINDS.snap,
+    created_at: header.ts,
+    tags: [['d', `snap:${cal}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)], ['rev', String(header.rev)], ['count', String(header.count)]],
+    content: encryptWithKey(k.key, JSON.stringify(header)),
+  });
+  events.push(headerEv);
+  const hash = fnv(JSON.stringify(entries));
+  void pub;
+  return { events, header, hash };
+}
+
+/** Read + verify a snapshot from relay events. Returns null if header/chunks corrupt. */
+export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): SnapData | null {
+  const headerEvs = events.filter((e) => e.kind === KINDS.snap && e.tags.some((t) => t[0] === 'd' && t[1] === `snap:${cal}`))
+    .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+  for (const he of headerEvs) {
+    const body = dec(ctx, cal, he.content) as unknown as SnapHeader | null;
+    if (!body || body.v !== 6 || !Array.isArray(body.chunks)) continue;
+    const entries: Entry[] = [];
+    let ok = true;
+    for (let i = 0; i < body.chunks.length; i += 1) {
+      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && t[1] === `snap:${cal}:${i}`))
+        .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0];
+      if (!ce) { ok = false; break; }
+      const plain = dec(ctx, cal, ce.content);
+      if (!plain || !Array.isArray(plain)) { ok = false; break; }
+      const json = JSON.stringify(plain);
+      if (fnv(json) !== body.chunks[i]) { ok = false; break; }
+      for (const it of plain as unknown as Entry[]) if (Array.isArray(it) && typeof it[0] === 'string') entries.push([it[0], Number(it[1]) || 0]);
+    }
+    if (ok) return { header: body, entries };
+  }
+  return null;
+}
+
+export interface SnapshotFetch { headerEv: NostrEvent; chunkEvs: NostrEvent[]; hash: string }
+
+/** Fetch header, then only the chunks we don't have cached (cached in meta by chunk address+hash). */
+export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<{ data: SnapData; hash: string } | null> {
+  const h = await client.query({ kinds: [KINDS.snap], '#d': [`snap:${cal}`], limit: 5 }, relays).catch(() => [] as NostrEvent[]);
+  if (h.length === 0) return null;
+  const newest = h.sort((a, b) => b.created_at - a.created_at)[0];
+  const body = dec(ctx, cal, newest.content) as unknown as SnapHeader | null;
+  if (!body || !Array.isArray(body.chunks)) return null;
+  if (body.count === 0) {
+    const data = parseSnapshot(ctx, cal, [newest]);
+    return data ? { data, hash: stateHash(data.entries) } : null;
+  }
+  const dlist = body.chunks.map((_, i) => `snap:${cal}:${i}`);
+  const chunks = await client.query({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays).catch(() => [] as NostrEvent[]);
+  const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
+  if (!data) return null;
+  return { data, hash: stateHash(data.entries) };
+}
+
+/** Publish snapshot only if local state hash differs from what we published before. */
+export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<{ sent: number; hash: string } | null> {
+  const key = `v6:snapPub:${pub}`;
+  const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
+  const rows = await ctx.store.list(undefined, cal);
+  const entries = localEntries(rows, cal);
+  const hash = stateHash(entries);
+  if (prev[cal] === hash) return { sent: 0, hash };
+  const built = await buildSnapshot(ctx, cal, pub);
+  if (!built) return null;
+  let sent = 0;
+  for (const ev of built.events) {
+    const [rep] = await client.publish(ev, relays).catch(() => [{ ok: false }]);
+    if (rep && rep.ok) sent += 1;
+  }
+  if (sent > 0) {
+    prev[cal] = hash;
+    await ctx.store.setMeta(key, prev);
+  }
+  return { sent, hash };
+}
+
+// ---------- calendar manifest (epoch/keys/members) ----------
+
+export interface ManifestBody { v: 6; cal: string; epoch: number; key: string; alts?: string[]; role: string; name?: string; keyhash: string; members: string[]; ts: number }
+
+export function manifestD(cal: string): string { return `cal:${cal}`; }
+
+export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: string, clients: { client: RelayClient; relays: string[] }[], extraMembers: string[] = []): Promise<boolean> {
+  const cur = calKey(ctx, cal);
+  if (!cur) return false;
+  const all = ctx.keyring.all().find((p) => p.cal === cal && p.epoch === cur.epoch);
+  const body: ManifestBody = {
+    v: 6, cal, epoch: cur.epoch, key: cur.key, alts: all?.alts ?? [], role: all?.role ?? ctx.keyring.current(cal)?.role ?? 'write',
+    name: all?.name ?? ctx.keyring.label(cal).name, keyhash: keyhashOf(cur.key, all?.alts), members: [...new Set([pub, ...extraMembers])], ts: Math.floor(ctx.now() / 1000),
+  };
+  const e = await enc(ctx, cal, body);
+  if (!e) return false;
+  const ev = await ctx.signer.signEvent({
+    kind: KINDS.calManifest,
+    created_at: Math.floor(ctx.now() / 1000),
+    tags: [['d', manifestD(cal)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)], ['kh', body.keyhash]],
+    content: e.content,
+  });
+  const key = `v6:manPub:${pub}`;
+  const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
+  const stamp = `${body.epoch}:${body.keyhash}:${body.members.length}:${(body.alts ?? []).length}`;
+  if (prev[cal] === stamp) return false;
+  let ok = false;
+  for (const { client, relays } of clients) {
+    const reps = await client.publish(ev, relays).catch(() => []);
+    if (reps.some((r) => r.ok)) ok = true;
+  }
+  if (ok) { prev[cal] = stamp; await ctx.store.setMeta(key, prev); }
+  return ok;
+}
+
+/** Pull manifests for our calendars; apply newest epoch/key/alts. Returns calendars whose keyring changed. */
+export async function pullManifests(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[], extra?: (cal: string, p: SharePayload) => Promise<void>): Promise<string[]> {
+  if (cals.length === 0) return [];
+  const evs = await client.query({ kinds: [KINDS.calManifest], '#d': cals.map(manifestD), limit: 200 }, relays).catch(() => [] as NostrEvent[]);
+  const newest = new Map<string, NostrEvent>();
+  for (const ev of evs) {
+    const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
+    if (!cals.includes(c)) continue;
+    const prev = newest.get(c);
+    if (!prev || ev.created_at > prev.created_at || (ev.created_at === prev.created_at && ev.id < prev.id)) newest.set(c, ev);
+  }
+  const changed: string[] = [];
+  for (const [cal, ev] of newest) {
+    const body = dec(ctx, cal, ev.content) as unknown as ManifestBody | null;
+    if (!body || body.v !== 6 || body.cal !== cal) continue;
+    const cur = ctx.keyring.current(cal);
+    const all = cur ? ctx.keyring.keysFor(cal, cur.epoch) : [];
+    const incoming = [body.key, ...(body.alts ?? [])];
+    const diff = !cur || cur.key !== body.key || cur.epoch !== body.epoch || incoming.some((k) => !all.includes(k));
+    if (!diff) continue;
+    const payload: SharePayload = {
+      v: 5, cal, epoch: body.epoch, key: body.key, role: body.role === 'read' ? 'read' : 'write',
+      name: body.name, alts: body.alts, createdAt: body.ts,
+    };
+    if (extra) await extra(cal, payload);
+    else { ctx.keyring.add(payload); }
+    changed.push(cal);
+  }
+  return changed;
+}
+
+// ---------- device ack ----------
+
+export function ackD(cal: string, pub: string): string { return `ack:${cal}:${pub.slice(0, 12)}`; }
+
+export async function publishAck(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<void> {
+  const cur = calKey(ctx, cal);
+  if (!cur) return;
+  const entries = localEntries(await ctx.store.list(undefined, cal), cal);
+  const body = { v: 6, cal, epoch: cur.epoch, count: entries.length, hash: stateHash(entries), ts: Math.floor(ctx.now() / 1000) };
+  const e = await enc(ctx, cal, body);
+  if (!e) return;
+  const ev = await ctx.signer.signEvent({
+    kind: KINDS.ack,
+    created_at: body.ts,
+    tags: [['d', ackD(cal, pub)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)]],
+    content: e.content,
+  });
+  await client.publish(ev, relays).catch(() => []);
+}
+
+export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<PeerAck[]> {
+  const evs = await client.query({ kinds: [KINDS.ack], '#c': [cal], limit: 40 }, relays).catch(() => [] as NostrEvent[]);
+  const by = new Map<string, { ev: NostrEvent; b: PeerAck }>();
+  for (const ev of evs) {
+    const body = dec(ctx, cal, ev.content) as Record<string, unknown> | null;
+    if (!body || typeof body.count !== 'number' || typeof body.hash !== 'string') continue;
+    const a: PeerAck = { pub: ev.pubkey, epoch: Number(body.epoch) || 0, count: body.count, hash: body.hash, ts: Number(body.ts) || ev.created_at };
+    const prev = by.get(ev.pubkey);
+    if (!prev || a.ts > prev.b.ts) by.set(ev.pubkey, { ev, b: a });
+  }
+  return [...by.values()].map((x) => x.b).filter((a) => a.pub !== pub).sort((a, b) => a.pub.localeCompare(b.pub));
+}
+
+export function itemTypeOf(d: string): ItemType | null {
+  const t = d.split(':')[0];
+  return (['cal', 'ev', 'task', 'note', 'habit', 'goal', 'contact'] as string[]).includes(t) ? (t === 'cal' ? 'calendar' : t === 'ev' ? 'event' : (t as ItemType)) : null;
+}

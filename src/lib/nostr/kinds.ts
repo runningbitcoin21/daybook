@@ -9,6 +9,10 @@ export const KINDS = {
   goal: 30306,
   contact: 30307,
   share: 30310,
+  calManifest: 30310, // d=cal:<cal> (replaceable epoch/keys/members)
+  snap: 30311, // d=snap:<cal> header
+  snapChunk: 30312, // d=snap:<cal>:<i> entries [[d,rev],...]
+  ack: 30313, // d=ack:<cal>:<dev> {epoch,count,hash}
   delete: 5,
 } as const;
 

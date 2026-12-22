@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { Event as NostrEvent } from 'nostr-tools';
-import { isNewerEvent, parseItemEvent, type ParsedItem, type ParseItemOptions } from './codec';
+import { newerItem, parseItemEvent, type ParsedItem, type ParseItemOptions } from './codec';
 import { addressFor, type ItemType } from './kinds';
 
 export interface ItemRow {
@@ -14,6 +14,7 @@ export interface ItemRow {
   author: string;
   eventId: string;
   createdAt: number;
+  rev?: number;
   deleted: boolean;
   /** Raw event content (plain JSON or NIP-44 ciphertext). */
   content: string;
@@ -72,6 +73,7 @@ export class DexieItemStore {
       author: item.author,
       eventId: item.eventId,
       createdAt: item.createdAt,
+      rev: item.rev,
       deleted: item.deleted,
       content: item.content,
       encrypted: item.encrypted,
@@ -84,9 +86,9 @@ export class DexieItemStore {
     const next = this.rowFromEvent(ev, opts);
     if (!next) return false;
     const cur = await this.db.items.get(next.key);
-    if (cur && !isNewerEvent({ created_at: next.createdAt, id: next.eventId }, { created_at: cur.createdAt, id: cur.eventId })) {
+    if (cur && !newerItem({ rev: next.rev, created_at: next.createdAt, id: next.eventId }, { rev: cur.rev, created_at: cur.createdAt, id: cur.eventId })) {
       // same event re-delivered with a key we now have -> upgrade a locked row
-      if (!(next.body != null && cur.body == null)) return false;
+      if (!(next.body != null && cur.body == null && !cur.deleted)) return false;
     }
     await this.db.items.put(next);
     return true;
@@ -110,8 +112,8 @@ export class DexieItemStore {
     for (let i = 0; i < next.length; i += 1) {
       const c = cur[i];
       const n = next[i];
-      if (c && !isNewerEvent({ created_at: n.createdAt, id: n.eventId }, { created_at: c.createdAt, id: c.eventId })) {
-        if (!(n.body != null && c.body == null)) continue; // upgrade locked row in place
+      if (c && !newerItem({ rev: n.rev, created_at: n.createdAt, id: n.eventId }, { rev: c.rev, created_at: c.createdAt, id: c.eventId })) {
+        if (!(n.body != null && c.body == null && !c.deleted)) continue; // upgrade locked row in place
       }
       out.push(n);
     }

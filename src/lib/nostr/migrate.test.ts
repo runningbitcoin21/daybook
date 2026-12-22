@@ -95,14 +95,14 @@ describe('ItemRepo read/write layer', () => {
     expect(put1.event.kind).toBe(30302);
     expect(put1.event.content).not.toContain('Erste');
     expect(put1.event.tags.some((t) => t[0] === 'enc')).toBe(true);
-    expect(await repo.read(put1.row!)).toEqual({ title: 'Erste' });
+    expect(await repo.read(put1.row!)).toMatchObject({ title: 'Erste' });
     expect(await outbox.due('wss://r1', 0)).toHaveLength(1);
 
     clock += 1000;
     const put2 = await repo.put({ type: 'task', id: 't1', cal: 'c1', body: { title: 'Zweite' } });
     expect(put2.event.created_at).toBeGreaterThan(put1.event.created_at);
     expect(await outbox.size()).toBe(1); // newer event supersedes older for the same d
-    expect(await repo.read((await store.get('task', 't1'))!)).toEqual({ title: 'Zweite' });
+    expect(await repo.read((await store.get('task', 't1'))!)).toMatchObject({ title: 'Zweite' });
 
     // same second -> nextCreatedAt bumps +1
     const put3 = await repo.put({ type: 'task', id: 't1', cal: 'c1', body: { title: 'Dritte' } });
@@ -116,8 +116,8 @@ describe('ItemRepo read/write layer', () => {
 
     // master row uses master key
     const master = await repo.put({ type: 'note', id: 'n1', cal: '', body: { title: 'Privat' } });
-    expect(decryptBody(masterKey, master.event.content)).toEqual({ title: 'Privat' });
-    expect(repo.parse(master.event)!.body).toEqual({ title: 'Privat' });
+    expect(decryptBody(masterKey, master.event.content)).toMatchObject({ title: 'Privat' });
+    expect(repo.parse(master.event)!.body).toMatchObject({ title: 'Privat' });
 
     // locked row without key
     const lockedRepo = new ItemRepo({ store, signer, keyring: new CalendarKeyring(), relays: [] });

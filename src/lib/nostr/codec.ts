@@ -14,6 +14,8 @@ export interface ItemInput {
   createdAt?: number; // seconds
   deleted?: boolean;
   extraTags?: string[][];
+  /** Logical revision (ms) inside encrypted body + tag; merge uses this, not created_at. */
+  rev?: number;
 }
 
 export interface ItemDraft {
@@ -38,6 +40,7 @@ export interface ParsedItem {
   createdAt: number;
   author: string;
   eventId: string;
+  rev: number;
 }
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -57,6 +60,7 @@ export function buildItemDraft(input: ItemInput): ItemDraft {
   }
   if (input.epoch != null) tags.push(['epoch', String(input.epoch)]);
   if (input.encryptedContent != null && !deleted) tags.push(['enc', 'nip44']);
+  if (input.rev != null) tags.push(['rev', String(input.rev)]);
   if (deleted) tags.push(['deleted', '1']);
   for (const t of input.extraTags ?? []) tags.push(t);
   return {
@@ -130,7 +134,18 @@ export function parseItemEvent(ev: NostrEvent, opts: ParseItemOptions = {}): Par
     createdAt: ev.created_at,
     author: ev.pubkey,
     eventId: ev.id,
+    rev: Number(tag(ev, 'rev') ?? (body && typeof body.rev === 'number' ? body.rev : 0)) || 0,
   };
+}
+
+/** LWW by logical rev (fallback created_at, tie id). */
+export function newerItem(
+  a: { rev?: number; created_at: number; id: string },
+  b: { rev?: number; created_at: number; id: string },
+): boolean {
+  const ra = a.rev ?? 0, rb = b.rev ?? 0;
+  if (ra && rb && ra !== rb) return ra > rb;
+  return isNewerEvent(a, b);
 }
 
 /** Addressable replaceable LWW: newer created_at wins; tie -> lowest id (NIP-01). */

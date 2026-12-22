@@ -4,9 +4,11 @@ import type { Row } from '@/lib/db';
 import { KINDS, addressFor } from './kinds';
 import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime } from './v5db';
+import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
 import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, getDevicePubkeys, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, sealOpenInvites, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
+import { fetchSnapshot, localEntries, publishAck, publishManifestIfChanged, publishSnapshotIfChanged, pullAcks, pullManifests, rowRev, stateHash } from './sync6';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -45,7 +47,8 @@ const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
 const contactsMigKey = (pub: string) => `v5:contactsMig:${pub}`;
 const calMembersKey = (pub: string) => `v5:calMembers:${pub}`;
 const healthKey = (pub: string) => `v5:health:${pub}`;
-export interface CalHealth { cal: string; at: number; pages: number; fresh: number; pulled: number; newest: number; error?: string }
+export interface CalHealth { cal: string; at: number; pages: number; fresh: number; pulled: number; newest: number; error?: string;
+  local?: number; snap?: number; missing?: number; stale?: number; peer?: { count: number; diff: boolean }[] }
 const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
 const FULL_RECONCILE_MS = 6 * 3600_000; // gapless walk handles gaps; full only as rare repair
 
@@ -109,6 +112,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const relays = opts.relays ?? rt.cfg.relays ?? [];
   const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
   const pub = await rt.cfg.signer.getPublicKey();
+  const nowMs = () => opts.now ?? rt.cfg.now?.() ?? Date.now();
+  const sctx = { store: rt.store, keyring: rt.cfg.keyring, signer: rt.cfg.signer, now: nowMs };
   const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
   const pulledIds = new Set<string>();
 
@@ -239,6 +244,18 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       await rt.store.setMeta(backfillKey(pub), [...bf]);
       await rt.store.setMeta(lastFullKey(pub), nowMs);
     }
+  }
+
+  // 1a4) sync v6: pull calendar manifests (epoch/key/alts/members) before key-dependent work
+  if (client) {
+    const calsM = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
+    try {
+      const changedM = await pullManifests(sctx, pub, calsM, client, relays, async (cal, payload) => {
+        await addInvite(rt, pub, payload, '');
+        opts.onProgress?.(`v6: Manifest ${cal.slice(0, 6)} → Epoch ${payload.epoch}`);
+      });
+      if (changedM.length > 0) result.wraps += changedM.length;
+    } catch { /* manifest pull is best-effort; wraps remain fallback */ }
   }
 
   // 1b) self-heal: deleted-by-peer shared calendar -> resurrect from keyring (name in payload);
@@ -436,36 +453,70 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (calPull.length > 0) {
     const left: string[] = [];
     const health = { ...((await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {}) };
+    const calMapNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
+    const legacyMembersNow = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
+    const manifestClients = [{ client, relays }];
     for (const cal of calPull) {
-      const full = backfill.has(cal);
-      const appliedBefore = result.applied;
-      let pages = 0;
-      let fresh = 0;
+      const appBefore = result.applied;
+      let pages = 1;
       let pulled = 0;
       let newest = 0;
+      let fresh = 0;
+      let meta: Partial<CalHealth> = {};
       try {
-        if (full) {
-          const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal] };
-          const cevs = await client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
-            opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
-          });
-          pages += 1;
-          pulled += cevs.length;
-          for (const ev of cevs) { newest = Math.max(newest, ev.created_at); newestSeen = Math.max(newestSeen, ev.created_at); pulledIds.add(ev.id); }
-          result.applied += await rt.repo.ingestEvents(cevs);
-          fresh = result.applied - appliedBefore;
+        const full = backfill.has(cal);
+        const snap = full ? null : await fetchSnapshot(sctx, pub, cal, client, relays).catch(() => null);
+        if (snap) {
+          // v6 snapshot path: index [d,rev] -> missing/older by #d, stale -> re-put, recent since fast-path
+          const localRows = await rt.store.list(undefined, cal);
+          const localMap = new Map(localRows.map((r) => [r.d, rowRev(r)]));
+          const snapMap = new Map(snap.data.entries);
+          const missing: string[] = [];
+          const stale: { type: ItemRow['type']; id: string; iso?: string; cal: string; body: Record<string, unknown> | null }[] = [];
+          for (const [d, rev] of snapMap) {
+            const lr = localMap.get(d);
+            if (lr == null || rev > lr) missing.push(d);
+          }
+          const localByD = new Map(localRows.map((r) => [r.d, r]));
+          for (const [d, rev] of localMap) {
+            const sr = snapMap.get(d);
+            if (sr == null || rev > sr) {
+              const r = localByD.get(d);
+              if (r) stale.push({ type: r.type, id: r.id, iso: r.iso, cal: r.cal, body: r.deleted ? null : (r.body ?? rt.repo.read(r)) });
+            }
+          }
+          const evs: NostrEvent[] = [];
+          for (let i = 0; i < missing.length; i += 80) {
+            const chunk = missing.slice(i, i + 80);
+            const got = await client.query({ kinds: ITEM_KINDS, '#d': chunk, limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+            evs.push(...got);
+          }
+          // events newer than snapshot (writer race): small since window
+          if (snap.data.header.ts > 0) {
+            const recent = await client.query({ kinds: ITEM_KINDS, '#c': [cal], since: Math.max(0, snap.data.header.ts - 300), limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+            evs.push(...recent);
+          }
+          const uniq = new Map<string, NostrEvent>();
+          for (const ev of evs) uniq.set(ev.id, ev);
+          for (const ev of uniq.values()) { pulled += 1; newest = Math.max(newest, ev.created_at); newestSeen = Math.max(newestSeen, ev.created_at); pulledIds.add(ev.id); }
+          if (uniq.size > 0) result.applied += await rt.repo.ingestEvents([...uniq.values()]);
+          for (const st of stale.slice(0, 150)) {
+            if (!st.body && !localByD.get(addressFor(st.type, st.id, st.iso))?.deleted) continue;
+            await rt.repo.put({ type: st.type, id: st.id, iso: st.iso, cal: st.cal, body: st.body });
+          }
+          meta = { local: localRows.length, snap: snap.data.entries.length, missing: missing.length, stale: stale.length };
+          pages = 1 + Math.ceil(missing.length / 80);
         } else {
-          // Gapless walk: pages newest->oldest until a full page is 100% known. No cursor/head heuristic.
+          // fallback: full/newest->oldest walk (#c), then publish a fresh snapshot
           const known = new Set((await rt.store.list(undefined, cal)).map((r) => r.eventId).filter(Boolean));
           let until: number | undefined;
-          // Walk to the oldest page every round (Family ~5 pages): backdated events can sit anywhere.
-          for (let page = 0; page < 20; page += 1) {
+          pages = 0;
+          const maxPages = full ? 20 : 20;
+          for (let page = 0; page < maxPages; page += 1) {
             const pg: Filter = { kinds: ITEM_KINDS, '#c': [cal], limit: 500, ...(until != null ? { until } : {}) };
             const evs = await client.query(pg, relays);
             pages += 1;
             pulled += evs.length;
-            const freshEvs = evs.filter((e) => !known.has(e.id));
-            fresh += freshEvs.length;
             for (const ev of evs) {
               known.add(ev.id);
               newest = Math.max(newest, ev.created_at);
@@ -477,14 +528,24 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             const oldest = Math.min(...evs.map((e) => e.created_at));
             if (oldest <= 1) break;
             until = oldest - 1;
-            opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${page + 2} · ${known.size} bekannt …`);
           }
+          meta = { local: known.size, snap: 0, missing: 0, stale: 0 };
         }
-        fresh = result.applied - appliedBefore;
-        health[cal] = { cal, at: opts.now ?? Date.now(), pages, fresh, pulled, newest };
+        if (client) {
+          await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
+          const membersCal = [...new Set([...getDevicePubkeys(), ...(calMapNow[cal] ?? []), ...(/·\s*geteilt/i.test((rt.cfg.keyring.label(cal).name ?? '')) ? legacyMembersNow : [])])];
+          await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCal);
+          await publishAck(sctx, pub, cal, client, relays);
+          const acks = await pullAcks(sctx, pub, cal, client, relays);
+          const localHash = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
+          meta.peer = acks.slice(0, 4).map((a) => ({ count: a.count, diff: a.hash !== localHash }));
+          void acks;
+        }
+        fresh = result.applied - appBefore;
+        health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, ...meta };
       } catch (err) {
-        health[cal] = { cal, at: opts.now ?? Date.now(), pages, fresh, pulled, newest, error: err instanceof Error ? err.message : 'pull failed' };
-        if (full) left.push(cal);
+        health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, error: err instanceof Error ? err.message : 'pull failed', ...meta };
+        if (backfill.has(cal)) left.push(cal);
       }
     }
     await rt.store.setMeta(healthKey(pub), health);

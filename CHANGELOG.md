@@ -1,3 +1,10 @@
+## v0.7.0 — Sync v6 (C+A): Snapshot-Index + Kalender-Manifest + Ack
+- `rev` (logische Revision) in jedem Item; LWW nur über rev (Tombstone rev+1), `created_at` bleibt Fuzz.
+- Snapshot-Index pro Kalender: Header `30311 d=snap:<cal>` + Chunks `30312 d=snap:<cal>:<i>` `[[d,rev],…]`; Runde = Header/Chunks → Diff (`missing/stale`) → `REQ #d` in 80ern; Walk nur Fallback.
+- Kalender-Manifest `30310 d=cal:<cal>` `{epoch,key,alts,role,name,keyhash,members}` pull-basiert (Wraps bleiben Fallback).
+- Device-Ack `30313 d=ack:<cal>:<dev>` `{epoch,count,hash}`; Diagnose: `local/snap · miss · stale · peer (≠)`.
+- Tests: rev schlägt Uhr (Delete), v6 Rundlauf B-Join/Edit/Delete, backdated hinter 600 Filler.
+
 # Changelog
 
 ## [0.6.5] — 2026-12-22

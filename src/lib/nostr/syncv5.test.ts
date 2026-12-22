@@ -10,6 +10,7 @@ import {
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
+import { DexieItemStore } from './dexie';
 
 const memStore = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -366,6 +367,66 @@ describe('v5 sync round (mini relay)', () => {
     expect((await storeB.items.get('task:task:tOld'))!.body).toMatchObject({ title: 'Backdated' });
     await storeB.close();
     void signerA;
+  });
+
+  it('rev wins over clock: newer logical rev delete beats older-rev event published later', async () => {
+    const k = createCalendarKey();
+    const dbN = new NostrDB(`rev-${Math.random().toString(36).slice(2)}`);
+    const mk = (rev: number, created: number, deleted: boolean, title = 'x') => finalizeEvent({
+      kind: 30302, created_at: created,
+      tags: [['d', 'task:rx'], ['c', 'c1'], ['v', 'v5'], ['rev', String(rev)], ...(deleted ? [['deleted', '1']] : [['enc', 'nip44']])],
+      content: deleted ? '' : encryptWithKey(k, JSON.stringify({ title, rev })),
+    }, sk);
+    const stN = new DexieItemStore(dbN);
+    const dec = { decrypt: (ct: string) => JSON.stringify(decryptBody(k, ct)) };
+    await stN.ingestEvents([mk(5000, 900, false)], () => dec);
+    await stN.ingestEvents([mk(6000, 800, true)], () => dec); // delete published earlier but higher rev
+    expect((await dbN.items.get('task:task:rx'))!.deleted).toBe(true);
+    await stN.ingestEvents([mk(4000, 999, false, 'zombie')], () => dec);
+    expect((await dbN.items.get('task:task:rx'))!.deleted).toBe(true);
+    await dbN.close();
+  });
+
+  it('v6: snapshot+manifest+ack — B joins, then A edit and B delete converge in one round', async () => {
+    const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientA);
+    await v5Round({ legacyRows: legacy, client: clientA, now: clock });
+    const inv = await createV5Invite({ calendarId: 'c1', name: 'Familie' });
+    const signerB = new LocalSigner(generateSecretKey());
+    const krB = new CalendarKeyring();
+    const dbB = `snapv6-${Math.random().toString(36).slice(2)}`;
+    v5db.configureV5({ signer: signerB, keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    v5db.setV5Enabled(true);
+    await acceptV5Invite(inv.code);
+    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientB);
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 1000 });
+    let storeB = new NostrDB(dbB);
+    expect((await storeB.items.get('task:task:t1'))!.body).toMatchObject({ title: 'Müll' });
+    await storeB.close();
+
+    // A edits -> publish snapshot is replaced; B pulls diff by rev
+    v5db.configureV5({ signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName, now: () => clock });
+    v5db.setV5Enabled(true);
+    await v5db.putRow({ kind: 'tasks', id: 't1', ref: 'c1', updatedAt: clock + 2000, data: { title: 'Müll neu', calendarId: 'c1' } });
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 2100 });
+
+    v5db.configureV5({ signer: signerB, keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    v5db.setV5Enabled(true);
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 2200 });
+    storeB = new NostrDB(dbB);
+    expect((await storeB.items.get('task:task:t1'))!.body).toMatchObject({ title: 'Müll neu' });
+    await storeB.close();
+
+    // B deletes -> A sees tombstone
+    await v5db.deleteRow('tasks', 't1');
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 2300 });
+    v5db.configureV5({ signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName, now: () => clock });
+    v5db.setV5Enabled(true);
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 2400 });
+    const storeA = new NostrDB(dbName);
+    expect((await storeA.items.get('task:task:t1'))!.deleted).toBe(true);
+    await storeA.close();
   });
 });
 
