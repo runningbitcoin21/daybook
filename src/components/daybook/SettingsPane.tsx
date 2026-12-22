@@ -29,6 +29,7 @@ import { pingRelay } from '@/lib/nostr/relay';
 import { isSyncPaused, setSyncPaused } from '@/lib/nostr/syncv5';
 import { isTimeFuzz } from '@/lib/nostr/codec';
 import { publishMyProfile } from '@/lib/nostr/contactNostr';
+import { DonateCard } from '@/components/daybook/DonateCard';
 import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
@@ -762,6 +763,7 @@ export function SettingsPane({
           label="Gerät oder Person?"
           hint="Dein eigenes Gerät: gleiche Passphrase, alle Kalender. Andere Person: eigene Passphrase, dann Kalender per Code dazuholen."
         />
+        <DonateCard />
       </Card>
     ),
   };

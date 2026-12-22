@@ -16,6 +16,7 @@ Runs as a PWA (phone + desktop) and as an Android app via Capacitor; listed on [
 - **Sharing**: per-calendar key wrapped in NIP-59 gift wrap; read/read-write roles; rotation on removal
 - **Offline**: IndexedDB cache + outbox, service worker shell (HTML+JS+CSS), optimistic UI
 - **Contacts**: npub/NIP-05, kind-0 profile pull, share from contact (calendar chips, Private excluded)
+- **Support**: subtle About card — LNURL-pay / NIP-57 zap to `runningbitcoin@minibits.cash`
 - **Privacy**: device-only mode, timestamp fuzz ±15 min, first-server-only, local diagnostics only
 - **Security**: CSP/HSTS headers, `npm audit --omit=dev` CI gate, Playwright E2E smoke, PBKDF2 310k + meter
 - **DE/EN** UI, dark mint theme, slim/compact mobile layout (412 px)

@@ -755,6 +755,22 @@ const en: Record<string, string> = {
   "Profil veröffentlicht": "Profile published",
   "Nichts veröffentlicht": "Nothing published",
   "Name + Bild sind öffentlich auf Nostr; Kalender bleiben privat.": "Name + picture are public on Nostr; calendars stay private.",
+  "Daybook ist kostenlos. Wenn's hilft: ⚡": "Daybook is free. If it helps: ⚡",
+  "Unterstützen": "Support",
+  "zuklappen": "collapse",
+  "Server gerade nicht erreichbar — Adresse direkt in deiner Wallet einzahlen:": "Server unreachable right now — pay the address directly from your wallet:",
+  "lade …": "loading …",
+  "Eigener Betrag": "Custom amount",
+  "Kommentar": "Comment",
+  "Als Nostr-Zap senden (dein npub erscheint in der Quittung)": "Send as Nostr zap (your npub appears in the receipt)",
+  "Als Zap senden (dein npub erscheint in der Quittung)": "Send as zap (your npub appears in the receipt)",
+  "Neue Invoice": "New invoice",
+  "Für Zap erst entsperren.": "Unlock first to zap.",
+  "Invoice kopieren": "Copy invoice",
+  "Wallet öffnen": "Open wallet",
+  "Kommentar (optional, max": "Comment (optional, max",
+  "QR mit Wallet scannen": "Scan QR with a wallet",
+  "Warte auf Zahlung …": "Waiting for payment …",
 };
 
 export default en;

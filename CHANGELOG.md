@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- About → Support: LNURL-pay card for runningbitcoin@minibits.cash (presets 500/1k/5k/custom, ≤100 comment, BOLT11 QR, `lightning:` handoff, copy address) with optional NIP-57 zap (9734 signed with app identity, bech32 lnurl tag) and receipt polling (9735 `#p` + bolt11 match).
+
 ## [0.6.1] — 2026-12-22
 
 ### Fixed
