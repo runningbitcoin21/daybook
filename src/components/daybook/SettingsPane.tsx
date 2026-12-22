@@ -664,10 +664,15 @@ export function SettingsPane({
                 <div>keys {v5Diag.keys.length}: {v5Diag.keys.map((k) => `${k.cal.slice(0, 6)}:${k.epoch}:${k.role[0]}`).join(' · ') || '—'}</div>
                 <div>items {v5Diag.live}/{v5Diag.items} · locked {v5Diag.locked} · cals {v5Diag.cals} (locked {v5Diag.calsLocked})</div>
                 <div>backfill {v5Diag.backfill.length} · self {v5Diag.selfwrapped} · wraps {v5Diag.seenWraps}</div>
+                {v5Diag.calHealth?.slice(0, 6).map((h) => (
+                  <div key={h.cal} className={h.error ? 'text-destructive' : h.locked > 0 ? 'text-amber-400' : ''}>
+                    {h.cal.slice(0, 6)}: {h.error ? `Fehler ${h.error}` : `ok · ${h.pages}S · +${h.fresh} · locked ${h.locked} · ${new Date(h.newest * 1000).toISOString().slice(11, 16)}`}
+                  </div>
+                ))}
                 <Button
                   variant="ghost" size="sm" className="h-7 px-1.5 text-[10px]"
                   onClick={() => {
-                    const txt = `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}`;
+                    const txt = `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}\n` + (v5Diag.calHealth ?? []).map((h) => `${h.cal.slice(0, 6)} pages ${h.pages} fresh ${h.fresh} locked ${h.locked} newest ${new Date(h.newest * 1000).toISOString().slice(11, 16)} ${h.error ?? ''}`).join('\n');
                     void navigator.clipboard?.writeText(txt);
                     toast({ title: 'Diagnose kopiert' });
                   }}

@@ -24,3 +24,8 @@ One replaceable event `30310 d=keys:<pub>` (NIP-44 to each member? better: `3031
 - Ingest rules: never drop a decoded body for a locked row (done); after any key change re-decrypt **all** rows of that cal locally (content is already stored — no refetch needed) and mark backfill only if still locked.
 - Per-calendar status persisted: `{lastPullOk, newestSeenByRelay, lockedCount, pushedPending}`; diagnostics shows per cal, not only totals. A red row "Family: 2 locked, 1 pending, relay A newest 12 min behind" makes failures obvious before the user notices a missing task.
 - Test: two LocalSigner devices, relay that drops 1059, invite + same-epoch rotation + backdated task → assert B shows the task after one round (regression for exactly this incident).
+
+## Status (v0.6.14)
+- #1 done: shared-calendar pull is a full newest->oldest `until` walk every round (limit 500, max 20 pages); no cursor/head-100. Regression test: 600 newer filler events + backdated task 2 h old → B sees task after one round.
+- #3 done: per-cal health `{pages, fresh, pulled, newest, locked, error}` shown in Advanced→Diagnose (and copied); locked rows are locally re-decrypted with primary/alts on every round and re-signed (no refetch needed). Periodic full reconcile 60 s → 6 h.
+- #2 open: replaceable key manifest per cal/epoch (next).

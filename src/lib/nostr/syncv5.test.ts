@@ -66,6 +66,7 @@ async function startRelay() {
 }
 
 let relayUrl = '';
+let relayEvents: Map<string, NostrEvent> = new Map();
 let sk: Uint8Array;
 let keyring: CalendarKeyring;
 
@@ -75,6 +76,7 @@ beforeEach(async () => {
   v5db.resetV5Handle();
   const relay = await startRelay();
   relayUrl = relay.url;
+  relayEvents = relay.events;
   sk = generateSecretKey();
   keyring = new CalendarKeyring();
   dbName = `syncv5-${Math.random().toString(36).slice(2)}`;
@@ -328,8 +330,46 @@ describe('v5 sync round (mini relay)', () => {
     expect(keyring.current('c4')!.key).not.toBe(oldKey);
     expect(await v5Members()).not.toContain(pubB);
   });
+  it('gapless walk picks up a backdated task placed deep in history after first sync', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    await v5Round({ legacyRows: legacy, client, now: clock });
+    const keyA = keyring.current('c1')!.key;
+    const inv = await createV5Invite({ calendarId: 'c1', name: 'Familie' });
+    const signerA = new LocalSigner(sk);
+    const signerB = new LocalSigner(generateSecretKey());
+    const krB = new CalendarKeyring();
+    const dbB = `syncv5-old-${Math.random().toString(36).slice(2)}`;
+    v5db.configureV5({ signer: signerB, keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    v5db.setV5Enabled(true);
+    await acceptV5Invite(inv.code);
+    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 3000, publishTimeoutMs: 3000, queryTimeoutMs: 3000 });
+    clients.push(clientB);
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 1000 });
+    // 600 newer filler events push the backdated one out of the newest 500
+    for (let i = 0; i < 600; i += 1) {
+      const d = `task:filler${i}`;
+      const ev = finalizeEvent({
+        kind: 30302, created_at: Math.floor(clock / 1000) + 2000 + i,
+        tags: [['d', d], ['c', 'c1'], ['v', 'v5'], ['enc', 'nip44']], content: encryptWithKey(keyA, JSON.stringify({ title: `f${i}` })),
+      }, sk);
+      relayEvents.set(ev.id, ev);
+    }
+    const oldEv = finalizeEvent({
+      kind: 30302, created_at: Math.floor(clock / 1000) - 7200,
+      tags: [['d', 'task:tOld'], ['c', 'c1'], ['v', 'v5'], ['enc', 'nip44']], content: encryptWithKey(keyA, JSON.stringify({ title: 'Backdated', calendarId: 'c1' })),
+    }, sk);
+    relayEvents.set(oldEv.id, oldEv);
+    const res = await v5Round({ legacyRows: [], client: clientB, now: clock + 5000 });
+    expect(res.applied).toBeGreaterThanOrEqual(1);
+    const storeB = new NostrDB(dbB);
+    expect((await storeB.items.get('task:task:tOld'))!.body).toMatchObject({ title: 'Backdated' });
+    await storeB.close();
+    void signerA;
+  });
 });
 
 async function fetchEvents(client: RelayClient): Promise<NostrEvent[]> {
-  return client.query({ kinds: [30300, 30301, 30302, 30303, 30304, 30305, 30306] });
+  return client.query({ kinds: [30300, 30301, 30302, 30303, 30304, 30305, 30306] 
+});
 }

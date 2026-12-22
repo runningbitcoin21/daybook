@@ -44,8 +44,10 @@ const invitesKey = (pub: string) => `v5:invites:${pub}`;
 const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
 const contactsMigKey = (pub: string) => `v5:contactsMig:${pub}`;
 const calMembersKey = (pub: string) => `v5:calMembers:${pub}`;
+const healthKey = (pub: string) => `v5:health:${pub}`;
+export interface CalHealth { cal: string; at: number; pages: number; fresh: number; pulled: number; newest: number; error?: string }
 const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
-const FULL_RECONCILE_MS = 60_000;
+const FULL_RECONCILE_MS = 6 * 3600_000; // gapless walk handles gaps; full only as rare repair
 
 let cachedClient: RelayClient | null = null;
 let cachedKey = '';
@@ -347,8 +349,16 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       for (const r of await rt.store.live(undefined, p.cal)) {
         if (!r.encrypted) continue;
         const primary = rt.cfg.keyring.keyFor(p.cal, r.epoch);
-        if (!primary || decryptBody(primary, r.content)) continue;
-        const body = r.body ?? rt.repo.read(r);
+        if (!primary) continue;
+        let body = r.body;
+        if (!body) {
+          for (const k of rt.cfg.keyring.keysFor(p.cal, r.epoch)) {
+            const b = decryptBody(k, r.content);
+            if (b) { body = b as Record<string, unknown>; break; }
+          }
+        }
+        // decoded with primary + already has body -> nothing to do
+        if (r.body && decryptBody(primary, r.content)) continue;
         if (!body) continue;
         await rt.repo.put({ type: r.type, id: r.id, iso: r.iso, cal: r.type === 'calendar' ? p.cal : r.cal, body });
         reenc += 1;
@@ -407,31 +417,57 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const calPull = [...new Set([...keyCals, ...backfill])];
   if (calPull.length > 0) {
     const left: string[] = [];
+    const health = { ...((await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {}) };
     for (const cal of calPull) {
       const full = backfill.has(cal);
+      let pages = 0;
+      let fresh = 0;
+      let pulled = 0;
+      let newest = 0;
       try {
-        const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 10800) }) };
-        const [cevs, latest] = await Promise.all([
-          client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
+        if (full) {
+          const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal] };
+          const cevs = await client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
             opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
-          }),
-          // head check: newest N per calendar regardless of cursor (late/backdated publishes never lost)
-          full ? Promise.resolve([] as NostrEvent[]) : client.query({ kinds: ITEM_KINDS, '#c': [cal], limit: 100 }, relays).catch(() => [] as NostrEvent[]),
-        ]);
-        const mergedCal = new Map<string, NostrEvent>();
-        for (const ev of [...cevs, ...latest]) mergedCal.set(ev.id, ev);
-        const calEvents = [...mergedCal.values()];
-        if (calEvents.length > 0) {
-          for (const ev of calEvents) {
-            pulledIds.add(ev.id);
-            newestSeen = Math.max(newestSeen, ev.created_at);
+          });
+          pages += 1;
+          pulled += cevs.length;
+          for (const ev of cevs) { newest = Math.max(newest, ev.created_at); newestSeen = Math.max(newestSeen, ev.created_at); pulledIds.add(ev.id); }
+          result.applied += await rt.repo.ingestEvents(cevs);
+          fresh = cevs.length;
+        } else {
+          // Gapless walk: pages newest->oldest until a full page is 100% known. No cursor/head heuristic.
+          const known = new Set((await rt.store.list(undefined, cal)).map((r) => r.eventId).filter(Boolean));
+          let until: number | undefined;
+          // Walk to the oldest page every round (Family ~5 pages): backdated events can sit anywhere.
+          for (let page = 0; page < 20; page += 1) {
+            const pg: Filter = { kinds: ITEM_KINDS, '#c': [cal], limit: 500, ...(until != null ? { until } : {}) };
+            const evs = await client.query(pg, relays);
+            pages += 1;
+            pulled += evs.length;
+            const freshEvs = evs.filter((e) => !known.has(e.id));
+            fresh += freshEvs.length;
+            for (const ev of evs) {
+              known.add(ev.id);
+              newest = Math.max(newest, ev.created_at);
+              newestSeen = Math.max(newestSeen, ev.created_at);
+              pulledIds.add(ev.id);
+            }
+            if (evs.length > 0) result.applied += await rt.repo.ingestEvents(evs);
+            if (evs.length < 500) break;
+            const oldest = Math.min(...evs.map((e) => e.created_at));
+            if (oldest <= 1) break;
+            until = oldest - 1;
+            opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${page + 2} · ${known.size} bekannt …`);
           }
-          result.applied += await rt.repo.ingestEvents(calEvents);
         }
-      } catch {
+        health[cal] = { cal, at: opts.now ?? Date.now(), pages, fresh, pulled, newest };
+      } catch (err) {
+        health[cal] = { cal, at: opts.now ?? Date.now(), pages, fresh, pulled, newest, error: err instanceof Error ? err.message : 'pull failed' };
         if (full) left.push(cal);
       }
     }
+    await rt.store.setMeta(healthKey(pub), health);
     await rt.store.setMeta(backfillKey(pub), left);
   }
 
@@ -876,6 +912,7 @@ export interface V5Stats {
   backfill: string[];
   selfwrapped: number;
   seenWraps: number;
+  calHealth: (CalHealth & { locked: number })[];
 }
 
 export async function v5Stats(): Promise<V5Stats | null> {
@@ -884,6 +921,7 @@ export async function v5Stats(): Promise<V5Stats | null> {
   const pub = await rt.cfg.signer.getPublicKey();
   const rows = await rt.store.list();
   let locked = 0, cals = 0, calsLocked = 0;
+  const lockedByCal: Record<string, number> = {};
   for (const r of rows) {
     if (r.deleted) continue;
     const body = r.body ?? rt.repo.read(r);
@@ -891,11 +929,12 @@ export async function v5Stats(): Promise<V5Stats | null> {
       cals += 1;
       if (!body) calsLocked += 1;
     }
-    if (r.encrypted && !body) locked += 1;
+    if (r.encrypted && !body) { locked += 1; lockedByCal[r.cal] = (lockedByCal[r.cal] ?? 0) + 1; }
   }
   const m = await rt.store.getMeta<string[]>(selfWrappedKey(pub));
   const seen = await rt.store.getMeta<string[]>(seenWrapsKey(pub));
   const bf = await rt.store.getMeta<string[]>(backfillKey(pub));
+  const hm = (await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {};
   return {
     keys: rt.cfg.keyring.all().map((p) => ({ cal: p.cal, epoch: p.epoch, role: p.role })),
     items: rows.length,
@@ -906,6 +945,7 @@ export async function v5Stats(): Promise<V5Stats | null> {
     backfill: bf ?? [],
     selfwrapped: m?.length ?? 0,
     seenWraps: seen?.length ?? 0,
+    calHealth: Object.values(hm).map((h) => ({ ...h, locked: lockedByCal[h.cal] ?? 0 })),
   };
 }
 
