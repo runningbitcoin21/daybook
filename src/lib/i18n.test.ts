@@ -9,6 +9,13 @@ describe('translateText', () => {
     expect(translateText('Einstellungen', 'en')).toBe('Settings');
     expect(translateText('Kalender', 'en')).toBe('Calendar');
     expect(translateText('Unbekannter Text xyz', 'en')).toBe('Unbekannter Text xyz');
+    expect(translateText('Jetzt syncen', 'en')).toBe('Sync now');
+    expect(translateText('Alles aktuell', 'en')).toBe('All up to date');
+    expect(translateText('v5: alles aktuell', 'en')).toBe('All up to date');
+    expect(translateText('Kalenderwoche 52', 'en')).toBe('Week 52');
+    expect(translateText('Di., 22. Dez.', 'en')).toBe('Tue, Dec 22');
+    expect(translateText('3 Kalender lokal', 'en')).toBe('3 local calendars');
+    expect(translateText('Person einladen', 'en')).toBe('Invite a person');
   });
   it('en: dynamische Muster', () => {
     expect(translateText('25 von 71 erledigt', 'en')).toBe('25 of 71 done');

@@ -480,8 +480,9 @@ export function SettingsPane({
 
         <details className="rounded-2xl border border-border/60 bg-card/50 px-4 py-3">
           <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Erweitert & Diagnose</summary>
-          <div className="mt-3 space-y-3">
+          <div className="mt-3 space-y-4">
             <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Server</p>
               <label className="text-xs font-medium" htmlFor="v5-relays">Server (Relays) — Standard reicht</label>
               <textarea
                 id="v5-relays" aria-label="v5 Relays"
@@ -505,6 +506,8 @@ export function SettingsPane({
                 </Button>
               </div>
             </div>
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Diagnose</p>
             {v5Diag ? (
               <div className="space-y-1 rounded border border-border/60 bg-muted/20 p-2 font-mono text-[10px] leading-relaxed">
                 <div>keys {v5Diag.keys.length}: {v5Diag.keys.map((k) => `${k.cal.slice(0, 6)}:${k.epoch}:${k.role[0]}`).join(' · ') || '—'}</div>
@@ -522,7 +525,10 @@ export function SettingsPane({
                 </Button>
               </div>
             ) : null}
-            <div className="flex flex-wrap gap-1.5">
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Reparatur</p>
+              <div className="flex flex-wrap gap-1.5">
               <Button
                 variant="ghost" size="sm" className="h-8 text-xs" disabled={!v5On}
                 onClick={() => {
@@ -560,9 +566,13 @@ export function SettingsPane({
               >
                 {v5On ? 'Sync aus (Dev)' : 'Sync an (Dev)'}
               </Button>
+              </div>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Standard: <span className="font-mono">relay.primal.net</span>. Eigener Server später zuerst eintragen; Teilen klappt, wenn beide einen gemeinsamen Server haben.
+              Standard: <span className="font-mono">relay.primal.net</span>.
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Eigener Server später zuerst eintragen; Teilen klappt, wenn beide einen gemeinsamen Server haben.
             </p>
           </div>
         </details>

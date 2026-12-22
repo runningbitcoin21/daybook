@@ -123,6 +123,16 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
     return `${tr(a)} – ${tr(b)}`;
   }],
   [/^KW (\d+)$/, (_, n) => `W${n}`],
+  [/^(\d+) Kalender lokal$/, (_, n) => `${n} local ${n === '1' ? 'calendar' : 'calendars'}`],
+  [/^Kalenderwoche (\d+)$/, (_, n) => `Week ${n}`],
+  [/^(Mo|Di|Mi|Do|Fr|Sa|So)\., (\d{1,2})\. (Jan|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)\.?$/, (_, wd, d, mo) => {
+    const W: Record<string,string> = { Mo:'Mon', Di:'Tue', Mi:'Wed', Do:'Thu', Fr:'Fri', Sa:'Sat', So:'Sun' };
+    const M: Record<string,string> = { Jan:'Jan', Feb:'Feb', Mär:'Mar', Apr:'Apr', Mai:'May', Jun:'Jun', Jul:'Jul', Aug:'Aug', Sep:'Sep', Okt:'Oct', Nov:'Nov', Dez:'Dec' };
+    return `${W[wd]}, ${M[mo]} ${d}`;
+  }],
+  [/^(Mo|Di|Mi|Do|Fr|Sa|So)\.$/, (_, wd) => ({ Mo:'Mon', Di:'Tue', Mi:'Wed', Do:'Thu', Fr:'Fri', Sa:'Sat', So:'Sun' } as Record<string,string>)[wd]],
+  [/^(\d{1,2})\. (Jan|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)$/, (_, d, mo) => `${({ Jan:'Jan', Feb:'Feb', Mär:'Mar', Apr:'Apr', Mai:'May', Jun:'Jun', Jul:'Jul', Aug:'Aug', Sep:'Sep', Okt:'Oct', Nov:'Nov', Dez:'Dec' } as Record<string,string>)[mo]} ${d}`],
+  [/^(Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) (\d{4})$/, (_, mo, y) => `${({ Januar:'January', Februar:'February', März:'March', April:'April', Mai:'May', Juni:'June', Juli:'July', August:'August', September:'September', Oktober:'October', November:'November', Dezember:'December' } as Record<string,string>)[mo]} ${y}`],
   [/^noch (\d+) offen$/, (_, n) => `${n} left`],
   [/^(\d+) beste Streak$/, (_, n) => `${n} best streak`],
   [/^Stärke (\d+)$/, (_, n) => `Strength ${n}`],
@@ -135,6 +145,18 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^Geteilt in „(.+)" — alle Mitglieder sehen es und ihr vergleicht euch im Dashboard\.$/, (_, name) => `Shared in “${name}” — all members see it and you compare on the dashboard.`],
   [/^Privat in „(.+)" — sichtbar nur für dich\.$/, (_, name) => `Private in “${name}” — visible only to you.`],
   [/^Fällig: (.+)$/, (_, d) => `Due: ${d}`],
+  [/^Einladung: (.+)$/, (_, n) => `Invite: ${n}`],
+  [/^von (.+) · (schreiben|lesen)$/, (_, who, r) => `from ${who} · ${r === 'lesen' ? 'read' : 'write'}`],
+  [/^v5: alles aktuell$/, () => 'All up to date'],
+  [/^v5: gleiche ab …$/, () => 'Checking …'],
+  [/^v5: (\d+)\/(\d+) gesendet …$/, (_, a, b) => `Sending ${a}/${b} …`],
+  [/^v5: (\d+) gesendet · (\d+) offen …$/, (_, a, b) => `Sent ${a} · ${b} pending …`],
+  [/^v5: hole Seite (\d+) · (\d+) …$/, (_, p, n) => `Fetching page ${p} · ${n} …`],
+  [/^v5: Kalender (\S+) · Seite (\d+) · (\d+) …$/, (_, c, p, n) => `Calendar ${c} · page ${p} · ${n} …`],
+  [/^v5: (\d+) Einträge wiederhergestellt$/, (_, n) => `${n} entries restored`],
+  [/^v5: „(.+)“ wiederhergestellt$/, (_, n) => `“${n}” restored`],
+  [/^v5: (\d+) Einträge mit neuem Key re-signiert$/, (_, n) => `${n} entries re-signed with new key`],
+  [/^v5: (\d+) Einträge dem richtigen Kalender zugeordnet$/, (_, n) => `${n} entries moved back to their calendar`],
 ];
 
 /** Einen UI-Text übersetzen (bereits interpolierte Strings). */
