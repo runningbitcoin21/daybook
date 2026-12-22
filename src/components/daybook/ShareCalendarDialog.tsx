@@ -16,6 +16,7 @@ import { isV5Active } from '@/lib/nostr/v5db';
 import { acceptV5Invite, createV5Invite, revokeV5Member, v5Members } from '@/lib/nostr/syncv5';
 import { v5Npub } from '@/lib/nostr/bootstrap';
 import type { Calendar } from '@/lib/types';
+import { loadedBundleName } from '@/lib/updateCheck';
 
 export interface ShareContact {
   pubkey: string;
@@ -38,6 +39,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
   const [code, setCode] = useState('');
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState('');
   const [members, setMembers] = useState<{ account: string; role: string }[]>([]);
   const v5 = isV5Active();
   const [v5Recipient, setV5Recipient] = useState('');
@@ -94,8 +96,12 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
         recipient: v5Recipient.trim(), role: v5Role,
       });
       const ok = res.reports.filter((r) => r.ok).length;
+      const errs = res.reports.filter((r) => !r.ok).map((r) => `${r.relay.split('//')[1]?.split('/')[0]}: ${r.message || 'offline'}`).join(' · ');
+      setV5Code(res.code);
+      setV5Link(res.link);
+      setInviteMsg(ok > 0 ? `✅ ${ok}/${res.reports.length} Relay OK · iPad „Jetzt syncen“` : `❌ Relay abgelehnt${errs ? ' — ' + errs : ''}`);
       if (ok === 0) {
-        toast({ title: 'Relay hat Einladung abgelehnt', description: 'Server/Verbindung prüfen – oder Code unten erzeugen und teilen.', variant: 'destructive' });
+        toast({ title: 'Relay hat Einladung abgelehnt', description: errs || 'Server/Verbindung prüfen – oder Code unten teilen.', variant: 'destructive' });
       } else {
         toast({ title: 'Einladung gesendet', description: `${ok} Relay OK · oben in der Partner-App: Annehmen` });
       }
@@ -105,6 +111,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
       loadMembers();
       window.dispatchEvent(new Event('daybook5:ready'));
     } catch (err) {
+      setInviteMsg(`❌ ${err instanceof Error ? err.message : 'Fehler'}`);
       toast({ title: 'Senden fehlgeschlagen', description: err instanceof Error ? err.message : '' });
     } finally {
       setBusy(false);
@@ -223,7 +230,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>Teilen · {calendar.name}</DialogTitle>
+          <DialogTitle>Teilen · {calendar.name} <span className="ml-1 font-mono text-[9px] font-normal text-muted-foreground">{loadedBundleName()?.replace('index-','').replace('.js','')}</span></DialogTitle>
           <DialogDescription>
             {v5 ? 'Person per npub einladen — oder Code teilen.' : 'Code erzeugen und weitergeben — 7 Tage gültig. Wer ihn einlöst, sieht den Kalender und schreibt mit.'}
           </DialogDescription>
@@ -281,6 +288,7 @@ export function ShareCalendarDialog({ open, calendar, onOpenChange, contacts = [
                   Einladen
                 </Button>
               </div>
+              {inviteMsg ? <p className="text-[11px] font-medium" data-testid="invite-msg">{inviteMsg}</p> : null}
             </section>
 
             <section className="space-y-1 rounded border border-border/60 p-2">
