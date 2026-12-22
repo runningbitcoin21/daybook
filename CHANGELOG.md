@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.1] — 2026-12-22
+
+### Fixed
+- Release workflow: install Android SDK 36, publish PWA zip + SHA256SUMS before the APK step (so the release exists even if Gradle fails), Gradle `--stacktrace` for diagnosis.
+
 ## [0.6.0] — 2026-12-22
 
 ### Added
