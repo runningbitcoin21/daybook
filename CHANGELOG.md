@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.4] — 2026-12-22
+
+### Fixed
+- **APK build root cause:** `app/build.gradle` parsed `versionCode (System.getenv(...) ?: "1").toInteger()` as a command chain → `Value is null` on every build (all release runs failed). Now `verCode/verName` are computed as plain variables before the `android {}` block. Verified locally: `assembleDebug` 1m33 + `assembleRelease` 1m19 both succeed (29 MB APK).
+
 ## [0.6.3] — 2026-12-22
 
 ### Fixed
