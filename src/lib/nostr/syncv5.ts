@@ -32,7 +32,7 @@ export interface V5RoundResult {
   reports: RelayReport[];
 }
 
-const ITEM_KINDS = [KINDS.calendar, KINDS.event, KINDS.task, KINDS.note, KINDS.habit, KINDS.habitLog, KINDS.goal];
+const ITEM_KINDS = [KINDS.calendar, KINDS.event, KINDS.task, KINDS.note, KINDS.habit, KINDS.habitLog, KINDS.goal, KINDS.contact];
 const cursorKey = (pub: string) => `v5:cursor:${pub}`;
 const membersKey = (pub: string) => `v5:members:${pub}`;
 const migratedKey = (pub: string) => `v5:migrated:${pub}`;
@@ -42,6 +42,7 @@ const selfWrappedKey = (pub: string) => `v5:selfwrapped:${pub}`;
 const relaysKnownKey = (pub: string) => `v5:relaysKnown:${pub}`;
 const invitesKey = (pub: string) => `v5:invites:${pub}`;
 const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
+const contactsMigKey = (pub: string) => `v5:contactsMig:${pub}`;
 const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
 const FULL_RECONCILE_MS = 60_000;
 
@@ -181,6 +182,22 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     await rt.store.setMeta(backfillKey(pub), [...bfSeed]);
     await rt.store.setMeta(cursorKey(pub), 0);
     await rt.store.setMeta(schemaTagKey(pub), 3);
+  }
+
+  // 1a3) one-time: legacy v4 contacts -> v5 kind 30307 (master-key, private, syncs across devices)
+  if (!(await rt.store.getMeta<number>(contactsMigKey(pub)))) {
+    const legacyContacts = await v4.allRows('contacts').catch(() => [] as Row[]);
+    for (const c of legacyContacts) {
+      const existing = await rt.store.get('contact', c.id);
+      if (existing) continue;
+      const created = Math.max(1, Math.floor((c.updatedAt || Date.now()) / 1000));
+      await rt.repo.put({
+        type: 'contact', id: c.id, cal: '',
+        createdAt: created,
+        body: { ...c.data, createdAt: c.updatedAt || Date.now(), updatedAt: c.updatedAt || Date.now() },
+      });
+    }
+    await rt.store.setMeta(contactsMigKey(pub), 1);
   }
 
   // 1a2) periodic reconciliation: every 60 s full-pull all key calendars (redundant safety net)
@@ -345,9 +362,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // calendars separately (tiny, critical for the UI) so they land even if event pagination hiccups
   const calFilter: Filter = { kinds: [KINDS.calendar], authors, ...(since ? { since: Math.max(0, since - 3600) } : {}) };
   const calEvents: NostrEvent[] = await client.queryAll(calFilter, relays).catch(() => [] as NostrEvent[]);
+  // contacts are master-key rows without a `c` tag: fetch newest N always (same head-check idea)
+  const contactEvents: NostrEvent[] = await client.query({ kinds: [KINDS.contact], authors: [pub], limit: 300 }, relays).catch(() => [] as NostrEvent[]);
   if (gen !== roundGeneration) return result; // reset happened mid-pull — discard stale data
   const merged = new Map<string, NostrEvent>();
-  for (const ev of [...events, ...calEvents]) if (!merged.has(ev.id)) merged.set(ev.id, ev);
+  for (const ev of [...events, ...calEvents, ...contactEvents]) if (!merged.has(ev.id)) merged.set(ev.id, ev);
   const allEvents = [...merged.values()];
   for (const ev of allEvents) {
     pulledIds.add(ev.id);

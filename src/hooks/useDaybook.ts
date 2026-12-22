@@ -438,6 +438,9 @@ export function useDaybookState(identity: Identity | null) {
           name: String(r.data.name ?? ''),
           note: String(r.data.note ?? ''),
           account: r.data.account ? String(r.data.account) : undefined,
+          npub: r.data.npub ? String(r.data.npub) : undefined,
+          nip05: r.data.nip05 ? String(r.data.nip05) : undefined,
+          picture: r.data.picture ? String(r.data.picture) : undefined,
           createdAt: r.updatedAt,
           updatedAt: r.updatedAt,
         }))
@@ -478,14 +481,23 @@ export function useDaybookState(identity: Identity | null) {
     }
   }
 
-  async function addContact(name: string, account: string) {
-    await db.putRow({
-      kind: 'contacts',
-      id: crypto.randomUUID(),
-      ref: '',
-      updatedAt: Date.now(),
-      data: { name, note: '', account: account || undefined },
-    });
+  async function addContact(name: string, address = '', extra: Record<string, unknown> = {}) {
+    const now = Date.now();
+    const a = address.trim();
+    const data: Record<string, unknown> = { name, note: '', createdAt: now, updatedAt: now, ...extra };
+    if (/^npub1[02-9ac-hj-np-z]{20,}$/i.test(a)) data.npub = a;
+    else if (/^[0-9a-f]{32}$/i.test(a)) data.account = a.toLowerCase();
+    else if (a) data.note = a;
+    await db.putRow({ kind: 'contacts', id: crypto.randomUUID(), ref: '', updatedAt: now, data });
+    await refresh();
+    kickSync();
+  }
+
+  async function updateContact(id: string, patch: { name?: string; npub?: string; nip05?: string; picture?: string; note?: string }) {
+    const row = rows.find((r) => r.kind === 'contacts' && r.id === id);
+    if (!row) return;
+    const now = Date.now();
+    await db.putRow({ ...row, updatedAt: now, data: { ...row.data, ...patch, updatedAt: now } });
     await refresh();
     kickSync();
   }
@@ -1517,6 +1529,7 @@ export function useDaybookState(identity: Identity | null) {
     calendar,
     tasks,
     contacts,
+    updateContact,
     notes,
     habits,
     habitLogs,

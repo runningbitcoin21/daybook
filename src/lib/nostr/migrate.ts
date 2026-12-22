@@ -45,6 +45,7 @@ const KIND_MAP: Partial<Record<Row['kind'], ItemType>> = {
   notes: 'note',
   habits: 'habit',
   goals: 'goal',
+  contacts: 'contact',
 };
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -58,7 +59,7 @@ export async function migrateV4Rows(rows: Row[], opts: MigrateV4Options): Promis
   const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
   const signerPub = await opts.signer.getPublicKey();
   if (!signerPub) throw new Error('signer has no pubkey');
-  const counts: Record<ItemType, number> = { calendar: 0, event: 0, task: 0, note: 0, habit: 0, habitLog: 0, goal: 0 };
+  const counts: Record<ItemType, number> = { calendar: 0, event: 0, task: 0, note: 0, habit: 0, habitLog: 0, goal: 0, contact: 0 };
   const skipped: MigrationResult['skipped'] = [];
   const events: NostrEvent[] = [];
   const refs: MigratedRef[] = [];

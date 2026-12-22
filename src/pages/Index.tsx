@@ -822,7 +822,8 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 <ContactsPanel
                   contacts={daybook.contacts}
                   calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name }))}
-                  onAdd={(name, account) => void daybook.addContact(name, account)}
+                  onAdd={(name, address, extra) => void daybook.addContact(name, address, extra)}
+                  onUpdate={(id, patch) => void daybook.updateContact(id, patch)}
                   onRemove={(id) => void daybook.removeContact(id)}
                   onRename={(id, name) => void daybook.renameContact(id, name)}
                 />

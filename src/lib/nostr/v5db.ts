@@ -68,10 +68,10 @@ export function resetV5Handle(): void {
 }
 
 const LEGACY_TO_TYPE: Partial<Record<Kind, ItemType>> = {
-  calendars: 'calendar', events: 'event', tasks: 'task', notes: 'note', habits: 'habit', goals: 'goal',
+  calendars: 'calendar', events: 'event', tasks: 'task', notes: 'note', habits: 'habit', goals: 'goal', contacts: 'contact',
 };
 const TYPE_TO_LEGACY: Record<ItemType, Kind> = {
-  calendar: 'calendars', event: 'events', task: 'tasks', note: 'notes', habit: 'habits', goal: 'goals', habitLog: 'habitLogs',
+  calendar: 'calendars', event: 'events', task: 'tasks', note: 'notes', habit: 'habits', goal: 'goals', habitLog: 'habitLogs', contact: 'contacts',
 };
 const isV5Kind = (kind: Kind) => kind in LEGACY_TO_TYPE || kind === 'habitLogs';
 
@@ -133,7 +133,7 @@ export async function allRows(kind?: Kind): Promise<Row[]> {
   const wantV5 = !kind || isV5Kind(kind);
   if (wantV5) {
     if (!kind || kind === 'habitLogs') rows.push(...(await habitLogRows(h)));
-    const types = (kind && LEGACY_TO_TYPE[kind] ? [LEGACY_TO_TYPE[kind]!] : ['calendar', 'event', 'task', 'note', 'habit', 'goal'] as ItemType[]);
+    const types = (kind && LEGACY_TO_TYPE[kind] ? [LEGACY_TO_TYPE[kind]!] : ['calendar', 'event', 'task', 'note', 'habit', 'goal', 'contact'] as ItemType[]);
     for (const type of types) {
       for (const item of await h.store.live(type)) {
         const r = itemToLegacyRow(h, item);
@@ -141,7 +141,7 @@ export async function allRows(kind?: Kind): Promise<Row[]> {
       }
     }
   }
-  // keys/contacts stay on the v4 sidecar until they have v5 kinds
+  // keys stay on the v4 sidecar; contacts are v5 items now (legacy reader migrates once)
   if (!kind || kind === 'keys' || kind === 'contacts') {
     const legacy = await v4.allRows();
     rows.push(...legacy.filter((r) => (kind ? r.kind === kind : r.kind === 'keys' || r.kind === 'contacts')));

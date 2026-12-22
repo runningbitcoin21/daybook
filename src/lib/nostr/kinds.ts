@@ -7,11 +7,12 @@ export const KINDS = {
   habit: 30304,
   habitLog: 30305,
   goal: 30306,
+  contact: 30307,
   share: 30310,
   delete: 5,
 } as const;
 
-export type ItemType = 'calendar' | 'event' | 'task' | 'note' | 'habit' | 'habitLog' | 'goal';
+export type ItemType = 'calendar' | 'event' | 'task' | 'note' | 'habit' | 'habitLog' | 'goal' | 'contact';
 
 const KIND_TO_TYPE: Record<number, ItemType> = {
   [KINDS.calendar]: 'calendar',
@@ -21,6 +22,7 @@ const KIND_TO_TYPE: Record<number, ItemType> = {
   [KINDS.habit]: 'habit',
   [KINDS.habitLog]: 'habitLog',
   [KINDS.goal]: 'goal',
+  [KINDS.contact]: 'contact',
 };
 
 export function typeForKind(kind: number): ItemType | null {
@@ -44,6 +46,7 @@ export function addressFor(type: ItemType, id: string, iso?: string): string {
       return `habit:${id}:${iso}`;
     }
     case 'goal': return `goal:${id}`;
+    case 'contact': return `contact:${id}`;
   }
 }
 

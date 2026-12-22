@@ -734,6 +734,19 @@ const en: Record<string, string> = {
   "Sync wieder an": "Sync on again",
   "Zeitstempel werden verwischt": "Timestamps are being fuzzed",
   "Zeitstempel exakt": "Timestamps exact",
+  "Personen mit Sync-Adresse — auf allen Geräten synchron, Ende-zu-Ende verschlüsselt.": "People with a sync address — synced across your devices, end-to-end encrypted.",
+  "npub1… oder name@domain — beides optional, nur der Name reicht.": "npub1… or name@domain — both optional; a name is enough.",
+  "Das ist ein Einladungs-Code — löse ihn unter Synchronisation → Beitreten ein.": "That's an invite code — redeem it under Sync → Join.",
+  "Erwartet npub1… oder name@domain (NIP-05).": "Expected npub1… or name@domain (NIP-05).",
+  "Wird beim Hinzufügen über NIP-05 aufgelöst.": "Will be resolved via NIP-05 when added.",
+  "Sync-Adresse erkannt.": "Sync address recognized.",
+  "Hex-Kennung erkannt.": "Hex ID recognized.",
+  "NIP-05 nicht gefunden": "NIP-05 not found",
+  "npub ungültig": "Invalid npub",
+  "Kein Nostr-Profil gefunden": "No Nostr profile found",
+  "Profil von Nostr geladen": "Profile loaded from Nostr",
+  "Adresse kopieren": "Copy address",
+  "prüfe …": "checking …",
 };
 
 export default en;

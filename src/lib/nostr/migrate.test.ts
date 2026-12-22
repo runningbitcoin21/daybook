@@ -29,9 +29,9 @@ describe('v4 -> v5 migration', () => {
   it('maps all supported kinds, splits habit logs per day, encrypts bodies with the cal key', async () => {
     const signer = newLocalSigner();
     const res = await migrateV4Rows(rows, { signer, keyFor: (cal) => keys[cal] ?? null, nowSec: 1000 });
-    expect(res.counts).toEqual({ calendar: 1, event: 1, task: 1, note: 1, habit: 1, habitLog: 2, goal: 1 });
-    expect(res.events.length).toBe(8);
-    expect(res.skipped.map((s) => s.kind).sort()).toEqual(['contacts', 'habitLogs', 'keys']);
+    expect(res.counts).toEqual({ calendar: 1, event: 1, task: 1, note: 1, habit: 1, habitLog: 2, goal: 1, contact: 1 });
+    expect(res.events.length).toBe(9);
+    expect(res.skipped.map((s) => s.kind).sort()).toEqual(['habitLogs', 'keys']);
     expect(res.skipped.find((s) => s.kind === 'habitLogs')!.reason).toBe('invalid entry');
 
     for (const ev of res.events) expect(verifyEvent(ev)).toBe(true);
@@ -43,6 +43,11 @@ describe('v4 -> v5 migration', () => {
     const task = res.events.find((e) => e.kind === 30302)!;
     expect(task.tags).toEqual(expect.arrayContaining([['d', 'task:t1'], ['cal', 'c1'], ['epoch', '2'], ['v', 'v5'], ['enc', 'nip44']]));
     expect(decryptBody(calKey, task.content)).toMatchObject({ title: 'Müll raus', calendarId: 'c1' });
+
+    const contact = res.events.find((e) => e.kind === 30307)!;
+    expect(contact.tags).toEqual(expect.arrayContaining([['d', 'contact:p1'], ['v', 'v5']]));
+    expect(contact.tags.some((t) => t[0] === 'c')).toBe(false);
+    expect(decryptBody(masterKey, contact.content)).toMatchObject({ name: 'Mama' });
 
     const cal = res.events.find((e) => e.kind === 30300)!;
     expect(cal.tags).toEqual(expect.arrayContaining([['d', 'cal:c1'], ['cal', 'c1']]));
@@ -64,9 +69,9 @@ describe('v4 -> v5 migration', () => {
     const db = new NostrDB(`mig-${Math.random().toString(36).slice(2)}`);
     const store = new DexieItemStore(db);
     const decrypt = (ct: string) => decryptBody(calKey, ct) ? JSON.stringify(decryptBody(calKey, ct)) : JSON.stringify(decryptBody(masterKey, ct));
-    expect(await store.ingestMany(a.events, { decrypt })).toBe(8);
+    expect(await store.ingestMany(a.events, { decrypt })).toBe(9);
     await store.ingestMany(b.events, { decrypt }); // same logical rows, new random NIP-44 nonces
-    expect(await store.count()).toBe(8);
+    expect(await store.count()).toBe(9);
     expect((await store.get('task', 't1'))!.body).toMatchObject({ title: 'Müll raus' });
     expect((await store.get('habitLog', 'h1:acc1', '2026-12-19'))!.body).toMatchObject({ value: 1 });
     expect((await store.get('note', 'n1'))!.epoch).toBe(0);

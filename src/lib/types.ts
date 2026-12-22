@@ -193,6 +193,10 @@ export interface Contact {
   /** Öffentliche Adresse der Person (npub1…), wenn bekannt — der Teilen-Dialog
    *  bietet Kontakte mit npub als Ein-Klick-Auswahl (Runde 39a). */
   npub?: string;
+  /** NIP-05 identifier if resolved (name@domain). */
+  nip05?: string;
+  /** Cached kind-0 picture URL (https only). */
+  picture?: string;
   createdAt: number;
   updatedAt: number;
 }
