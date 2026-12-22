@@ -104,7 +104,7 @@ describe('v5 sync round (mini relay)', () => {
     clients.push(client);
     const r1 = await v5Round({ legacyRows: legacy, client, now: clock });
     expect(r1.migrated).toBe(3);
-    expect(r1.pushed).toBe(4); // 3 items + self key wrap
+    expect(r1.pushed).toBe(5); // 3 items + self key wrap (1059 + 30310 envelope)
     expect(r1.changed).toBe(true);
     expect(keyring.current('c1')).not.toBeNull();
     expect(memStore.get('daybook5:keyring')).toContain('c1');
@@ -284,7 +284,7 @@ describe('v5 sync round (mini relay)', () => {
     await v5db.putRow({ kind: 'calendars', id: 'c3', ref: 'c3', updatedAt: clock, data: { name: 'Reise', color: '#fff' } });
     await v5db.putRow({ kind: 'tasks', id: 't3', ref: 'c3', updatedAt: clock + 1000, data: { title: 'Koffer' } });
     const ra = await v5Round({ legacyRows: [], client: clientA, now: clock + 2000 });
-    expect(ra.pushed).toBe(3); // 2 items + self key wrap
+    expect(ra.pushed).toBe(4); // 2 items + self key wrap (1059 + 30310 envelope)
 
     // device B (own key, fresh v5 DB) joins via link
     const skB = generateSecretKey();
@@ -319,7 +319,7 @@ describe('v5 sync round (mini relay)', () => {
 
     // back on A: giftwrap registers B as member; revoke rotates epoch+key
     const invC4 = await createV5Invite({ calendarId: 'c4', name: 'C4', recipient: nip19.npubEncode(pubB), baseUrl: 'https://x.test' });
-    expect(invC4.wraps.length).toBe(2);
+    expect(invC4.wraps.length).toBe(4); // 2 giftwrap + 2 plain key envelopes
     expect(await v5Members()).toContain(pubB);
     const oldKey = keyring.current('c4')!.key;
     const rev = await revokeV5Member('c4', pubB, 'C4');

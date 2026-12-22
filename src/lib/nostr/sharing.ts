@@ -239,6 +239,33 @@ export async function wrapShareInvites(opts: WrapShareOptions): Promise<NostrEve
   return wraps;
 }
 
+/** Same key payload as `wrapShareInvites`, but as a plain NIP-44-encrypted 30310 event.
+ *  Fallback for relays (e.g. strfry) that accept kind 1059 with OK but do not store it. */
+export async function sealOpenInvites(opts: WrapShareOptions): Promise<NostrEvent[]> {
+  const senderPub = await opts.sender.getPublicKey();
+  const now = opts.now ?? Math.floor(Date.now() / 1000);
+  const recipients = [...new Set(opts.recipients.map((r) => r.trim()))].filter(Boolean);
+  if (opts.includeSelf !== false && !recipients.includes(senderPub)) recipients.push(senderPub);
+  const out: NostrEvent[] = [];
+  for (const recipient of recipients) {
+    const cipher = await opts.sender.nip44Encrypt(recipient, JSON.stringify(opts.payload));
+    out.push(await opts.sender.signEvent({
+      kind: KINDS.share,
+      created_at: now,
+      tags: [
+        ['p', recipient],
+        ['t', 'daybook-key'],
+        ['cal', opts.payload.cal],
+        ['epoch', String(opts.payload.epoch)],
+        ['role', opts.payload.role],
+        ['from', senderPub],
+      ],
+      content: cipher,
+    }));
+  }
+  return out;
+}
+
 export interface OpenedShare {
   payload: SharePayload;
   sender: string;

@@ -6,7 +6,7 @@ import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
-import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, getDevicePubkeys, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
+import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, getDevicePubkeys, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, sealOpenInvites, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -115,44 +115,57 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   let restored = false;
   let newSeen = 0;
   if (client) {
-    const preWraps = await client.query({ kinds: [1059], '#p': [pub] }, relays).catch(() => [] as NostrEvent[]);
-    for (const w of preWraps) {
+    type Opened = { payload: SharePayload; sender: string };
+    const applyOpened = async (opened: Opened, id: string, createdAt: number) => {
+      if (opened.sender === pub) {
+        restored = true;
+        await addInvite(rt, pub, opened.payload, opened.sender);
+        return;
+      }
+      const curKey = rt.cfg.keyring.keyFor(opened.payload.cal, opened.payload.epoch);
+      if (curKey) {
+        // key/alt refresh for a calendar we already have: silent (old keys stay as alts)
+        const curAll = rt.cfg.keyring.keysFor(opened.payload.cal, opened.payload.epoch);
+        const incoming = [opened.payload.key, ...(opened.payload.alts ?? [])];
+        const changed = opened.payload.key !== curKey || incoming.some((k) => !curAll.includes(k));
+        await addInvite(rt, pub, opened.payload, opened.sender);
+        if (changed) {
+          const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+          if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
+          result.wraps += 1;
+        }
+      } else if (getDevicePubkeys().includes(opened.sender)) {
+        await addInvite(rt, pub, opened.payload, opened.sender);
+        const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+        if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
+        result.wraps += 1;
+      } else {
+        await addPendingInvite(rt, pub, {
+          id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
+          role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: createdAt,
+        });
+        result.wraps += 1;
+      }
+    };
+    const [preWraps, preOpen] = await Promise.all([
+      client.query({ kinds: [1059], '#p': [pub] }, relays).catch(() => [] as NostrEvent[]),
+      client.query({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays).catch(() => [] as NostrEvent[]),
+    ]);
+    for (const w of [...preWraps, ...preOpen]) {
       if (seen.has(w.id)) continue;
       try {
-        const opened = await unwrapShareInvite(w, rt.cfg.signer);
-        const isSelf = opened.sender === pub;
-        if (isSelf) {
-          restored = true;
-          await addInvite(rt, pub, opened.payload, opened.sender);
+        let opened: Opened;
+        if (w.kind === 1059) {
+          opened = await unwrapShareInvite(w, rt.cfg.signer);
         } else {
-          const curKey = rt.cfg.keyring.keyFor(opened.payload.cal, opened.payload.epoch);
-          if (curKey) {
-            // key/alt refresh for a calendar we already have: update silently (old keys stay as alts)
-            const curAll = rt.cfg.keyring.keysFor(opened.payload.cal, opened.payload.epoch);
-            const incoming = [opened.payload.key, ...(opened.payload.alts ?? [])];
-            const changed = opened.payload.key !== curKey || incoming.some((k) => !curAll.includes(k));
-            await addInvite(rt, pub, opened.payload, opened.sender);
-            if (changed) {
-              const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
-              if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
-              result.wraps += 1;
-            }
-          } else if (!curKey) {
-            if (getDevicePubkeys().includes(opened.sender)) {
-              // key for a new calendar sent by one of my own devices -> accept silently + backfill
-              await addInvite(rt, pub, opened.payload, opened.sender);
-              const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
-              if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
-              result.wraps += 1;
-            } else {
-              await addPendingInvite(rt, pub, {
-                id: w.id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
-                role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: w.created_at,
-              });
-              result.wraps += 1;
-            }
-          }
+          // plain NIP-44 key envelope (relays that drop giftwraps still store this)
+          if (!w.content) continue;
+          const raw = await rt.cfg.signer.nip44Decrypt(w.pubkey, w.content);
+          const payload = JSON.parse(raw) as SharePayload;
+          if (!payload || typeof payload.cal !== 'string' || typeof payload.key !== 'string') continue;
+          opened = { payload, sender: w.pubkey };
         }
+        await applyOpened(opened, w.id, w.created_at);
         seen.add(w.id);
         newSeen += 1;
       } catch {
@@ -620,7 +633,10 @@ async function ensureSelfWraps(rt: Rt, pub: string, relays: string[]): Promise<n
     const id = `${p.cal}:${p.epoch}:${fp}:${recipients.length}:${rid}`;
     if (done.has(id)) continue;
     const payload: SharePayload = { ...p, v: 5, createdAt: Math.floor(Date.now() / 1000) };
-    const wraps = await wrapShareInvites({ sender: rt.cfg.signer, recipients, payload });
+    const wraps = [
+      ...(await wrapShareInvites({ sender: rt.cfg.signer, recipients, payload })),
+      ...(await sealOpenInvites({ sender: rt.cfg.signer, recipients, payload })),
+    ];
     for (const w of wraps) await rt.outbox.enqueue(w, relays, `self:${id}:${w.id.slice(0, 8)}`);
     done.add(id);
     added += 1;
@@ -713,7 +729,10 @@ export async function createV5Invite(input: {
   const reports: RelayReport[] = [];
   if (input.recipient?.trim()) {
     const recipient = decodeRecipient(input.recipient);
-    const w = await wrapShareInvites({ sender: rt.cfg.signer, recipients: [recipient], payload, includeSelf: true });
+    const w = [
+      ...(await wrapShareInvites({ sender: rt.cfg.signer, recipients: [recipient], payload, includeSelf: true })),
+      ...(await sealOpenInvites({ sender: rt.cfg.signer, recipients: [recipient], payload, includeSelf: true })),
+    ];
     const relaysNow = rt.cfg.relays ?? [];
     const clientNow = relaysNow.length > 0 ? clientFor(relaysNow) : null;
     for (const ev of w) {
