@@ -27,6 +27,10 @@ export function configureV5(config: V5Config | null): void {
   if (handle) { void handle.db.close(); handle = null; }
 }
 
+export function updateV5Relays(relays: string[]): void {
+  if (cfg) cfg.relays = [...relays];
+}
+
 export function setV5Enabled(on: boolean): void {
   // explicit value: v5 is the default from now on, only an explicit '0' turns it off
   try { localStorage.setItem(V5_FLAG, on ? '1' : '0'); } catch { /* ignore */ }

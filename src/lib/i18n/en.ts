@@ -608,7 +608,7 @@ const en: Record<string, string> = {
   "aktuell": "up to date",
   "Keys neu sichern": "Back up keys again",
   "Keys gesichert": "keys backed up",
-  "Sync aus (Dev)": "Sync off (dev)",
+  "v5 aus (Dev)": "Sync off (dev)",
   "Sync an (Dev)": "Sync on (dev)",
   "Eigener Server später zuerst eintragen; Teilen klappt, wenn beide einen gemeinsamen Server haben.": "Add your own server first later; sharing works when both sides share at least one server.",
   "Sync-Adresse kopiert": "Sync address copied",

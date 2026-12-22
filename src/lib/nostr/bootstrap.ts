@@ -1,6 +1,6 @@
 import { nip19 } from 'nostr-tools';
 import { exportMaster, type Identity } from '@/lib/crypto';
-import { configureV5, isV5Enabled, setV5Enabled } from './v5db';
+import {updateV5Relays, configureV5, isV5Enabled, setV5Enabled} from './v5db';
 import { CalendarKeyring, bytesToB64url, calendarKeyBytes, type SharePayload } from './sharing';
 import { deriveLegacyNostrKeyFromIdentity, type NostrSigner } from './signer';
 
@@ -42,6 +42,7 @@ export function setRelays(relays: string | string[]): string[] {
   const clean = normalizeRelays(relays);
   if (clean.length === 0) return getRelays();
   try { localStorage.setItem(RELAY_KEY, JSON.stringify(clean)); } catch { /* ignore */ }
+  updateV5Relays(clean);
   return clean;
 }
 

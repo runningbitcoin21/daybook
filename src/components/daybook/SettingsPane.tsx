@@ -674,7 +674,7 @@ export function SettingsPane({
                   window.setTimeout(() => window.location.reload(), 200);
                 }}
               >
-                {v5On ? 'Sync aus (Dev)' : 'Sync an (Dev)'}
+                {v5On ? 'v5 aus (Dev)' : 'v5 an (Dev)'}
               </Button>
               </div>
             </div>
