@@ -9,6 +9,7 @@ services:
       - ./strfry.conf:/app/strfry.conf:ro
       - strfry-data:/app/strfry-db
     ports:
+      # loopback debug only; Traefik reaches the container via traefik_default
       - "127.0.0.1:7777:7777"
     labels:
       - "traefik.enable=true"
@@ -16,9 +17,12 @@ services:
       - "traefik.http.routers.daybook-relay.entrypoints=websecure"
       - "traefik.http.routers.daybook-relay.tls.certresolver=letsencrypt"
       - "traefik.http.services.daybook-relay.loadbalancer.server.port=7777"
-    # If Traefik runs in a container and cannot reach the bridge IP, add:
-    # networks: [traefik]
-    # and declare the external network below.
+    networks:
+      - traefik_default
+
+networks:
+  traefik_default:
+    external: true
 
 volumes:
   strfry-data:
