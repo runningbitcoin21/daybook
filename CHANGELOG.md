@@ -1,6 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.2] — 2026-12-22
+
+### Fixed
+- Release workflow no longer replaces the runner SDK with an empty one: uses preinstalled Android SDK, accepts licenses, installs `platforms;android-36` + `build-tools;36.0.0` visibly (no `|| true` on install), prints SDK info.
+
+### Added
+- Header ⚡ (hidden until a calendar exists) opens the support dialog.
+
+## [0.6.2] — 2026-12-22
 
 ### Added
 - About → Support: LNURL-pay card for runningbitcoin@minibits.cash (presets 500/1k/5k/custom, ≤100 comment, BOLT11 QR, `lightning:` handoff, copy address) with optional NIP-57 zap (9734 signed with app identity, bech32 lnurl tag) and receipt polling (9735 `#p` + bolt11 match).

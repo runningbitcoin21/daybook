@@ -22,9 +22,14 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK info
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>/dev/null || true
       - name: Ensure Android SDK 36
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" | tail -5
       - name: Version from tag
         id: v
         run: |
