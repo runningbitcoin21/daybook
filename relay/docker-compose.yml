@@ -3,7 +3,7 @@ services:
     image: ghcr.io/hoytech/strfry:latest
     container_name: daybook-relay
     restart: unless-stopped
-    command: ["/app/strfry", "relay"]
+    command: ["relay"]
     working_dir: /app
     volumes:
       - ./strfry.conf:/app/strfry.conf:ro
