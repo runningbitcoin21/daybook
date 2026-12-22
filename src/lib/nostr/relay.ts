@@ -109,8 +109,9 @@ export class RelayClient {
       if (evs.length === 0 || added === 0) break;
       // Never treat a short page as the end: Primal sometimes returns < limit (or our
       // query timeout fires before EOSE). Keep walking until a page adds nothing.
+      // inclusive boundary: events sharing the boundary second must not be dropped
       if (until != null && minTs >= until) break;
-      until = minTs - 1;
+      until = minTs;
     }
     return [...seen.values()];
   }
