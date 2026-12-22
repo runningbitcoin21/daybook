@@ -1,0 +1,20 @@
+# Changelog
+
+## [0.6.0] — 2026-12-22
+
+### Added
+- Nostr v5 sync hardening: single-letter `c` tag, cursor = newest seen event (1 h overlap + head-check + 60 s full reconcile), inclusive pagination, same-second-safe.
+- Self-healing: calendar/item resurrect after peer tombstones, key rotation with `alts` fallback + re-sign with primary, category move-back, name recovery.
+- Settings v2 (status/sync address/QR, calendar chips, join, Advanced: server/diagnose/repair), onboarding 3 steps, hide-here-only, share-code `DB5-` + QR.
+- Privacy card: device-only mode, timestamp fuzz ±15 min, first-server-only, clear diagnostics; no network telemetry.
+- Contacts v5: kind 30307 synced privately, npub/NIP-05 validation, kind-0 profile pull, share shortcut with chips, opt-in kind-0 publish.
+- Security: keyring AES-GCM at rest, passphrase meter, CSP/HSTS/nosniff/Referrer/Permissions on all static paths, prod audit 0 vulns.
+- Tests: 243 vitest (codec/outbox/sync/resurrect/keyring/privacy/migrate) + Playwright smoke (412 px EN onboarding → settings).
+
+### Changed
+- v4 server sync removed from UI/ticks (v4 DB = import/keys only); v4 network routes remain server-side for old clients.
+- Relay ping (WS open + REQ limit 1 + EOSE); EN coverage test for core UI surfaces.
+- Android: `@capacitor/cli` moved to devDependencies; lockfile refreshed.
+
+### Fixed
+- Onboarding unmounted on status flicker (latch); duplicate nginx headers removed; keyring plaintext migrates to AES-GCM.

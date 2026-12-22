@@ -28,6 +28,7 @@ import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@
 import { pingRelay } from '@/lib/nostr/relay';
 import { isSyncPaused, setSyncPaused } from '@/lib/nostr/syncv5';
 import { isTimeFuzz } from '@/lib/nostr/codec';
+import { publishMyProfile } from '@/lib/nostr/contactNostr';
 import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
@@ -162,6 +163,8 @@ export function SettingsPane({
   const [relayPinging, setRelayPinging] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(() => isSyncPaused());
   const [fuzzOn, setFuzzOn] = useState(() => isTimeFuzz());
+  const [profileName, setProfileName] = useState(() => { try { return localStorage.getItem('daybook5:profileName') ?? ''; } catch { return ''; } });
+  const [publishingProfile, setPublishingProfile] = useState(false);
   const [v5Partner, setV5Partner] = useState('');
   const [v5BulkBusy, setV5BulkBusy] = useState(false);
   const [v5Picked, setV5Picked] = useState<string[] | null>(null);
@@ -535,6 +538,30 @@ export function SettingsPane({
                 variant="ghost" size="sm" className="h-8 text-xs"
                 onClick={() => { try { localStorage.removeItem('daybook4:debuglog'); } catch { /* ignore */ } toast({ title: 'Diagnose-Verlauf gelöscht' }); }}
               >Verlauf löschen</Button>
+            </div>
+            <div className="space-y-1 border-t border-border/50 pt-2">
+              <p className="text-xs font-medium">Öffentliches Nostr-Profil (optional)</p>
+              <div className="flex gap-1.5">
+                <input
+                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                  placeholder="Anzeigename (nur Name, keine Kalender)"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                />
+                <Button
+                  variant="outline" size="sm" className="h-9 text-xs"
+                  disabled={publishingProfile || !profileName.trim()}
+                  onClick={() => {
+                    setPublishingProfile(true);
+                    void publishMyProfile(profileName)
+                      .then((ok) => {
+                        if (ok) { try { localStorage.setItem('daybook5:profileName', profileName.trim()); } catch { /* ignore */ } }
+                        toast({ title: ok ? 'Profil veröffentlicht' : 'Nichts veröffentlicht', description: 'Name + Bild sind öffentlich auf Nostr; Kalender bleiben privat.' });
+                      })
+                      .finally(() => setPublishingProfile(false));
+                  }}
+                >{publishingProfile ? '…' : 'Veröffentlichen'}</Button>
+              </div>
             </div>
             <p className="text-[11px] text-muted-foreground">
               Server sehen nur: Art, Kalender-Kennung, Zeit (bei Sync), Größe. Inhalte sind Ende-zu-Ende verschlüsselt; keine Analytics, kein CDN.

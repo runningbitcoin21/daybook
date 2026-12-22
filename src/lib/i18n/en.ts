@@ -747,6 +747,14 @@ const en: Record<string, string> = {
   "Profil von Nostr geladen": "Profile loaded from Nostr",
   "Adresse kopieren": "Copy address",
   "prüfe …": "checking …",
+  "Eingeladen zu:": "Invited to:",
+  "Kalender teilen": "Share calendar",
+  "Öffentliches Nostr-Profil (optional)": "Public Nostr profile (optional)",
+  "Anzeigename (nur Name, keine Kalender)": "Display name (name only, no calendars)",
+  "Veröffentlichen": "Publish",
+  "Profil veröffentlicht": "Profile published",
+  "Nichts veröffentlicht": "Nothing published",
+  "Name + Bild sind öffentlich auf Nostr; Kalender bleiben privat.": "Name + picture are public on Nostr; calendars stay private.",
 };
 
 export default en;

@@ -1,7 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 test('fresh EN user: unlock -> onboarding -> first calendar -> settings', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('daybook4:lang', 'en'));
+  await page.addInitScript(() => {
+    localStorage.setItem('daybook4:lang', 'en');
+    localStorage.setItem('daybook5:paused', '1'); // offline smoke: no relay traffic
+  });
   await page.goto('/');
   await page.locator('input[type=password]').fill('e2e-pass-2026!');
   await page.getByRole('button', { name: /Unlock|Entsperren/ }).click();

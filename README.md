@@ -3,9 +3,10 @@
 Local-first calendar, tasks, notes and habits — private by default, shared over Nostr relays.
 Runs as a PWA (phone + desktop) and as an Android app via Capacitor; listed on [Zapstore](https://zapstore.dev).
 
-> **Status:** v4 is the working app today (custom encrypted sync server). `next` is the
-> **Nostr-native v5** migration: Amber/Bunker login, addressable events per item, calendar-key
-> + gift-wrap sharing, outbox + own strfry relay. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status:** v0.6.0 — **Nostr-native v5** is the default: addressable events per item (kinds 30300–30307),
+> NIP-44 bodies, NIP-59 gift-wrap invites, calendar keys at rest (AES-GCM), keyring rotation with fallbacks,
+> restore on peer deletions, contacts synced as kind 30307. v4 IndexedDB stays as one-time import source.
+> See [CHANGELOG.md](CHANGELOG.md) and [docs/NOSTR.md](docs/NOSTR.md).
 
 ## Features
 - **Calendar**: day/week/month, ICS import/export (RRULE/EXDATE), multiple calendars, colors, last-view memory
@@ -14,6 +15,9 @@ Runs as a PWA (phone + desktop) and as an Android app via Capacitor; listed on [
 - **Habits**: today/week/dashboard, `yes|count|quit|value` types, goals + forecast, Loop CSV-ZIP import, strength & pair comparison
 - **Sharing**: per-calendar key wrapped in NIP-59 gift wrap; read/read-write roles; rotation on removal
 - **Offline**: IndexedDB cache + outbox, service worker shell (HTML+JS+CSS), optimistic UI
+- **Contacts**: npub/NIP-05, kind-0 profile pull, share from contact (calendar chips, Private excluded)
+- **Privacy**: device-only mode, timestamp fuzz ±15 min, first-server-only, local diagnostics only
+- **Security**: CSP/HSTS headers, `npm audit --omit=dev` CI gate, Playwright E2E smoke, PBKDF2 310k + meter
 - **DE/EN** UI, dark mint theme, slim/compact mobile layout (412 px)
 
 ## Quick start

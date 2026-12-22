@@ -1,11 +1,12 @@
 // Kontakte: Sync-Adresse (npub/NIP-05) + Name. v5-kind 30307 → geräteübergreifend.
 import { useMemo, useState } from 'react';
-import { Trash2, UserPlus, RefreshCw, Copy, Check } from 'lucide-react';
+import { Trash2, UserPlus, RefreshCw, Copy, Check, Share2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/useToast';
 import * as sync from '@/lib/sync';
 import { nip19 } from 'nostr-tools';
 import { fetchKind0, pubkeyOf, resolveNip05 } from '@/lib/nostr/contactNostr';
+import { createV5Invite, scheduleV5Round } from '@/lib/nostr/syncv5';
 import type { Contact } from '@/lib/types';
 
 export interface ContactsPaneProps {
@@ -31,6 +32,10 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove, onRename, 
   const [shown, setShown] = useState<string>('');
   const [shared, setShared] = useState<string[]>([]);
   const [refreshingId, setRefreshingId] = useState('');
+  const [shareFor, setShareFor] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
+  const [invited, setInvited] = useState<Record<string, string[]>>({});
 
   const a = address.trim();
   const kind = useMemo(() => {
@@ -170,6 +175,19 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove, onRename, 
                     ) : null}
                     {c.nip05 ? <span className="block truncate text-[11px] text-emerald-500" title="NIP-05 verifiziert">{c.nip05}</span> : null}
                   </span>
+                  {c.npub ? (
+                    <Button
+                      variant="ghost" size="sm" className="h-11 w-11 shrink-0 p-0"
+                      aria-label={`Kalender mit ${c.name} teilen`}
+                      onClick={() => {
+                        if (shareFor === c.id) { setShareFor(''); setPicked([]); return; }
+                        setShareFor(c.id);
+                        setPicked(calendars.filter((x) => !/^Private$/i.test(x.name)).map((x) => x.id));
+                      }}
+                    >
+                      <Share2 className="size-4" aria-hidden="true" />
+                    </Button>
+                  ) : null}
                   {c.npub && onUpdate ? (
                     <Button
                       variant="ghost" size="sm" className="h-11 w-11 shrink-0 p-0"
@@ -202,6 +220,59 @@ export function ContactsPanel({ contacts, calendars, onAdd, onRemove, onRename, 
                     />
                     <Button size="sm" className="h-9" onClick={() => { if (editName.trim()) onRename(c.id, editName.trim()); setEditing(''); }}>ok</Button>
                   </span>
+                ) : null}
+                {invited[c.id]?.length ? (
+                  <p className="mt-1.5 text-[11px] text-emerald-500">Eingeladen zu: {invited[c.id].join(', ')}</p>
+                ) : null}
+                {shareFor === c.id && c.npub ? (
+                  <div className="mt-2 space-y-2 rounded-lg border border-border/60 bg-background/60 p-2.5">
+                    <p className="text-xs font-medium">Kalender mit {c.name} teilen</p>
+                    <div className="flex flex-wrap gap-1">
+                      {calendars.map((cal) => {
+                        const on = picked.includes(cal.id);
+                        return (
+                          <button
+                            key={cal.id}
+                            type="button"
+                            className={`rounded-full border px-2 py-1 text-[11px] ${on ? 'border-primary bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground'}`}
+                            onClick={() => setPicked((p) => (on ? p.filter((x) => x !== cal.id) : [...p, cal.id]))}
+                          >
+                            {cal.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm" className="h-9 flex-1 text-xs"
+                        disabled={sending || picked.length === 0}
+                        onClick={() => {
+                          const npub = c.npub;
+                          if (!npub) return;
+                          const chosen = calendars.filter((cal) => picked.includes(cal.id));
+                          setSending(true);
+                          void (async () => {
+                            try {
+                              let n = 0;
+                              for (const cal of chosen) {
+                                await createV5Invite({ calendarId: cal.id, name: cal.name, baseUrl: window.location.origin, recipient: npub, role: 'write' });
+                                n += 1;
+                              }
+                              const names = chosen.map((x) => x.name);
+                              setInvited((m) => ({ ...m, [c.id]: names }));
+                              toast({ title: `${n} Einladung${n === 1 ? '' : 'en'} an ${c.name}`, description: 'Kommt in der App als „Annehmen“ an' });
+                              setShareFor('');
+                              setPicked([]);
+                              scheduleV5Round({}, 300);
+                            } catch (err) {
+                              toast({ title: 'Teilen fehlgeschlagen', description: err instanceof Error ? err.message : '' });
+                            } finally { setSending(false); }
+                          })();
+                        }}
+                      >{sending ? '…' : 'Senden'}</Button>
+                      <Button variant="ghost" size="sm" className="h-9 text-xs" onClick={() => { setShareFor(''); setPicked([]); }}>Abbrechen</Button>
+                    </div>
+                  </div>
                 ) : null}
                 {shown === c.id ? (
                   <p className="mt-1.5 text-[11px] text-muted-foreground">

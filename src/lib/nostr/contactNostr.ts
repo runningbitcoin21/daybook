@@ -1,5 +1,6 @@
 import { SimplePool, nip19 } from 'nostr-tools';
 import { getRelays } from './bootstrap';
+import { getV5Runtime } from './v5db';
 
 /** Decode npub1… -> 64-hex pubkey, or accept hex directly. */
 export function pubkeyOf(address: string): string | null {
@@ -46,4 +47,26 @@ export async function fetchKind0(pubkey: string, timeoutMs = 3500): Promise<Nost
       nip05: meta.nip05,
     };
   } catch { return null; } finally { try { pool.close(relays); } catch { /* ignore */ } }
+}
+
+/** Opt-in: publish a minimal kind-0 profile (name/picture only) from this identity. */
+export async function publishMyProfile(name: string, picture?: string): Promise<boolean> {
+  const rt = getV5Runtime();
+  if (!rt || !name.trim()) return false;
+  const relays = getRelays();
+  if (relays.length === 0) return false;
+  const ev = await rt.cfg.signer.signEvent({
+    kind: 0,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [],
+    content: JSON.stringify({ name: name.trim(), ...(picture && /^https:\/\//.test(picture) ? { picture } : {}) }),
+  });
+  const pool = new SimplePool();
+  try {
+    await Promise.race([
+      Promise.allSettled(relays.map((r) => pool.publish([r], ev))),
+      new Promise((r) => setTimeout(r, 5000)),
+    ]);
+    return true;
+  } catch { return false; } finally { try { pool.close(relays); } catch { /* ignore */ } }
 }
