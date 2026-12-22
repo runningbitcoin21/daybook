@@ -85,7 +85,8 @@ export class DexieItemStore {
     if (!next) return false;
     const cur = await this.db.items.get(next.key);
     if (cur && !isNewerEvent({ created_at: next.createdAt, id: next.eventId }, { created_at: cur.createdAt, id: cur.eventId })) {
-      return false;
+      // same event re-delivered with a key we now have -> upgrade a locked row
+      if (!(next.body != null && cur.body == null)) return false;
     }
     await this.db.items.put(next);
     return true;
@@ -109,7 +110,9 @@ export class DexieItemStore {
     for (let i = 0; i < next.length; i += 1) {
       const c = cur[i];
       const n = next[i];
-      if (c && !isNewerEvent({ created_at: n.createdAt, id: n.eventId }, { created_at: c.createdAt, id: c.eventId })) continue;
+      if (c && !isNewerEvent({ created_at: n.createdAt, id: n.eventId }, { created_at: c.createdAt, id: c.eventId })) {
+        if (!(n.body != null && c.body == null)) continue; // upgrade locked row in place
+      }
       out.push(n);
     }
     if (out.length > 0) await this.db.items.bulkPut(out);
