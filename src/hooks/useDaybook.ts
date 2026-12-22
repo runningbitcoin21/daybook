@@ -450,11 +450,9 @@ export function useDaybookState(identity: Identity | null) {
 
   /** Sofort synchronisieren (Knopf in den Einstellungen). */
   /** Alles lokal wegwerfen und frisch vom Server holen (Anmeldung bleibt). */
+  /** Clear local cache (v5 Dexie meta/items + sidecar) and rebuild from relays. */
   async function refetchAll() {
     await db.clearAll();
-    for (const key of ['cursor', 'cursor:events', 'cursor:calendars', 'cursor:tasks', 'cursor:keys', 'cursor:contacts', 'foreign', 'tombs', 'deletedCalendars']) {
-      await db.deleteMeta(key).catch(() => undefined);
-    }
     await refresh();
     await syncNow();
   }
@@ -470,12 +468,9 @@ export function useDaybookState(identity: Identity | null) {
         setLastSync(Date.now());
         return;
       }
-      await sync.round(identity);
-      const joined = await sync.joinedShares().catch(() => []);
-      if (joined.length) await sync.pullForeign(identity, joined);
+      // v4-Netzwerk ist stillgelegt (Dev-Toggle aus): lokal weiterarbeiten, kein Server-Call
       await refresh();
-      setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
-      setLastSync(Date.now());
+      setStatus('Sync aus — nur dieses Gerät');
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Fehler');
     }
