@@ -310,6 +310,10 @@ export class CalendarKeyring {
     return this.labels.get(cal) ?? {};
   }
 
+  hasAlts(cal: string): boolean {
+    return (this.alts.get(cal)?.length ?? 0) > 0;
+  }
+
   add(payload: SharePayload): void {
     calendarKeyBytes(payload);
     let m = this.byCal.get(payload.cal);

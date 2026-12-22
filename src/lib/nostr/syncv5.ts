@@ -6,7 +6,7 @@ import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
-import { buildSharePayload, createCalendarKey, decodeInviteCode, encodeInviteCode, encryptWithKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
+import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -293,6 +293,24 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       await rt.repo.put({ type: r.type, id: r.id, iso: r.iso, cal: to, body: { ...body, calendarId: to } });
     }
     if (moves.length > 0) opts.onProgress?.(`v5: ${moves.length} Einträge dem richtigen Kalender zugeordnet`);
+  }
+
+  // 1b4) rows encrypted with an OLD key (alt) -> re-encrypt with the current primary key so peers can read them
+  if (client) {
+    let reenc = 0;
+    for (const p of rt.cfg.keyring.all()) {
+      if (!rt.cfg.keyring.hasAlts(p.cal)) continue;
+      for (const r of await rt.store.live(undefined, p.cal)) {
+        if (!r.encrypted) continue;
+        const primary = rt.cfg.keyring.keyFor(p.cal, r.epoch);
+        if (!primary || decryptBody(primary, r.content)) continue;
+        const body = r.body ?? rt.repo.read(r);
+        if (!body) continue;
+        await rt.repo.put({ type: r.type, id: r.id, iso: r.iso, cal: r.type === 'calendar' ? p.cal : r.cal, body });
+        reenc += 1;
+      }
+    }
+    if (reenc > 0) opts.onProgress?.(`v5: ${reenc} Einträge mit neuem Key re-signiert`);
   }
 
   // 1c) new relay added to the list -> upload existing history automatically
