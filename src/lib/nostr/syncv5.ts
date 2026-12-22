@@ -403,6 +403,7 @@ let scheduledOpts: V5RoundOptions = {};
 
 /** Debounced background round after local writes / relay changes. */
 export function scheduleV5Round(opts: V5RoundOptions = {}, delay = 500): void {
+  if (isSyncPaused()) return;
   scheduledOpts = opts;
   if (scheduledTimer) clearTimeout(scheduledTimer);
   scheduledTimer = setTimeout(() => {
@@ -413,8 +414,15 @@ export function scheduleV5Round(opts: V5RoundOptions = {}, delay = 500): void {
   }, delay);
 }
 
+const PAUSED_KEY = 'daybook5:paused';
+export function isSyncPaused(): boolean { try { return localStorage.getItem(PAUSED_KEY) === '1'; } catch { return false; } }
+export function setSyncPaused(on: boolean): void {
+  try { if (on) localStorage.setItem(PAUSED_KEY, '1'); else localStorage.removeItem(PAUSED_KEY); } catch { /* ignore */ }
+}
+
 /** One sync round; concurrent callers (tick + button) share the running round. */
 export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
+  if (isSyncPaused()) return Promise.resolve({ migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] });
   if (roundInFlight) return roundInFlight;
   roundInFlight = doV5Round(opts).finally(() => { roundInFlight = null; });
   return roundInFlight;

@@ -143,6 +143,12 @@ export function isNewerEvent(
 }
 
 /** Next created_at for a local edit: monotonically above what we've seen. */
+export function isTimeFuzz(): boolean {
+  try { return localStorage.getItem('daybook5:fuzz') === '1'; } catch { return false; }
+}
+
 export function nextCreatedAt(seen?: number, now = nowSec()): number {
-  return seen != null && seen >= now ? seen + 1 : now;
+  if (seen != null && seen >= now) return seen + 1;
+  const fuzz = isTimeFuzz() ? Math.floor(Math.random() * 901) : 0;
+  return Math.max(1, now - fuzz);
 }

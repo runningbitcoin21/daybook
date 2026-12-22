@@ -26,6 +26,8 @@ import { active, permission, resync, subscribe, testNotification, unsubscribe } 
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
 import { pingRelay } from '@/lib/nostr/relay';
+import { isSyncPaused, setSyncPaused } from '@/lib/nostr/syncv5';
+import { isTimeFuzz } from '@/lib/nostr/codec';
 import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
@@ -158,6 +160,8 @@ export function SettingsPane({
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
   const [relayPing, setRelayPing] = useState<string>('');
   const [relayPinging, setRelayPinging] = useState(false);
+  const [offlineOnly, setOfflineOnly] = useState(() => isSyncPaused());
+  const [fuzzOn, setFuzzOn] = useState(() => isTimeFuzz());
   const [v5Partner, setV5Partner] = useState('');
   const [v5BulkBusy, setV5BulkBusy] = useState(false);
   const [v5Picked, setV5Picked] = useState<string[] | null>(null);
@@ -478,6 +482,63 @@ export function SettingsPane({
                 Beitreten
               </Button>
             </div>
+          </div>
+        </Card>
+
+                <Card>
+          <div className="space-y-2.5 px-4 py-3">
+            <p className="text-sm font-medium">Privatsphäre</p>
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <input
+                type="checkbox" className="mt-0.5 size-4 accent-[hsl(var(--primary))]"
+                checked={offlineOnly}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setOfflineOnly(on);
+                  setSyncPaused(on);
+                  toast({ title: on ? 'Sync pausiert — nur dieses Gerät' : 'Sync wieder an' });
+                }}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">Nur dieses Gerät (kein Sync)</span>
+                <span className="block text-[11px] text-muted-foreground">Nichts verlässt das Gerät; Änderungen bleiben lokal, bis du wieder einschaltest.</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <input
+                type="checkbox" className="mt-0.5 size-4 accent-[hsl(var(--primary))]"
+                checked={fuzzOn}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setFuzzOn(on);
+                  try { if (on) localStorage.setItem('daybook5:fuzz', '1'); else localStorage.removeItem('daybook5:fuzz'); } catch { /* ignore */ }
+                  toast({ title: on ? 'Zeitstempel werden verwischt' : 'Zeitstempel exakt' });
+                }}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">Zeitstempel verwischen (±15 Min)</span>
+                <span className="block text-[11px] text-muted-foreground">Neue/geänderte Einträge bekommen ein zufälliges Rückdatum — der Server sieht nicht, wann genau du etwas angelegt hast.</span>
+              </span>
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                variant="outline" size="sm" className="h-8 text-xs"
+                onClick={() => {
+                  const first = getRelays()[0];
+                  if (!first) { toast({ title: 'Kein Server eingetragen' }); return; }
+                  const clean = setRelays([first]);
+                  setV5RelaysText(clean.join('\n'));
+                  toast({ title: 'Nur erster Server aktiv', description: first.replace(/^wss?:\/\//, '') });
+                }}
+              >Nur erster Server</Button>
+              <Button
+                variant="ghost" size="sm" className="h-8 text-xs"
+                onClick={() => { try { localStorage.removeItem('daybook4:debuglog'); } catch { /* ignore */ } toast({ title: 'Diagnose-Verlauf gelöscht' }); }}
+              >Verlauf löschen</Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Server sehen nur: Art, Kalender-Kennung, Zeit (bei Sync), Größe. Inhalte sind Ende-zu-Ende verschlüsselt; keine Analytics, kein CDN.
+            </p>
           </div>
         </Card>
 

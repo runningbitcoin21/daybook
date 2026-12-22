@@ -719,6 +719,21 @@ const en: Record<string, string> = {
   "Passphrase:": "Passphrase:",
   " — Tipp: 4 Wörter oder 16+ Zeichen": " — tip: 4 words or 16+ chars",
   "Server testen": "Test servers",
+  "Privatsphäre": "Privacy",
+  "Nur dieses Gerät (kein Sync)": "This device only (no sync)",
+  "Nichts verlässt das Gerät; Änderungen bleiben lokal, bis du wieder einschaltest.": "Nothing leaves this device; changes stay local until you turn sync back on.",
+  "Zeitstempel verwischen (±15 Min)": "Fuzz timestamps (±15 min)",
+  "Neue/geänderte Einträge bekommen ein zufälliges Rückdatum — der Server sieht nicht, wann genau du etwas angelegt hast.": "New/changed items get a random backdate — the server can't tell exactly when you created something.",
+  "Nur erster Server": "First server only",
+  "Verlauf löschen": "Clear history",
+  "Diagnose-Verlauf gelöscht": "Diagnostics history cleared",
+  "Nur erster Server aktiv": "Only first server active",
+  "Kein Server eingetragen": "No server configured",
+  "Server sehen nur: Art, Kalender-Kennung, Zeit (bei Sync), Größe. Inhalte sind Ende-zu-Ende verschlüsselt; keine Analytics, kein CDN.": "Servers see only: kind, calendar id, time (when synced), size. Content is end-to-end encrypted; no analytics, no CDN.",
+  "Sync pausiert — nur dieses Gerät": "Sync paused — this device only",
+  "Sync wieder an": "Sync on again",
+  "Zeitstempel werden verwischt": "Timestamps are being fuzzed",
+  "Zeitstempel exakt": "Timestamps exact",
 };
 
 export default en;

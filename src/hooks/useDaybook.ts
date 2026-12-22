@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
 import { isV5Active, isV5Enabled } from '@/lib/nostr/v5db';
-import { describeV5Round, scheduleV5Round, v5Round } from '@/lib/nostr/syncv5';
+import { describeV5Round, isSyncPaused, scheduleV5Round, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
@@ -199,6 +199,7 @@ export function useDaybookState(identity: Identity | null) {
           return;
         }
         if (isV5Active()) {
+          if (isSyncPaused()) { setStatus('Sync pausiert — nur dieses Gerät'); running.current = 0; return; }
           setStatus('v5: gleiche ab …');
           const vr = await v5Round({ onProgress: (m) => setStatus(m) });
           if (firstTick || vr.changed) { firstTick = false; await refresh(); }
