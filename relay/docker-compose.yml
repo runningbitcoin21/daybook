@@ -13,16 +13,16 @@ services:
       - "127.0.0.1:7777:7777"
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=traefik_default"
+      - "traefik.docker.network=hermes-agent-xzbu_default"
       - "traefik.http.routers.daybook-relay.rule=Host(`relay.daybook.srv1804058.hstgr.cloud`)"
       - "traefik.http.routers.daybook-relay.entrypoints=websecure"
       - "traefik.http.routers.daybook-relay.tls.certresolver=letsencrypt"
       - "traefik.http.services.daybook-relay.loadbalancer.server.port=7777"
     networks:
-      - traefik_default
+      - hermes-agent-xzbu_default
 
 networks:
-  traefik_default:
+  hermes-agent-xzbu_default:
     external: true
 
 volumes:
