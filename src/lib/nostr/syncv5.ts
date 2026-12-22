@@ -402,8 +402,26 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // contacts are master-key rows without a `c` tag: fetch newest N always (same head-check idea)
   const contactEvents: NostrEvent[] = await client.query({ kinds: [KINDS.contact], authors: [pub], limit: 300 }, relays).catch(() => [] as NostrEvent[]);
   if (gen !== roundGeneration) return result; // reset happened mid-pull — discard stale data
+  // Never store blobs of calendars we have no key for (e.g. another user's private cal seen via authors)
+  const knownCalSet = new Set(rt.cfg.keyring.all().map((p) => p.cal));
+  // clean previously stored locked blobs from calendars this account has no key for (old global pull)
+  {
+    let pruned = 0;
+    for (const r of await rt.store.list()) {
+      if (!r.encrypted || r.body || !r.cal || knownCalSet.has(r.cal)) continue;
+      if (r.author === pub) continue; // never touch our own rows
+      await rt.store.remove(r.type, r.id, r.iso);
+      pruned += 1;
+    }
+    if (pruned > 0) opts.onProgress?.(`v5: ${pruned} fremde verschlüsselte Alt-Zeilen entfernt`);
+  }
+  const inOurCals = (ev: NostrEvent) => {
+    if (ev.kind === KINDS.contact) return true;
+    const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? ev.tags.find((t) => t[0] === 'cal')?.[1] ?? '';
+    return c === '' || knownCalSet.has(c);
+  };
   const merged = new Map<string, NostrEvent>();
-  for (const ev of [...events, ...calEvents, ...contactEvents]) if (!merged.has(ev.id)) merged.set(ev.id, ev);
+  for (const ev of [...events, ...calEvents, ...contactEvents]) if (inOurCals(ev) && !merged.has(ev.id)) merged.set(ev.id, ev);
   const allEvents = [...merged.values()];
   for (const ev of allEvents) {
     pulledIds.add(ev.id);
@@ -420,6 +438,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const health = { ...((await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {}) };
     for (const cal of calPull) {
       const full = backfill.has(cal);
+      const appliedBefore = result.applied;
       let pages = 0;
       let fresh = 0;
       let pulled = 0;
@@ -434,7 +453,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           pulled += cevs.length;
           for (const ev of cevs) { newest = Math.max(newest, ev.created_at); newestSeen = Math.max(newestSeen, ev.created_at); pulledIds.add(ev.id); }
           result.applied += await rt.repo.ingestEvents(cevs);
-          fresh = cevs.length;
+          fresh = result.applied - appliedBefore;
         } else {
           // Gapless walk: pages newest->oldest until a full page is 100% known. No cursor/head heuristic.
           const known = new Set((await rt.store.list(undefined, cal)).map((r) => r.eventId).filter(Boolean));
@@ -461,6 +480,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${page + 2} · ${known.size} bekannt …`);
           }
         }
+        fresh = result.applied - appliedBefore;
         health[cal] = { cal, at: opts.now ?? Date.now(), pages, fresh, pulled, newest };
       } catch (err) {
         health[cal] = { cal, at: opts.now ?? Date.now(), pages, fresh, pulled, newest, error: err instanceof Error ? err.message : 'pull failed' };
