@@ -699,6 +699,19 @@ const en: Record<string, string> = {
   "Habit anlegen": "Create habit",
   "Gewohnheit": "Habit",
   "Ziel anlegen": "Create goal",
+  "QR-Code meiner Sync-Adresse": "QR code of my sync address",
+  "Kommt in der App des Partners an": "Arrives in the partner's app",
+  "Server": "Servers",
+  "Diagnose": "Diagnostics",
+  "Bitte npub/Code einfügen": "Please paste npub/code",
+  "Oben in der Partner-App: Annehmen.": "Accept at the top of the partner app.",
+  "Neuer Key an alle übrigen verschickt": "New key sent to remaining members",
+  "Entziehen fehlgeschlagen": "Revoke failed",
+  "Daybook-Kalender": "Daybook calendar",
+  "Link von Hand kopieren.": "Copy the link manually.",
+  "Jetzt in WhatsApp o. Ä. einfügen.": "Now paste into WhatsApp etc.",
+  "z. B. Arbeit": "e.g. Work",
+  "v5 Relays": "v5 relays",
 };
 
 export default en;

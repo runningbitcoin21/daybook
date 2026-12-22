@@ -220,21 +220,15 @@ export interface RoundResult {
 }
 
 /** Kurze Telemetrie an den Server (nie blockierend, nie werfend). */
+/** Local-only diagnostics ring (no network). Enable verbose logs with daybook4:debug='1'. */
 export function report(step: string, data: Record<string, unknown> = {}): void {
   try {
-    // Absolute URL ohne Zugangsdaten: mit `user:pass@host` in der Adresse
-    // nimmt Chrome keine relative URL an.
-    const target = new URL(`${BASE}/debug`, location.href);
-    target.username = '';
-    target.password = '';
-    void fetch(target.toString(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ step, account: 'client', ...data }),
-    }).catch(() => undefined);
-  } catch {
-    /* egal */
-  }
+    const key = 'daybook4:debuglog';
+    const ring = JSON.parse(localStorage.getItem(key) ?? '[]') as unknown[];
+    ring.push({ t: Date.now(), step, ...data });
+    localStorage.setItem(key, JSON.stringify(ring.slice(-100)));
+    if (localStorage.getItem('daybook4:debug') === '1') console.debug('[daybook]', step, data);
+  } catch { /* ignore */ }
 }
 
 /** Eine Runde. `identity` liefert den Masterschlüssel zum Ver-/Entschlüsseln. */

@@ -8,11 +8,11 @@
     "build": "npm i --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'Project built successfully!'",
     "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'",
     "android:sync": "npm run build && npx cap sync android",
-    "android:apk": "cd android && ./gradlew assembleRelease"
+    "android:apk": "cd android && ./gradlew assembleRelease",
+    "audit:prod": "npm audit --omit=dev --audit-level=high"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.1",
-    "@capacitor/cli": "^8.7.1",
     "@capacitor/core": "^8.7.1",
     "@lexical/code": "^0.27.2",
     "@lexical/link": "^0.27.2",
@@ -58,6 +58,7 @@
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.7.1",
     "@eslint/js": "^10.0.1",
     "@html-eslint/eslint-plugin": "^0.59.0",
     "@html-eslint/parser": "^0.59.0",
