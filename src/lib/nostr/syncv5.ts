@@ -717,7 +717,7 @@ export async function createV5Invite(input: {
     for (const ev of w) {
       wraps.push(ev);
       const relays = rt.cfg.relays ?? [];
-      if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${payload.cal}:${recipient}`);
+      if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${payload.cal}:${recipient}:${ev.id.slice(0, 10)}`);
     }
     const pub = await rt.cfg.signer.getPublicKey();
     const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
@@ -731,7 +731,7 @@ export async function createV5Invite(input: {
     }
     if (rt.cfg.relays && rt.cfg.relays.length > 0) {
       const client = clientFor(rt.cfg.relays);
-      reports.push(...await client.flush(rt.outbox, rt.cfg.relays));
+      reports.push(...await client.flush(rt.outbox, rt.cfg.relays, Date.now(), 8, 800));
     }
   }
   return { payload, code: encodeInviteCode(payload), link: inviteLink(base, payload), fragment: inviteFragment(payload), wraps, reports };
@@ -767,7 +767,7 @@ export async function revokeV5Member(calendarId: string, removePubkey: string, n
   saveKeyring(rt.cfg.keyring);
   await rt.store.setMeta(membersKey(pub), remaining);
   const relays = rt.cfg.relays ?? [];
-  for (const ev of rot.wraps) if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${calendarId}:${rot.epoch}`);
+  for (const ev of rot.wraps) if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${calendarId}:${rot.epoch}:${ev.id.slice(0, 10)}`);
   if (relays.length > 0) await clientFor(relays).flush(rt.outbox, relays);
   return { epoch: rot.epoch, key: rot.key, wraps: rot.wraps.length };
 }
