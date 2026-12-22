@@ -345,6 +345,7 @@ const en: Record<string, string> = {
   "Kontakte durchsuchen": "Search contacts",
   "Person": "Person",
   "Hinzufügen": "Add",
+  "Entfernen": "Remove",
   "Hinweis": "Note",
   "Notizen-Tab": "Notes tab",
   "Filter": "Filters",
@@ -772,6 +773,11 @@ const en: Record<string, string> = {
   "QR mit Wallet scannen": "Scan QR with a wallet",
   "Warte auf Zahlung …": "Waiting for payment …",
   "schließen": "close",
+  "Meine Geräte (Keys automatisch mitsenden)": "My devices (auto-send keys)",
+  "Sync-Adresse (npub) des anderen Geräts eintragen — neue Kalender/Keys gehen dann automatisch verschlüsselt dorthin (z. B. iPad).": "Add the other device's sync address (npub) — new calendars/keys are then sent there automatically (e.g. iPad).",
+  "npub1… (anderes Gerät)": "npub1… (other device)",
+  "Gerät hinzugefügt": "Device added",
+  "Keys werden beim nächsten Sync verschickt": "Keys will be sent on next sync",
 };
 
 export default en;

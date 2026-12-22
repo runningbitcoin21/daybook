@@ -6,7 +6,7 @@ import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime } from './v5db';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
-import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
+import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, getDevicePubkeys, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -132,11 +132,19 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
             result.wraps += 1;
           } else if (!curKey) {
-            await addPendingInvite(rt, pub, {
-              id: w.id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
-              role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: w.created_at,
-            });
-            result.wraps += 1;
+            if (getDevicePubkeys().includes(opened.sender)) {
+              // key for a new calendar sent by one of my own devices -> accept silently + backfill
+              await addInvite(rt, pub, opened.payload, opened.sender);
+              const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+              if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
+              result.wraps += 1;
+            } else {
+              await addPendingInvite(rt, pub, {
+                id: w.id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
+                role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: w.created_at,
+              });
+              result.wraps += 1;
+            }
           }
         }
         seen.add(w.id);
@@ -587,21 +595,24 @@ export async function declineV5Invite(id: string): Promise<void> {
   await rt.store.setMeta(invitesKey(pub), list.filter((x) => x.id !== id));
 }
 
-/** Self-backup: wrap every known calendar key to our own npub once (new device restore). */
+/** Self-backup + device sync: wrap every known calendar key to us and to all registered devices.
+ *  The id includes a key fingerprint, so rotate/same-epoch new keys are distributed again. */
 async function ensureSelfWraps(rt: Rt, pub: string, relays: string[]): Promise<number> {
   if (relays.length === 0) return 0;
   const done = new Set((await rt.store.getMeta<string[]>(selfWrappedKey(pub))) ?? []);
+  const recipients = [...new Set([pub, ...getDevicePubkeys()])];
   let added = 0;
   for (const p of rt.cfg.keyring.all()) {
-    const id = `${p.cal}:${p.epoch}`;
+    const fp = p.key.slice(0, 10) + ':' + (p.alts ?? []).map((a) => a.slice(0, 6)).join(',');
+    const id = `${p.cal}:${p.epoch}:${fp}:${recipients.length}`;
     if (done.has(id)) continue;
-    const payload = buildSharePayload({ cal: p.cal, epoch: p.epoch, key: p.key, role: p.role, createdAt: Math.floor(Date.now() / 1000) });
-    const wraps = await wrapShareInvites({ sender: rt.cfg.signer, recipients: [pub], payload });
-    for (const w of wraps) await rt.outbox.enqueue(w, relays, `self:${id}`);
+    const payload: SharePayload = { ...p, v: 5, createdAt: Math.floor(Date.now() / 1000) };
+    const wraps = await wrapShareInvites({ sender: rt.cfg.signer, recipients, payload });
+    for (const w of wraps) await rt.outbox.enqueue(w, relays, `self:${id}:${w.id.slice(0, 8)}`);
     done.add(id);
     added += 1;
   }
-  if (added > 0) await rt.store.setMeta(selfWrappedKey(pub), [...done]);
+  if (added > 0) await rt.store.setMeta(selfWrappedKey(pub), [...done].slice(-400));
   return added;
 }
 

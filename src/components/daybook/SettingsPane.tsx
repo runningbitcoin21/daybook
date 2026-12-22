@@ -28,6 +28,7 @@ import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@
 import { pingRelay } from '@/lib/nostr/relay';
 import { isSyncPaused, setSyncPaused } from '@/lib/nostr/syncv5';
 import { isTimeFuzz } from '@/lib/nostr/codec';
+import { addDeviceAddress, getDevicePubkeys, setDevicePubkeys } from '@/lib/nostr/sharing';
 import { publishMyProfile } from '@/lib/nostr/contactNostr';
 import { DonateCard } from '@/components/daybook/DonateCard';
 import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
@@ -164,6 +165,8 @@ export function SettingsPane({
   const [relayPinging, setRelayPinging] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(() => isSyncPaused());
   const [fuzzOn, setFuzzOn] = useState(() => isTimeFuzz());
+  const [keyDevices, setKeyDevices] = useState<string[]>(() => getDevicePubkeys());
+  const [deviceAddr, setDeviceAddr] = useState('');
   const [profileName, setProfileName] = useState(() => { try { return localStorage.getItem('daybook5:profileName') ?? ''; } catch { return ''; } });
   const [publishingProfile, setPublishingProfile] = useState(false);
   const [v5Partner, setV5Partner] = useState('');
@@ -524,6 +527,44 @@ export function SettingsPane({
                 <span className="block text-[11px] text-muted-foreground">Neue/geänderte Einträge bekommen ein zufälliges Rückdatum — der Server sieht nicht, wann genau du etwas angelegt hast.</span>
               </span>
             </label>
+            <div className="space-y-1.5 border-t border-border/50 pt-2">
+              <p className="text-xs font-medium">Meine Geräte (Keys automatisch mitsenden)</p>
+              <p className="text-[11px] text-muted-foreground">Sync-Adresse (npub) des anderen Geräts eintragen — neue Kalender/Keys gehen dann automatisch verschlüsselt dorthin (z. B. iPad).</p>
+              {keyDevices.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {keyDevices.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      title="Entfernen"
+                      className="rounded-full border border-border/60 px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      onClick={() => setKeyDevices(setDevicePubkeys(keyDevices.filter((x) => x !== d)))}
+                    >{d.slice(0, 6)}…{d.slice(-4)} ×</button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex gap-1.5">
+                <input
+                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
+                  placeholder="npub1… (anderes Gerät)"
+                  value={deviceAddr}
+                  onChange={(e) => setDeviceAddr(e.target.value)}
+                  spellCheck={false}
+                />
+                <Button
+                  variant="outline" size="sm" className="h-9 text-xs"
+                  disabled={!deviceAddr.trim()}
+                  onClick={() => {
+                    const res = addDeviceAddress(deviceAddr);
+                    if (!res.ok) { toast({ title: res.error ?? 'npub ungültig' }); return; }
+                    setKeyDevices(getDevicePubkeys());
+                    setDeviceAddr('');
+                    toast({ title: 'Gerät hinzugefügt', description: 'Keys werden beim nächsten Sync verschickt' });
+                    scheduleV5Round({}, 300);
+                  }}
+                >Hinzufügen</Button>
+              </div>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               <Button
                 variant="outline" size="sm" className="h-8 text-xs"

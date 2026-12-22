@@ -1,5 +1,5 @@
 import {
-  finalizeEvent, generateSecretKey, getEventHash, nip44,
+  finalizeEvent, generateSecretKey, getEventHash, nip19, nip44,
   type Event as NostrEvent, type EventTemplate, type UnsignedEvent,
 } from 'nostr-tools';
 import type { NostrSigner } from './signer';
@@ -391,4 +391,33 @@ export function parseShareRumor(rumor: { kind: number; tags: string[][]; content
   } catch {
     return null;
   }
+}
+
+/** Devices (other npubs of mine) that should automatically receive every calendar key. */
+export const DEVICES_KEY = 'daybook5:devices';
+export function getDevicePubkeys(): string[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(DEVICES_KEY) ?? '[]') as unknown;
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x)) : [];
+  } catch { return []; }
+}
+export function setDevicePubkeys(list: string[]): string[] {
+  const clean = [...new Set(list.filter((x) => /^[0-9a-f]{64}$/.test(x)))];
+  try { localStorage.setItem(DEVICES_KEY, JSON.stringify(clean)); } catch { /* ignore */ }
+  return clean;
+}
+export function addDeviceAddress(input: string): { ok: boolean; pubkey?: string; error?: string } {
+  const a = input.trim();
+  let pub: string | null = null;
+  if (/^[0-9a-f]{64}$/i.test(a)) pub = a.toLowerCase();
+  else {
+    try {
+      const d = nip19.decode(a);
+      if (d.type === 'npub') pub = String(d.data).toLowerCase();
+    } catch { /* ignore */ }
+  }
+  if (!pub) return { ok: false, error: 'Bitte npub1… der Sync-Adresse einfügen' };
+  const cur = getDevicePubkeys();
+  if (!cur.includes(pub)) setDevicePubkeys([...cur, pub]);
+  return { ok: true, pubkey: pub };
 }
