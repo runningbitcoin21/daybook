@@ -16,6 +16,8 @@ import { EventDialog } from '@/components/daybook/EventDialog';
 import { IcsControls } from '@/components/daybook/IcsControls';
 import { UpdateBanner } from '@/components/daybook/UpdateBanner';
 import { InviteBanner } from '@/components/daybook/InviteBanner';
+import { Onboarding } from '@/components/daybook/Onboarding';
+import { onboardingDone } from '@/components/daybook/onboardingFlag';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
 import { ContactsPanel } from '@/components/daybook/ContactsPane';
@@ -430,6 +432,12 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-background md:h-auto md:min-h-screen md:overflow-visible">
       <UpdateBanner />
       <InviteBanner />
+      {daybook.status !== '' && daybook.calendars.length === 0 && !onboardingDone() ? (
+        <Onboarding
+          onCreate={async (name) => { await daybook.addCalendar({ name, color: '' }); }}
+          onJoin={() => daybook.refresh()}
+        />
+      ) : null}
       <StorageHint onBackup={() => daybook.exportBackup()} />
       {/keine Verbindung|Netzwerk|Zeitüberschreitung/.test(daybook.status) ? (
         <div className="mx-auto mt-2 w-[calc(100%-1.5rem)] max-w-3xl rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200" role="status">
@@ -969,6 +977,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
           onOpenChange={setCalendarDialogOpen}
           onSave={handleSaveCalendar}
           onRemove={daybook.removeCalendar}
+          onHide={(id) => daybook.toggleCalendarVisible(id)}
           onClear={(id) => void daybook.clearCalendar(id)}
           onShare={openShareCalendar}
           onReset={(calendar) => void daybook.resetCalendar(calendar.id)}

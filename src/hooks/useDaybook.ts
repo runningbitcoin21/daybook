@@ -122,11 +122,8 @@ export function useDaybookState(identity: Identity | null) {
   // v5: a local change schedules a background push (~0.5 s) instead of waiting for the tick.
   const kickSync = useCallback(() => {
     if (!identity) return;
-    if (isV5Enabled()) {
-      if (isV5Active()) scheduleV5Round({}, 500);
-      return;
-    }
-    void sync.round(identity);
+    if (isV5Active()) scheduleV5Round({}, 500);
+    // v4-Server-Sync ist stillgelegt; v4-DB bleibt nur Import/Keys/Contacts
   }, [identity]);
 
   // Termine ohne Kalender (z. B. nach dem Löschen ihres Kalenders) einsammeln.
@@ -209,20 +206,8 @@ export function useDaybookState(identity: Identity | null) {
           setLastSync(Date.now());
           return;
         }
-        const res = await sync.round(identity);
-        sync.report('round', { pulled: res.pulled, pushed: res.pushed, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });
-        const joined = await sync.joinedShares().catch(() => []);
-        let foreign = 0;
-        if (joined.length) foreign = await sync.pullForeign(identity, joined);
-        // Nur neu zeichnen, wenn sich wirklich etwas geändert hat — der erste
-        // Lauf zeichnet immer, sonst bliebe die Ansicht nach dem Start leer.
-        if (firstTick || res.pulled || res.pushed || foreign) {
-          firstTick = false;
-          await refresh();
-        }
-        setStatus(`Stand ${new Date().toLocaleTimeString('de-DE')}`);
-      setLastSync(Date.now());
-        setLastSync(Date.now());
+        // v4-Server-Sync entfernt: v5 ist Default (Dev-Toggle aus => nur lokal)
+        setStatus(isV5Enabled() ? 'v5: startet …' : 'Sync aus');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Fehler';
         sync.report('round-error', { msg, acc: identity.accountId.slice(0, 12), build: window.__daybookBuild });

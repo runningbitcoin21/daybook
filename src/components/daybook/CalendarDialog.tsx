@@ -38,6 +38,7 @@ export interface CalendarDialogProps {
    * true folds them into the default calendar (hand-made entries survive),
    * false removes them for good (ICS cleanup — no duplicates left behind).
    */
+  onHide?: (id: string) => void;
   onRemove: (id: string, keepEvents?: boolean) => void;
   onClear: (id: string) => void;
   /** Opens the share dialog for this (already saved) calendar. */
@@ -57,6 +58,7 @@ export function CalendarDialog({
   defaultColor,
   onOpenChange,
   onSave,
+  onHide,
   onRemove,
   onClear,
   onShare,
@@ -251,7 +253,16 @@ export function CalendarDialog({
             deleteAsk ? (
               <div className="flex flex-col gap-1" data-testid="calendar-delete-choice">
                 <span className="text-xs text-muted-foreground">Was soll mit den Terminen passieren?</span>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {onHide ? (
+                    <Button
+                      variant="outline"
+                      data-testid="calendar-delete-hide"
+                      onClick={() => { onHide(calendar.id); onOpenChange(false); }}
+                    >
+                      Nur hier ausblenden
+                    </Button>
+                  ) : null}
                   <Button
                     variant="destructive"
                     data-testid="calendar-delete-purge"
