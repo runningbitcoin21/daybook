@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   Smartphone,
   Sun,
-  Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/useToast';
@@ -26,11 +25,12 @@ import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
 import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
-import { createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
+import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import QRCode from 'qrcode';
 
 interface SettingsPaneProps {
   daybook: DaybookState;
@@ -143,7 +143,6 @@ export function SettingsPane({
   onWeekStartChange,
   showCompleted,
   onShowCompletedChange,
-  eventCounts,
 }: SettingsPaneProps) {
   const { toast } = useToast();
   const lang = useLang();
@@ -151,7 +150,6 @@ export function SettingsPane({
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [showAllDevices, setShowAllDevices] = useState(false);
   const [notifyOn, setNotifyOn] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [quotaText, setQuotaText] = useState('—');
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [cat, setCat] = useState<CatId | null>(null);
@@ -159,6 +157,10 @@ export function SettingsPane({
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
   const [v5Partner, setV5Partner] = useState('');
   const [v5BulkBusy, setV5BulkBusy] = useState(false);
+  const [v5Picked, setV5Picked] = useState<string[] | null>(null);
+  const [v5Join, setV5Join] = useState('');
+  const [v5JoinBusy, setV5JoinBusy] = useState(false);
+  const [v5SelfQr, setV5SelfQr] = useState('');
   const [v5Npub, setV5Npub] = useState(() => currentV5Npub());
   const [v5Diag, setV5Diag] = useState<V5Stats | null>(null);
 
@@ -203,13 +205,16 @@ export function SettingsPane({
 
   const perm = permission();
   const connected = /^(Stand|läuft|v5:)/.test(daybook.status);
-  const statusText =
+  const v5Status = daybook.status.startsWith('v5:')
+    ? (/alles aktuell/i.test(daybook.status) ? 'Alles aktuell' : 'Synchronisiert …')
+    : null;
+  const statusText = v5Status ?? (
     /^Stand/.test(daybook.status) && daybook.lastSync
       ? (() => {
           const min = Math.floor((nowTs - daybook.lastSync) / 60000);
           return min < 1 ? 'gerade abgeglichen' : `vor ${min} Min abgeglichen`;
         })()
-      : daybook.status || 'noch nicht gelaufen';
+      : daybook.status || 'noch nicht gelaufen');
   const dateLocale = lang === 'de' ? 'de-DE' : 'en-GB';
   const themeLabel = theme === 'dark' ? 'Dunkel' : theme === 'light' ? 'Hell' : 'System';
   const langLabel = LANGS.find((l) => l.id === lang)?.label ?? 'Deutsch';
@@ -337,263 +342,230 @@ export function SettingsPane({
     sync: (
       <>
         <Card>
-          <Row label="Verbindung">
-            <span className="flex items-center gap-1.5 text-xs">
+          <Row label="Status">
+            <span className="flex items-center gap-2 text-xs">
               <span aria-hidden className={cn('size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />
-              {statusText}
-            </span>
-          </Row>
-          <Row label="Meine Kennung">
-            <span className="flex items-center gap-1 font-mono text-xs">
-              <span title={daybook.accountId}>{daybook.accountId.slice(0, 12) || '—'}</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-1.5 text-[11px]"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(daybook.accountId);
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1500);
-                }}
-              >
-                <Copy className="size-3" aria-hidden="true" />
-                {copied ? 'kopiert' : 'kopieren'}
+              <span>{statusText}</span>
+              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.syncNow()}>
+                <RefreshCw className="size-3.5" aria-hidden="true" /> Jetzt syncen
               </Button>
             </span>
           </Row>
-          <Row label="Kalender lokal">
-            <span className="text-xs tabular-nums">{daybook.calendars.length}</span>
+          <Row label="Deine Sync-Adresse" hint="Diese Adresse an andere weitergeben — oder QR scannen lassen.">
+            <span className="flex flex-wrap items-center justify-end gap-1">
+              {v5Npub ? <span className="break-all font-mono text-[10px]" title={v5Npub}>{v5Npub.slice(0, 14)}…{v5Npub.slice(-6)}</span> : <span className="text-xs">—</span>}
+              <Button
+                variant="ghost" size="sm" className="h-7 px-1.5 text-[11px]"
+                onClick={() => { void navigator.clipboard?.writeText(v5Npub); toast({ title: 'Sync-Adresse kopiert' }); }}
+              >
+                <Copy className="size-3" aria-hidden="true" /> Kopieren
+              </Button>
+              <Button
+                variant="ghost" size="sm" className="h-7 px-1.5 text-[11px]"
+                onClick={() => {
+                  if (v5SelfQr) { setV5SelfQr(''); return; }
+                  void QRCode.toDataURL(v5Npub, { margin: 1, width: 280 }).then(setV5SelfQr).catch(() => toast({ title: 'QR fehlgeschlagen' }));
+                }}
+              >
+                QR
+              </Button>
+            </span>
           </Row>
-          <Row label="Speicher">
+          {v5SelfQr ? (
+            <div className="px-4 pb-3"><img src={v5SelfQr} alt="QR-Code meiner Sync-Adresse" className="mx-auto size-40 rounded bg-white p-1" /></div>
+          ) : null}
+          <Row label="Speicher" hint={`${daybook.calendars.length} Kalender lokal`}>
             <span className="text-xs tabular-nums">{quotaText}</span>
           </Row>
         </Card>
+
         <Card>
           <div className="space-y-2 px-4 py-3">
-            <div className="flex flex-wrap gap-1.5">
-              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.syncNow()}>
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Jetzt abgleichen
-              </Button>
-              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.refetchAll()}>
-                Alles neu holen
-              </Button>
-              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.exportBackup()}>
-                <CloudDownload className="size-3.5" aria-hidden="true" />
-                Sicherung laden
-              </Button>
+            <p className="text-sm font-medium">Mit Personen teilen</p>
+            <div className="flex flex-wrap gap-1">
+              {daybook.calendars.map((c) => {
+                const checked = v5Picked !== null ? v5Picked.includes(c.id) : !/^Private$/i.test(c.name);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      const base = v5Picked !== null ? v5Picked : daybook.calendars.filter((x) => !/^Private$/i.test(x.name)).map((x) => x.id);
+                      setV5Picked(base.includes(c.id) ? base.filter((x) => x !== c.id) : [...base, c.id]);
+                    }}
+                    className={cn(
+                      'rounded-full border px-2 py-0.5 text-[11px]',
+                      checked ? 'border-primary bg-primary/15 text-primary' : 'border-border/60 text-muted-foreground',
+                    )}
+                  >
+                    {c.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex gap-1">
+              <input
+                className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
+                placeholder="Sync-Adresse (npub1…) oder Kontakt"
+                value={v5Partner}
+                onChange={(e) => setV5Partner(e.target.value)}
+                spellCheck={false}
+              />
               <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-xs"
+                className="h-10 shrink-0 text-xs"
+                disabled={v5BulkBusy || !v5Partner.trim()}
                 onClick={() => {
-                  const empty = daybook.calendars.filter((c) => (eventCounts[c.id] ?? 0) === 0);
-                  if (empty.length === 0) {
-                    toast({ title: 'Keine leeren Kalender' });
-                    return;
-                  }
-                  for (const c of empty) daybook.removeCalendar(c.id, false);
-                  toast({ title: `${empty.length} leere Kalender entfernt` });
+                  const to = v5Partner.trim();
+                  const chosen = daybook.calendars.filter((c) => (v5Picked !== null ? v5Picked.includes(c.id) : !/^Private$/i.test(c.name)));
+                  if (chosen.length === 0) { toast({ title: 'Keinen Kalender gewählt' }); return; }
+                  setV5BulkBusy(true);
+                  void (async () => {
+                    let n = 0;
+                    try {
+                      for (const c of chosen) {
+                        await createV5Invite({ calendarId: c.id, name: c.name, baseUrl: window.location.origin, recipient: to, role: 'write' });
+                        n += 1;
+                      }
+                      toast({ title: `${n} Einladungen gesendet`, description: 'Kommt in der App des Partners an' });
+                      setV5Partner('');
+                      scheduleV5Round({}, 300);
+                    } catch (err) {
+                      toast({ title: 'Teilen fehlgeschlagen', description: err instanceof Error ? err.message : '' });
+                    } finally {
+                      setV5BulkBusy(false);
+                    }
+                  })();
                 }}
               >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-                Leere Kalender löschen
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-xs"
-                onClick={() => {
-                  void sync.dropEmptyAccounts().then((n) =>
-                    toast({ title: n ? `${n} leere Konten entfernt` : 'Keine leeren Konten' }),
-                  );
-                }}
-              >
-                Leere Konten aufräumen
+                {v5BulkBusy ? '…' : 'Senden'}
               </Button>
             </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              „Alles neu holen" wirft nur den lokalen Bestand weg und lädt ihn vom Server nach — Anmeldung bleibt.
-              „Sperren" beendet nur die Sitzung — Passphrase bleibt im Gerät.
+            <p className="text-[11px] text-muted-foreground">
+              Gewählte Kalender werden zu „… · geteilt“; der Partner bekommt sie oben als „Annehmen“. Private ist nie vorausgewählt.
             </p>
           </div>
         </Card>
+
         <Card>
-          <Row
-            icon={Database}
-            label="v5 Beta (Nostr-Sync)"
-            hint={v5On ? 'aktiv — Daten in daybook5-nostr, Sync per Relay' : 'aus — v4-Sync über den Server'}
-          >
-            <Button
-              variant={v5On ? 'outline' : 'ghost'}
-              size="sm"
-              className="h-8 text-xs"
-              onClick={() => {
-                const next = !v5On;
-                setV5Enabled(next);
-                setV5On(next);
-                toast({ title: next ? 'v5 ein — Seite lädt neu' : 'v5 aus — Seite lädt neu' });
-                window.setTimeout(() => window.location.reload(), 350);
-              }}
-            >
-              {v5On ? 'v5 ausschalten' : 'v5 einschalten'}
-            </Button>
-          </Row>
-          {v5Npub ? (
-            <Row label="npub" hint="dein öffentlicher Schlüssel (v5)">
-              <span className="flex items-center gap-1 font-mono text-[11px]">
-                <span title={v5Npub}>{v5Npub.slice(0, 16)}…{v5Npub.slice(-6)}</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-1.5 text-[11px]"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(v5Npub);
-                    toast({ title: 'npub kopiert' });
-                  }}
-                >
-                  <Copy className="size-3" aria-hidden="true" />
-                  kopieren
-                </Button>
-              </span>
-            </Row>
-          ) : null}
           <div className="space-y-2 px-4 py-3">
-            <label className="text-xs font-medium" htmlFor="v5-relays">
-              Relays (privat zuerst, dann öffentliche)
-            </label>
-            <textarea
-              id="v5-relays"
-              aria-label="v5 Relays"
-              className="min-h-20 w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-              rows={3}
-              value={v5Relays}
-              onChange={(e) => setV5RelaysText(e.target.value)}
-              spellCheck={false}
-            />
-            <div className="flex flex-wrap gap-1.5">
+            <p className="text-sm font-medium">Beitreten</p>
+            <div className="flex gap-1">
+              <input
+                className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
+                placeholder="Code DB5-… oder Link"
+                value={v5Join}
+                onChange={(e) => setV5Join(e.target.value)}
+                spellCheck={false}
+              />
               <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs"
+                size="sm" className="h-10 shrink-0 text-xs"
+                disabled={v5JoinBusy || !v5Join.trim()}
                 onClick={() => {
-                  const clean = setRelays(v5Relays);
-                  setV5RelaysText(clean.join('\n'));
-                  toast({ title: `${clean.length} Relays gespeichert`, description: 'Neue Relays bekommen die Historie automatisch' });
-                  scheduleV5Round({}, 300);
-                }}
-              >
-                Relays speichern
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-xs"
-                onClick={() => setV5RelaysText(DEFAULT_RELAYS.join('\n'))}
-              >
-                Standard
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-xs"
-                disabled={!v5On}
-                onClick={() => {
-                  void resetV5Local()
+                  setV5JoinBusy(true);
+                  void acceptV5Invite(v5Join.trim())
                     .then(() => {
-                      toast({ title: 'v5-Cache geleert', description: 'Jetzt „Jetzt abgleichen“ — holt Keys + Daten von den Relays' });
-                      window.dispatchEvent(new Event('daybook5:ready'));
+                      toast({ title: 'Kalender beigetreten', description: 'Termine werden geladen …' });
+                      setV5Join('');
+                      scheduleV5Round({}, 200);
                     })
-                    .catch((err: Error) => toast({ title: 'Zurücksetzen fehlgeschlagen', description: err.message }));
+                    .catch((err: Error) => toast({ title: 'Code nicht erkannt', description: err.message }))
+                    .finally(() => setV5JoinBusy(false));
                 }}
               >
-                v5 neu von Relays
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs"
-                disabled={!v5On}
-                onClick={() => {
-                  toast({ title: 'Lade alles zu den Relays hoch …' });
-                  void republishAllV5()
-                    .then((r) => {
-                      toast({ title: `${r.count} Events neu angeboten`, description: r.pending ? `${r.pending} noch offen` : 'Relays aktuell' });
-                      window.dispatchEvent(new Event('daybook5:ready'));
-                    })
-                    .catch((err: Error) => toast({ title: 'Hochladen fehlgeschlagen', description: err.message }));
-                }}
-              >
-                Alles zu Relays hochladen
+                Beitreten
               </Button>
             </div>
-            <div className="space-y-1 rounded border border-border/60 p-2">
-              <p className="text-xs font-medium">Alle Kalender an Partner teilen</p>
-              <div className="flex gap-1">
-                <input
-                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
-                  placeholder="npub1… oder DB5-Code"
-                  value={v5Partner}
-                  onChange={(e) => setV5Partner(e.target.value)}
-                  spellCheck={false}
-                />
+          </div>
+        </Card>
+
+        <details className="rounded-2xl border border-border/60 bg-card/50 px-4 py-3">
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Erweitert & Diagnose</summary>
+          <div className="mt-3 space-y-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium" htmlFor="v5-relays">Server (Relays) — Standard reicht</label>
+              <textarea
+                id="v5-relays" aria-label="v5 Relays"
+                className="min-h-16 w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                rows={2} value={v5Relays} onChange={(e) => setV5RelaysText(e.target.value)} spellCheck={false}
+              />
+              <div className="flex flex-wrap gap-1.5">
                 <Button
-                  size="sm"
-                  className="h-9 shrink-0 text-xs"
-                  disabled={v5BulkBusy || !v5Partner.trim()}
+                  variant="outline" size="sm" className="h-8 text-xs"
                   onClick={() => {
-                    const to = v5Partner.trim();
-                    setV5BulkBusy(true);
-                    void (async () => {
-                      let n = 0;
-                      try {
-                        for (const c of daybook.calendars) {
-                          await createV5Invite({ calendarId: c.id, name: c.name, baseUrl: window.location.origin, recipient: to, role: 'write' });
-                          n += 1;
-                        }
-                        toast({ title: `${n} Einladungen gesendet`, description: 'Partner: oben nacheinander Annehmen' });
-                        window.dispatchEvent(new Event('daybook5:ready'));
-                      } catch (err) {
-                        toast({ title: 'Teilen fehlgeschlagen', description: err instanceof Error ? err.message : '' });
-                      } finally {
-                        setV5BulkBusy(false);
-                      }
-                    })();
+                    const clean = setRelays(v5Relays);
+                    setV5RelaysText(clean.join('\n'));
+                    toast({ title: `${clean.length} Server gespeichert` });
+                    scheduleV5Round({}, 300);
                   }}
                 >
-                  {v5BulkBusy ? '…' : `Alle (${daybook.calendars.length}) teilen`}
+                  Speichern
+                </Button>
+                <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setV5RelaysText(DEFAULT_RELAYS.join('\n'))}>
+                  Standard
                 </Button>
               </div>
-              <p className="text-[10px] text-muted-foreground">Einmal npub einfügen → alle Kalender als „· geteilt“ an den Partner (Banner: Annehmen).</p>
             </div>
             {v5Diag ? (
               <div className="space-y-1 rounded border border-border/60 bg-muted/20 p-2 font-mono text-[10px] leading-relaxed">
                 <div>keys {v5Diag.keys.length}: {v5Diag.keys.map((k) => `${k.cal.slice(0, 6)}:${k.epoch}:${k.role[0]}`).join(' · ') || '—'}</div>
                 <div>items {v5Diag.live}/{v5Diag.items} · locked {v5Diag.locked} · cals {v5Diag.cals} (locked {v5Diag.calsLocked})</div>
                 <div>backfill {v5Diag.backfill.length} · self {v5Diag.selfwrapped} · wraps {v5Diag.seenWraps}</div>
+                <Button
+                  variant="ghost" size="sm" className="h-7 px-1.5 text-[10px]"
+                  onClick={() => {
+                    const txt = `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}`;
+                    void navigator.clipboard?.writeText(txt);
+                    toast({ title: 'Diagnose kopiert' });
+                  }}
+                >
+                  <Copy className="size-3" aria-hidden="true" /> Diagnose kopieren
+                </Button>
               </div>
             ) : null}
             <div className="flex flex-wrap gap-1.5">
               <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-xs"
-                disabled={!v5On}
+                variant="ghost" size="sm" className="h-8 text-xs" disabled={!v5On}
                 onClick={() => {
-                  void rewrapAllKeys()
-                    .then((n) => toast({ title: `${n} Keys neu gesichert`, description: 'Auf den Relays abgelegt' }))
-                    .catch((err: Error) => toast({ title: 'Sichern fehlgeschlagen', description: err.message }));
+                  void resetV5Local().then(() => {
+                    toast({ title: 'Lokal geleert', description: 'Holt Keys + Daten von den Servern' });
+                    window.dispatchEvent(new Event('daybook5:ready'));
+                  });
                 }}
+              >
+                Neu von Servern holen
+              </Button>
+              <Button
+                variant="ghost" size="sm" className="h-8 text-xs" disabled={!v5On}
+                onClick={() => {
+                  toast({ title: 'Lade alles hoch …' });
+                  void republishAllV5().then((r) => {
+                    toast({ title: `${r.count} Events neu angeboten`, description: r.pending ? `${r.pending} offen` : 'aktuell' });
+                  });
+                }}
+              >
+                Alles hochladen
+              </Button>
+              <Button
+                variant="ghost" size="sm" className="h-8 text-xs" disabled={!v5On}
+                onClick={() => { void rewrapAllKeys().then((n) => toast({ title: `${n} Keys gesichert` })); }}
               >
                 Keys neu sichern
               </Button>
+              <Button
+                variant="ghost" size="sm" className="h-8 text-xs"
+                onClick={() => {
+                  setV5Enabled(!v5On); setV5On(!v5On);
+                  window.setTimeout(() => window.location.reload(), 200);
+                }}
+              >
+                {v5On ? 'Sync aus (Dev)' : 'Sync an (Dev)'}
+              </Button>
             </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              Eigener Relay zuerst (z. B. <span className="font-mono">wss://relay.deine-domain.tld</span>), dann
-              1–2 öffentliche als Backup. Teilen klappt nur, wenn beide Seiten mindestens einen Relay gemeinsam haben.
+            <p className="text-[11px] text-muted-foreground">
+              Standard: <span className="font-mono">relay.primal.net</span>. Eigener Server später zuerst eintragen; Teilen klappt, wenn beide einen gemeinsamen Server haben.
             </p>
           </div>
-        </Card>
+        </details>
       </>
     ),
     security: (
@@ -646,6 +618,9 @@ export function SettingsPane({
               <Button variant="outline" size="sm" className="h-8 text-xs" onClick={onLogout}>
                 <ShieldCheck className="size-3.5" aria-hidden="true" />
                 Sperren
+              </Button>
+              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void daybook.exportBackup()}>
+                <CloudDownload className="size-3.5" aria-hidden="true" /> Sicherung laden
               </Button>
               <Button variant="ghost" size="sm" className="h-8 text-xs text-red-400 hover:text-red-300" onClick={onClearDevice}>
                 Gerät leeren
