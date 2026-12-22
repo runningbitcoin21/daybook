@@ -773,7 +773,19 @@ export async function republishAllV5(relays?: string[]): Promise<{ count: number
   await rt.outbox.prune(target);
   if (target.length > 0) {
     const client = clientFor(target);
-    await client.flush(rt.outbox, target, Date.now(), 32, 2500);
+    // Flush per relay in bounded batches until nothing more gets through.
+    // (One global flush capped at 2500 jobs starved the 2nd relay and timed out
+    // under 32 parallel sockets — uploads landed incomplete.)
+    for (const relay of target) {
+      for (let round = 0; round < 30; round += 1) {
+        const reps = await client.flush(rt.outbox, [relay], Date.now(), 8, 400, (ok, done, total) => {
+          if (done === total) console.debug('[v5 upload]', relay, ok, '/', total);
+        });
+        const ok = reps.filter((r) => r.ok).length;
+        if (ok === 0) break;
+        if (reps.length < 400) break;
+      }
+    }
   }
   return { count: events.length, pending: await rt.outbox.size() };
 }
