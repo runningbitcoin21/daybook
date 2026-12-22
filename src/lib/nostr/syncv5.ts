@@ -382,12 +382,12 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const filter: Filter = {
     kinds: ITEM_KINDS,
     authors,
-    ...(since ? { since: Math.max(0, since - 3600) } : {}),
+    ...(since ? { since: Math.max(0, since - 10800) } : {}),
   };
   const pageProgress = (p: number, got: number, total: number) => opts.onProgress?.(`v5: hole Seite ${p} · ${total} …`);
   const events: NostrEvent[] = await client.queryAll(filter, relays, 500, 20, pageProgress).catch(() => [] as NostrEvent[]);
   // calendars separately (tiny, critical for the UI) so they land even if event pagination hiccups
-  const calFilter: Filter = { kinds: [KINDS.calendar], authors, ...(since ? { since: Math.max(0, since - 3600) } : {}) };
+  const calFilter: Filter = { kinds: [KINDS.calendar], authors, ...(since ? { since: Math.max(0, since - 10800) } : {}) };
   const calEvents: NostrEvent[] = await client.queryAll(calFilter, relays).catch(() => [] as NostrEvent[]);
   // contacts are master-key rows without a `c` tag: fetch newest N always (same head-check idea)
   const contactEvents: NostrEvent[] = await client.query({ kinds: [KINDS.contact], authors: [pub], limit: 300 }, relays).catch(() => [] as NostrEvent[]);
@@ -410,7 +410,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     for (const cal of calPull) {
       const full = backfill.has(cal);
       try {
-        const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 3600) }) };
+        const cf: Filter = { kinds: ITEM_KINDS, '#c': [cal], ...(full || !since ? {} : { since: Math.max(0, since - 10800) }) };
         const [cevs, latest] = await Promise.all([
           client.queryAll(cf, relays, 500, 20, (pg, got, total) => {
             opts.onProgress?.(`v5: Kalender ${cal.slice(0, 6)} · Seite ${pg} · ${total} …`);
