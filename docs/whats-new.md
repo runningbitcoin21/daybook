@@ -1,5 +1,11 @@
 # What's new
 
+## v0.10.0 — Sign in with a signer (Amber / Bunker / Extension)
+- Unlock screen: passphrase · **Amber** · **Bunker** (`bunker://` + `nostrconnect` QR) · **NIP-07**.
+- Keysafe NIP-44-to-self, per-calendar **agent key** for snapshot/manifest/ack/delete (1 identity sign per edit), pendingSign queue, Amber ContentResolver+pacing.
+- Default language EN; invite/keys arrive via `#p` live sub (~1 s).
+
+
 ## v0.7.4.8 — Sync v6 (snapshot index + manifests + fast rounds)
 - **Deterministic merge**: every item carries `rev`; LWW by rev, tombstones rev+1 (clock/fuzz/backdating no longer affects correctness).
 - **Snapshot index**: `30311 snap:<cal>` header + `30312` chunks `[[d,rev],…]` (420/chunk, writer-atomic `snap:<cal>:<ts>:<writer8>:<i>`), old generations pruned via kind-5; round = header → diff (`missing/stale`) → `#d` fetch → stale re-put same rev → rebuild if changed.

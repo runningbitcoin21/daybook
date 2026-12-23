@@ -1,3 +1,7 @@
+## v0.10.0 — Signer-Login release + live invite pickup
+- Live-Notify: zweite WS-Sub `#p` (1059 giftwrap + 30310 key envelope) → Einladung/Key kommt in ~1 s an statt bis 2,5 s Tick.
+- Docs: `docs/release-0.10.0.md`, README/What's-new; APK 10000.
+
 ## v0.9.6 — Amber ruhigstellen: ContentResolver + Pacing + Manifest agent
 - Java `tryContent` zuerst (NIP-55 ContentResolver, „remember": kein Activity/Popup) für `SIGN_EVENT`/`NIP44_ENCRYPT`/`NIP44_DECRYPT`; Intent nur Fallback.
 - JS Bridge: **700-ms-Pacing + Serialisierung** aller Amber-Intents (`getPublicKey` sofort), Ring-Log `daybook5:signLog`; Unlock zeigt bei Fehler die letzten 8 Calls mit Timestamp.

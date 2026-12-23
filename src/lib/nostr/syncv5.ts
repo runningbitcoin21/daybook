@@ -856,11 +856,18 @@ export function startLiveSync(): () => void {
       if (!rt || !relays.includes(url)) return;
       const cals = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
       if (cals.length === 0) return;
+      const since = Math.floor(Date.now() / 1000) - 20; // no full-history replay: bursts of 2000 EVENTS were stalling iOS
       ws.send(JSON.stringify(['REQ', 'daybook-live', {
         kinds: [KINDS.calendar, KINDS.event, KINDS.task, KINDS.note, KINDS.habit, KINDS.habitLog, KINDS.goal, KINDS.calManifest, KINDS.snap, KINDS.ack],
         '#c': cals,
-        since: Math.floor(Date.now() / 1000) - 20, // no full-history replay: bursts of 2000 EVENTS were stalling iOS
+        since,
       }]));
+      // Invites/keys/shared-calendar events arrive as 1059 giftwrap or 30310 t=daybook-key (tagged #p, no #c):
+      // a #p subscription lets the receiver start a round in ~0.4 s instead of waiting for the 2.5 s tick.
+      void rt.cfg.signer.getPublicKey().then((pub) => {
+        if (stopped || ws.readyState !== 1) return;
+        ws.send(JSON.stringify(['REQ', 'daybook-live-p', { kinds: [1059, KINDS.calManifest], '#p': [pub], since }]));
+      }).catch(() => undefined);
     };
     ws.onmessage = (msg) => {
       try {
