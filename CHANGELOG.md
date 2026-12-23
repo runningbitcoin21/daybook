@@ -1,3 +1,6 @@
+## v0.10.5 — Round-Timing im Debug-Log
+- `step`-Logs: `push ms=… ok/pending`, `heads+acks ms=…`, pro Kalender `cal=… ms= local/snap/miss/stale/fresh`, `publish cal=… ms= snapSent=` (nur wenn >500 ms) → zeigt, welcher Teil die 25–35 s frisst (Verdacht: Snapshot-Publish auf 2 Relays / Primal oder outbox-Pending).
+
 ## v0.10.4 — Rootcause frischer Restore: nip44_decrypt ohne pubkey
 - Debug-Log zeigte `wrap: FAIL kind=30310 … "Could not …" is not valid JSON`: JS-Bridge ließ beim `nip44_decrypt` das Feld `pubkey` weg (`void pubkey`) → Java-Extra leer → Amber kann Conversation-Key nicht bilden → ContentResolver liefert Text „Could not decrypt" (20–40 ms) → JSON.parse knallt. Gleiches hätte Keysafe-Reload getroffen.
 - Fix: `pubkey` wird durchgereicht (ContentResolver + Intent), Amber-Fehlertexte („Could not/Not logged/Too many") werden als Fehler abgelehnt statt als Ergebnis geparst.
