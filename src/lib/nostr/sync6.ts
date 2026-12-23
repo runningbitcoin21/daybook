@@ -118,7 +118,8 @@ export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): Snap
     const entries: Entry[] = [];
     let ok = true;
     for (let i = 0; i < body.chunks.length; i += 1) {
-      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && t[1] === `snap:${cal}:${body.ts}:${i}`))
+      const dNew = `snap:${cal}:${body.ts}:${i}`; const dOld = `snap:${cal}:${i}`;
+      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && (t[1] === dNew || t[1] === dOld)))
         .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0];
       if (!ce) { ok = false; break; }
       const plain = dec(ctx, cal, ce.content);
@@ -141,15 +142,23 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
   const newest = h.sort((a, b) => b.created_at - a.created_at)[0];
   const body = dec(ctx, cal, newest.content) as unknown as SnapHeader | null;
   if (!body || !Array.isArray(body.chunks)) return null;
+  const cacheKey = `v6:snapCache:${pub}`;
+  const cache = (await ctx.store.getMeta<Record<string, { ts: number; id?: string; entries: Entry[]; hash: string }>>(cacheKey)) ?? {};
+  const hit = cache[cal];
   if (body.count === 0) {
     const data = parseSnapshot(ctx, cal, [newest]);
     return data ? { data, hash: stateHash(data.entries) } : null;
   }
-  const dlist = body.chunks.map((_, i) => `snap:${cal}:${body.ts}:${i}`);
+  const cacheId = `${body.ts}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`;
+  if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) return { data: { header: body, entries: hit.entries }, hash: hit.hash };
+  const dlist = body.chunks.flatMap((_, i) => [`snap:${cal}:${body.ts}:${i}`, `snap:${cal}:${i}`]);
   const chunks = await client.query({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays).catch(() => [] as NostrEvent[]);
   const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
   if (!data) return null;
-  return { data, hash: stateHash(data.entries) };
+  const hash = stateHash(data.entries);
+  cache[cal] = { ts: body.ts, id: `${body.ts}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`, entries: data.entries, hash };
+  await ctx.store.setMeta(cacheKey, cache);
+  return { data, hash };
 }
 
 /** Publish snapshot only if local state hash differs from what we published before. */
