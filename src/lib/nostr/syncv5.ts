@@ -47,6 +47,16 @@ const schemaTagKey = (pub: string) => `v5:schemaTag:${pub}`;
 const contactsMigKey = (pub: string) => `v5:contactsMig:${pub}`;
 const calMembersKey = (pub: string) => `v5:calMembers:${pub}`;
 const healthKey = (pub: string) => `v5:health:${pub}`;
+const ackPullKey = (pub: string) => `v6:ackPullAt:${pub}`;
+const tombCalsKey = (pub: string) => `v6:tombCals:${pub}`;
+/** Remember that this device deleted a calendar (prevents peer-tombstone self-heal from resurrecting it). */
+export async function markDeletedCalendar(cal: string): Promise<void> {
+  const rt = getV5Runtime();
+  if (!rt) return;
+  const pub = await rt.cfg.signer.getPublicKey();
+  const cur = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
+  if (!cur.includes(cal)) await rt.store.setMeta(tombCalsKey(pub), [...cur, cal].slice(-100));
+}
 export interface CalHealth { cal: string; at: number; pages: number; fresh: number; pulled: number; newest: number; error?: string;
   local?: number; snap?: number; missing?: number; stale?: number; peer?: { count: number; diff: boolean }[] }
 const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
@@ -268,7 +278,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   for (const p of rt.cfg.keyring.all()) {
     if (!liveCals.has(p.cal)) {
       const row = await rt.store.get('calendar', p.cal);
-      if (row?.deleted && row.author !== pub) {
+      // Deleted on both sides = deleted. Only resurrect peer tombstones if *we* never deleted this cal.
+      const mine = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
+      if (row?.deleted && row.author !== pub && !mine.includes(p.cal)) {
         try {
           const old = await oldCalendarLabel(rt, p.cal, client, relays);
           const baseName = old.name || p.name || rt.cfg.keyring.label(p.cal).name || 'Kalender';
@@ -286,7 +298,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           continue;
         } catch { /* read-only or failed -> backfill attempt below */ }
       }
-      if (!bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
+      if ((!row || !row.deleted) && !bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
     }
   }
   if (bfChanged) await rt.store.setMeta(backfillKey(pub), bfNow);
@@ -458,6 +470,13 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const calMapNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
     const legacyMembersNow = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
     const manifestClients = [{ client, relays }];
+    const preHeads = await client.query({ kinds: [KINDS.snap], '#c': calPull, limit: 200 }, relays).catch(() => [] as NostrEvent[]);
+    const headByCal = new Map<string, NostrEvent>();
+    for (const ev of preHeads) {
+      const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
+      const prev = headByCal.get(c);
+      if (!prev || ev.created_at > prev.created_at || (ev.created_at === prev.created_at && ev.id < prev.id)) headByCal.set(c, ev);
+    }
     for (const cal of calPull) {
       const appBefore = result.applied;
       let pages = 1;
@@ -467,7 +486,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       let meta: Partial<CalHealth> = {};
       try {
         const full = backfill.has(cal);
-        const snap = await fetchSnapshot(sctx, pub, cal, client, relays).catch(() => null);
+        const snap = await fetchSnapshot(sctx, pub, cal, client, relays, headByCal.get(cal)).catch(() => null);
         if (snap) {
           // v6 snapshot path: index [d,rev] -> missing/older by #d, stale -> re-put, recent since fast-path
           const localRows = await rt.store.list(undefined, cal);
@@ -494,7 +513,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             evs.push(...got);
           }
           // events newer than snapshot (writer race): small since window
-          if (snap.data.header.ts > 0) {
+          if (!snap.cached && snap.data.header.ts > 0) {
             const recent = await client.query({ kinds: ITEM_KINDS, '#c': [cal], since: Math.max(0, snap.data.header.ts - 300), limit: 500 }, relays).catch(() => [] as NostrEvent[]);
             evs.push(...recent);
           }
@@ -549,10 +568,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           const membersCal = [...new Set([...getDevicePubkeys(), ...(calMapNow[cal] ?? []), ...(/·\s*geteilt/i.test((rt.cfg.keyring.label(cal).name ?? '')) ? legacyMembersNow : [])])];
           await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCal);
           await publishAck(sctx, pub, cal, client, relays);
-          const acks = await pullAcks(sctx, pub, cal, client, relays);
-          const localHash = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
-          meta.peer = acks.slice(0, 4).map((a) => ({ count: a.count, diff: a.hash !== localHash }));
-          void acks;
+          const ackAt = (await rt.store.getMeta<number>(ackPullKey(pub))) ?? 0;
+          if (nowMs() - ackAt > 20_000) {
+            const acks = await pullAcks(sctx, pub, cal, client, relays);
+            const localHash = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
+            meta.peer = acks.slice(0, 4).map((a) => ({ count: a.count, diff: a.hash !== localHash }));
+          } else {
+            meta.peer = health[cal]?.peer;
+          }
         }
         fresh = result.applied - appBefore;
         health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, ...meta };
@@ -561,6 +584,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (backfill.has(cal)) left.push(cal);
       }
     }
+    if (nowMs() - ((await rt.store.getMeta<number>(ackPullKey(pub))) ?? 0) > 20_000) await rt.store.setMeta(ackPullKey(pub), nowMs());
     await rt.store.setMeta(healthKey(pub), health);
     await rt.store.setMeta(backfillKey(pub), left);
   }

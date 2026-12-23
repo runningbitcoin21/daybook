@@ -1,3 +1,8 @@
+## v0.7.4.1 — Hotfix numbering + speed + calendar tombstone
+- Hotfixes: 0.7.4.1, 0.7.4.2 … (4th digit); minor 0.8.0 for features.
+- Round: snap headers 1 REQ für alle Cals, Ack-Pull max 20 s, `since` nur bei neuem Snapshot.
+- „Kalender" löscht nicht mehr wieder auferstehen (kein Auto-Resurrect gelöschter Kalender, Tombsone gewinnt).
+
 ## v0.7.0 — Sync v6 (C+A): Snapshot-Index + Kalender-Manifest + Ack
 
 > 0.6.1–0.6.15 / 0.7.1 waren interne Iterationen; Nutzer-Versionen: 0.6.0 → 0.7.0.

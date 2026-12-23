@@ -582,13 +582,13 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-10 w-10 text-muted-foreground hover:text-amber-400"
+                    className="h-10 w-10 text-amber-400 hover:text-amber-300"
                     onClick={() => setZapOpen(true)}
                     aria-label="Unterstützen"
                     title="Unterstützen ⚡"
                     data-testid="zap-open"
                   >
-                    <Zap className="size-4" aria-hidden="true" />
+                    <Zap className="size-4 fill-amber-400/30" aria-hidden="true" />
                   </Button>
                 ) : null}
                 <Button

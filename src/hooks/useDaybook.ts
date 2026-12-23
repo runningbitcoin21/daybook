@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
 import { isV5Active, isV5Enabled } from '@/lib/nostr/v5db';
-import { describeV5Round, isSyncPaused, scheduleV5Round, v5Round } from '@/lib/nostr/syncv5';
+import { describeV5Round, isSyncPaused, markDeletedCalendar, scheduleV5Round, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
@@ -567,6 +567,7 @@ export function useDaybookState(identity: Identity | null) {
         await db.deleteRow('tasks', task.id);
       }
     }
+    await markDeletedCalendar(id);
     await sync.queueTombstone('calendars', id, id);
     await db.deleteRow('calendars', id);
     await refresh();

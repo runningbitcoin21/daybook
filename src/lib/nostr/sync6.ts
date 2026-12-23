@@ -144,8 +144,8 @@ export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): Snap
 export interface SnapshotFetch { headerEv: NostrEvent; chunkEvs: NostrEvent[]; hash: string }
 
 /** Fetch header, then only the chunks we don't have cached (cached in meta by chunk address+hash). */
-export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<{ data: SnapData; hash: string } | null> {
-  const h = await client.query({ kinds: [KINDS.snap], '#d': [`snap:${cal}`], limit: 5 }, relays).catch(() => [] as NostrEvent[]);
+export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[], preloaded?: NostrEvent): Promise<{ data: SnapData; hash: string; cached: boolean } | null> {
+  const h = preloaded ? [preloaded] : await client.query({ kinds: [KINDS.snap], '#d': [`snap:${cal}`], limit: 5 }, relays).catch(() => [] as NostrEvent[]);
   if (h.length === 0) return null;
   const newest = h.sort((a, b) => b.created_at - a.created_at)[0];
   const body = dec(ctx, cal, newest.content) as unknown as SnapHeader | null;
@@ -155,11 +155,11 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
   const hit = cache[cal];
   if (body.count === 0) {
     const data = parseSnapshot(ctx, cal, [newest]);
-    return data ? { data, hash: stateHash(data.entries) } : null;
+    return data ? { data, hash: stateHash(data.entries), cached: false } : null;
   }
   const wp = newest.pubkey.slice(0, 8);
   const cacheId = `${body.ts}:${wp}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`;
-  if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) return { data: { header: body, entries: hit.entries }, hash: hit.hash };
+  if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) return { data: { header: body, entries: hit.entries }, hash: hit.hash, cached: true };
   const dlist = body.chunks.flatMap((_, i) => [`snap:${cal}:${body.ts}:${wp}:${i}`, `snap:${cal}:${body.ts}:${i}`, `snap:${cal}:${i}`]);
   const chunks = await client.query({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays).catch(() => [] as NostrEvent[]);
   const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
@@ -167,7 +167,7 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
   const hash = stateHash(data.entries);
   cache[cal] = { ts: body.ts, id: cacheId, entries: data.entries, hash };
   await ctx.store.setMeta(cacheKey, cache);
-  return { data, hash };
+  return { data, hash, cached: false };
 }
 
 /** Publish snapshot only if local state hash differs from what we published before. */
