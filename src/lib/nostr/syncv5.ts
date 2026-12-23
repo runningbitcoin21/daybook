@@ -24,6 +24,7 @@ export interface V5RoundOptions {
 }
 
 export interface V5RoundResult {
+  ms?: number;
   migrated: number;
   pushed: number;
   pulled: number;
@@ -116,6 +117,7 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
 let roundGeneration = 0;
 
 async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
+  const t0 = Date.now();
   const gen = roundGeneration;
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
@@ -604,6 +606,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   await rt.store.setMeta(relaysKnownKey(pub), relays);
   result.pulled = pulledIds.size;
   result.changed = result.migrated > 0 || result.pushed > 0 || result.applied > 0 || result.wraps > 0;
+  result.ms = Date.now() - t0;
   return result;
 }
 

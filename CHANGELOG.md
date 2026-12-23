@@ -1,3 +1,6 @@
+## v0.7.4.5 — Resume-Reset + Rundendauer sichtbar
+- Bei visibilitychange/pageshow/focus: Relay-Pool neu (tote iOS-Sockets) + sofortiger Tick; Status zeigt `· N ms` je Runde.
+
 ## v0.7.4.4 — queryWithin: 2,5-s-Cap im Hot-Path
 - Relay-Query wartete bis 12 s auf EOSE eines langsamen Relays (Primal) → Runde 12–24 s. Hot-Path-Queries (Header, Chunks, #d, Acks, Manifeste, recent) cappen jetzt bei 2–2,5 s; nächste Runde füllt Rest.
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
 import { isV5Active, isV5Enabled } from '@/lib/nostr/v5db';
-import { describeV5Round, isSyncPaused, markDeletedCalendar, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
+import { describeV5Round, isSyncPaused, markDeletedCalendar, resetV5RelayClient, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
@@ -203,7 +203,7 @@ export function useDaybookState(identity: Identity | null) {
           setStatus('v5: gleiche ab …');
           const vr = await v5Round({ onProgress: (m) => setStatus(m) });
           if (firstTick || vr.changed) { firstTick = false; await refresh(); }
-          setStatus(describeV5Round(vr));
+          setStatus(`${describeV5Round(vr)}${vr.ms ? ` · ${Math.round(vr.ms)} ms` : ''}`);
           setLastSync(Date.now());
           return;
         }
@@ -224,8 +224,14 @@ export function useDaybookState(identity: Identity | null) {
     const stopWatch = sync.watch(() => void tick());
     const stopLive = startLiveSync();
     const timer = window.setInterval(() => void tick(), document.visibilityState === 'visible' ? 2_500 : 15_000);
-    const onVis = () => document.visibilityState === 'visible' && void tick();
+    const onVis = () => {
+      if (document.visibilityState !== 'visible') return;
+      resetV5RelayClient(); // iOS/Safari wakes with dead sockets -> fresh pool, fast queries
+      void tick();
+    };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', onVis);
+    window.addEventListener('focus', onVis);
     return () => {
       alive = false;
       window.clearTimeout(early);
@@ -235,6 +241,8 @@ export function useDaybookState(identity: Identity | null) {
       stopLive();
       stopWatch();
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onVis);
+      window.removeEventListener('focus', onVis);
     };
   }, [identity, refresh, repairOrphans]);
 
