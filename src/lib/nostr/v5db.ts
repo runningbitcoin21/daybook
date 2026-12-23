@@ -1,5 +1,6 @@
 import * as v4 from '@/lib/db';
 import type { Kind, Row } from '@/lib/db';
+import { saveKeyring } from './bootstrap';
 import { DexieItemStore, DexieOutbox, NostrDB, type ItemRow } from './dexie';
 import { ItemRepo } from './repo';
 import type { CalendarKeyring } from './sharing';
@@ -203,7 +204,7 @@ export async function putRow(row: Row): Promise<void> {
   if (type === 'calendar' && cfg && !cfg.keyring.current(row.id)) {
     // brand new calendar: give it a key immediately so every item is encrypted + self-backed-up
     cfg.keyring.add(buildSharePayload({ cal: row.id, epoch: 0, key: createCalendarKey(), role: 'write' }));
-    try { localStorage.setItem('daybook5:keyring', JSON.stringify(cfg.keyring.all())); } catch { /* ignore */ }
+    saveKeyring(cfg.keyring);
   }
   await h.repo.put({
     type, id: row.id, cal, body: { ...row.data },

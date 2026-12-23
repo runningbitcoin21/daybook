@@ -232,11 +232,12 @@ export default function App() {
       await db.setMeta(META_KEY, { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt });
       localStorage.removeItem('daybook4:locked');
       setPass('');
-      remoteRef.current = true;
       sayRemoteBusy(kind);
+      // Signer first: remoteCtx/keysafe must be active BEFORE the UI renders (onboarding creates calendars).
+      await connect();
+      remoteRef.current = true;
       setIdentity(id);
       setPhase('ready');
-      await connect();
     } catch (err) {
       remoteRef.current = false;
       setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');

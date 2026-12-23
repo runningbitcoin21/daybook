@@ -1,3 +1,8 @@
+## v0.8.2 — Remote-Login-Fixes (nach Amber-Mock-Test)
+- `putRow` schrieb den Keyring direkt als Klartext (`daybook5:keyring`) → jetzt `saveKeyring` (remote: NIP-44-Safe, local: scoped/encrypted). Kein Klartext-Keyring mehr im Remote-Modus.
+- Remote-Login verbindet den Signer **vor** dem UI-Start (Keyring-Safe war sonst leer, weil Onboarding vor remoteCtx lief).
+- E2E `e2e/amber-mock.spec.ts` (Mock-Bridge mit echtem nostr-tools): Signer-Login → Onboarding/Kalender → keysafe gesetzt, kein Klartext, nur 1 Identity-Sign; Reload → Unlock → Amber → safe decrypt → Keyring zurück.
+
 ## v0.8.1 — Login-Sheet + Amber-Plugin (P3)
 - Login-Screen: **Amber** (nur wenn `window.DaybookAmber`), **Bunker** (`bunker://` Input, onauth öffnet Tab, URL gemerkt), **Extension** (nur `window.nostr`); Passphrase bleibt Default.
 - Remote-Login nutzt lokale Device-Identity (random `daybook5:remoteDevice`) für v4-DB; Nostr-Identität kommt vom Signer; Reload mit Remote-Kind → Unlock-Screen (kein Auto-Login mit Geräte-Key).
