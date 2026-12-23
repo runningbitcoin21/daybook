@@ -1,3 +1,4 @@
+import { dlog, short } from './debugLog';
 import { nip19, type Event as NostrEvent, type EventTemplate, type Filter } from 'nostr-tools';
 import * as v4 from '@/lib/db';
 import type { Row } from '@/lib/db';
@@ -177,6 +178,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       client.queryFast({ kinds: [1059], '#p': [pub] }, relays, 2000).catch(() => [] as NostrEvent[]),
       client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000).catch(() => [] as NostrEvent[]),
     ]);
+    dlog('wrap', `pull pub=${short(pub)} 1059=${preWraps.length} env=${preOpen.length} seen=${seen.size} keys=${rt.cfg.keyring.all().length}`);
     // Envelopes first (1 decrypt, cal in clear tags); only fall back to 1059 giftwraps (2 decrypts)
     // when no unseen envelope is available -> fresh Amber restore stays at 1 request per calendar.
     const openNew = preOpen.filter((w) => !seen.has(w.id));
@@ -198,8 +200,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         await applyOpened(opened, w.id, w.created_at);
         seen.add(w.id);
         newSeen += 1;
-      } catch {
-        // not ours or malformed — ignore
+        dlog('wrap', `ok kind=${w.kind} cal=${short(opened.payload.cal)} epoch=${opened.payload.epoch} self=${opened.sender === pub} keys=${rt.cfg.keyring.all().length}`);
+      } catch (e) {
+        // not ours or malformed — ignore, but keep the reason for the debug log
+        dlog('wrap', `FAIL kind=${w.kind} id=${short(w.id)} err=${e instanceof Error ? e.message : String(e)}`);
       }
     }
     if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
@@ -648,7 +652,15 @@ export function setSyncPaused(on: boolean): void {
 export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (isSyncPaused()) return Promise.resolve({ migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] });
   if (roundInFlight) return roundInFlight;
-  roundInFlight = doV5Round(opts).finally(() => { roundInFlight = null; });
+  const t0 = Date.now();
+  dlog('round', `start keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
+  roundInFlight = doV5Round(opts)
+    .then((r) => {
+      dlog('round', `done ms=${Date.now() - t0} mig=${r.migrated} push=${r.pushed} pull=${r.pulled} app=${r.applied} wraps=${r.wraps} keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
+      return r;
+    })
+    .catch((e) => { dlog('round', `ERR ms=${Date.now() - t0} ${e instanceof Error ? e.message : String(e)}`); throw e; })
+    .finally(() => { roundInFlight = null; });
   return roundInFlight;
 }
 

@@ -24,7 +24,8 @@ import type { DaybookState } from '@/hooks/useDaybook';
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
-import { DEFAULT_RELAYS, getRelays, setRelays, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
+import { DEFAULT_RELAYS, getRelays, setRelays, storedSignerKind, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
+import { clearDlog, dlogLines } from '@/lib/nostr/debugLog';
 import { pingRelay } from '@/lib/nostr/relay';
 import { isSyncPaused, setSyncPaused } from '@/lib/nostr/syncv5';
 import { isTimeFuzz } from '@/lib/nostr/codec';
@@ -32,7 +33,7 @@ import { addDeviceAddress, getDevicePubkeys, setDevicePubkeys } from '@/lib/nost
 import { publishMyProfile } from '@/lib/nostr/contactNostr';
 import { DonateCard } from '@/components/daybook/DonateCard';
 import { acceptV5Invite, createV5Invite, rebuildSnapshots, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
-import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
+import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -669,6 +670,32 @@ export function SettingsPane({
                     {h.cal.slice(0, 6)}: {h.error ? `Fehler ${h.error}` : `${h.local ?? '?'}/${h.snap ?? '?'} · miss ${h.missing ?? 0} · stale ${h.stale ?? 0} · +${h.fresh} · locked ${h.locked}${h.peer && h.peer.length ? ' · peer ' + h.peer.map((p) => p.count + (p.diff ? '≠' : '✓')).join(',') : ''}`}
                   </div>
                 ))}
+                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 p-1 text-[9px] leading-tight">{dlogLines(40).join('\n') || 'log leer'}</pre>
+                <div className="flex flex-wrap gap-1">
+                <Button
+                  variant="ghost" size="sm" className="h-7 px-1.5 text-[10px]"
+                  onClick={() => {
+                    let signLog: string[] = [];
+                    try { signLog = (JSON.parse(localStorage.getItem('daybook5:signLog') ?? '[]') as { m: string; t: number }[]).map((e, i, a) => `${e.m}+${((e.t - a[0].t) / 1000).toFixed(1)}s`); } catch { /* ignore */ }
+                    const pub = localStorage.getItem('daybook5:activePub') ?? '';
+                    const head = [
+                      `daybook debug ${new Date().toISOString()}`,
+                      `build=${window.__daybookBuild} v5=${isV5Enabled()}/${isV5Active()} signer=${storedSignerKind()} pub=${pub.slice(0, 8)} keysafe=${!!localStorage.getItem('daybook5:keysafe:' + pub)} lang=${localStorage.getItem('daybook4:lang') ?? 'default'}`,
+                      `status=${daybook.status || '—'} relays=${getRelays().join(',')}`,
+                      `signerlog: ${signLog.slice(-12).join(' · ') || '—'}`,
+                      '--- diag ---',
+                    ].join('\n');
+                    const diagTxt = `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}\n` + (v5Diag.calHealth ?? []).map((h) => `${h.cal.slice(0, 6)} local ${h.local} snap ${h.snap} missing ${h.missing} stale ${h.stale} fresh ${h.fresh} locked ${h.locked} peer ${(h.peer ?? []).map((p) => p.count + (p.diff ? '!' : '')).join(',')} ${h.error ?? ''}`).join('\n');
+                    const txt = `${head}\n${diagTxt}\n--- log ---\n${dlogLines(150).join('\n')}`;
+                    void navigator.clipboard?.writeText(txt);
+                    toast({ title: 'Debug-Log kopiert' });
+                  }}
+                >
+                  <Copy className="size-3" aria-hidden="true" /> Debug-Log kopieren
+                </Button>
+                <Button variant="ghost" size="sm" className="h-7 px-1.5 text-[10px]" onClick={() => { clearDlog(); toast({ title: 'Log geleert' }); }}>
+                  Log leeren
+                </Button>
                 <Button
                   variant="ghost" size="sm" className="h-7 px-1.5 text-[10px]"
                   onClick={() => {
@@ -679,6 +706,7 @@ export function SettingsPane({
                 >
                   <Copy className="size-3" aria-hidden="true" /> Diagnose kopieren
                 </Button>
+                </div>
               </div>
             ) : null}
             </div>

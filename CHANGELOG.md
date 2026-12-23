@@ -1,3 +1,7 @@
+## v0.10.3 — Copy-Paste-Debug-Log
+- `debugLog.ts` (Ring 300, `daybook5:debug`): round start/done (ms, mig/push/pull/app/wraps/keys), wrap pull (1059/env counts, per-wrap ok/FAIL mit Fehlertext), keysafe load/save/FAIL, login (kind/pub/keys), Amber-Intent Name+ms/FAIL.
+- Settings → Erweitert & Diagnose: **Debug-Log kopieren** (Header build/v5/signer/pub/keysafe/lang/status/relays/signerlog + Diag + letzte 150 Zeilen), **Log leeren**, Live-`<pre>` der letzten 40 Zeilen.
+
 ## v0.10.2 — Restore: Envelopes vor 1059
 - Wrap-Pull verarbeitet **30310-Envelopes zuerst** und lässt 1059-Giftwraps nur als Fallback, wenn kein neues Envelope da ist → frische Installation macht **1 Decrypt/Kalender** statt 1059(2)+Envelope(1) = 3 (Throttle-Falle); Alt-1059 kommen erst in Folgerunden dran.
 - Hintergrund: Relay hat pro Kalender genau 1 self-Envelope (`cal`-Tag im Klartext) — Probe bestätigt.

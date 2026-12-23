@@ -208,12 +208,14 @@ export function installAmberBridge(): void {
   // are fast; 700 ms spacing is invisible for one edit and keeps multi-request flows under the limit.
   let chain: Promise<unknown> = Promise.resolve();
   let lastAt = 0;
-  const paced = <T>(fn: () => Promise<T>): Promise<T> => {
+  const paced = <T>(fn: () => Promise<T>, label = 'amber'): Promise<T> => {
     const run = async () => {
       const wait = Math.max(0, 700 - (Date.now() - lastAt));
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       lastAt = Date.now();
-      return fn();
+      const t0 = Date.now();
+      try { const r = await fn(); log(`${label}+${Date.now() - t0}ms`); return r; }
+      catch (e) { log(`${label} FAIL ${e instanceof Error ? e.message : String(e)}`); throw e; }
     };
     const p = chain.then(run, run);
     chain = p.catch(() => undefined);
@@ -235,17 +237,14 @@ export function installAmberBridge(): void {
       return raw;
     },
     async signEvent(eventJson: string, currentUser?: string) {
-      log('sign_event');
-      return paced(async () => str(await p.signEvent({ event: eventJson, currentUser: currentUser ?? '' })));
+      return paced(async () => str(await p.signEvent({ event: eventJson, currentUser: currentUser ?? '' })), 'sign_event');
     },
     async nip44Encrypt(pubkey: string, plaintext: string, currentUser?: string) {
-      log('nip44_encrypt');
-      return paced(async () => str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })));
+      return paced(async () => str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })), 'nip44_encrypt');
     },
     async nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string) {
       void pubkey;
-      log('nip44_decrypt');
-      return paced(async () => str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })));
+      return paced(async () => str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })), 'nip44_decrypt');
     },
   };
 }

@@ -2,6 +2,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import { exportMaster, type Identity } from '@/lib/crypto';
 import {updateV5Relays, configureV5, isV5Enabled, setV5Enabled} from './v5db';
 import { CalendarKeyring, bytesToB64url, calendarKeyBytes, type SharePayload } from './sharing';
+import { dlog, short } from './debugLog';
 import { BunkerNostrSigner, deriveLegacyNostrKeyFromIdentity, type NostrSigner } from './signer';
 
 export const RELAY_KEY = 'daybook5:relays';
@@ -35,7 +36,9 @@ async function flushKeysafe(): Promise<void> {
     const ct = await remoteCtx.signer.nip44Encrypt(remoteCtx.pub, json);
     localStorage.setItem(keysafeKey(remoteCtx.pub), JSON.stringify({ enc: 'nip44', v: 1, ct }));
     lastKeysafe = json;
-  } catch {
+    dlog('keysafe', `saved bytes=${ct.length}`);
+  } catch (e) {
+    dlog('keysafe', `save FAIL ${e instanceof Error ? e.message : String(e)}`);
     // signer throttled/offline: retry once after a pause with the same JSON
     if (!pendingKeysafe) pendingKeysafe = json;
     setTimeout(() => { if (!keysafeBusy) { void flushKeysafe(); } }, 2000);
@@ -129,10 +132,18 @@ export async function loadKeyringSecure(): Promise<CalendarKeyring> {
       if (rawSafe) {
         const box = JSON.parse(rawSafe) as { enc?: string; ct?: string };
         if (box.enc === 'nip44' && box.ct) {
-          const plain = await remoteCtx.signer.nip44Decrypt(remoteCtx.pub, box.ct);
-          return parseKeyringList(plain);
+          try {
+            const plain = await remoteCtx.signer.nip44Decrypt(remoteCtx.pub, box.ct);
+            const kr = parseKeyringList(plain);
+            dlog('keysafe', `load ok keys=${kr.all().length}`);
+            return kr;
+          } catch (e) {
+            dlog('keysafe', `load FAIL ${e instanceof Error ? e.message : String(e)}`);
+            return new CalendarKeyring();
+          }
         }
       }
+      dlog('keysafe', 'none -> empty keyring');
       return new CalendarKeyring();
     }
     const pk = activePub();
@@ -252,6 +263,7 @@ export async function bootstrapV5Remote(signer: NostrSigner, kind: SignerKind): 
   const keyring = await loadKeyringSecure();
   const relays = getRelays();
   const npub = nip19.npubEncode(pubkey);
+  dlog('login', `remote kind=${kind} pub=${short(pubkey)} keys=${keyring.all().length} relays=${relays.length}`);
   const masterKey = { key: '', epoch: 0 };
   const enabled = isV5Enabled();
   if (enabled) {

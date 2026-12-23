@@ -796,6 +796,10 @@ const en: Record<string, string> = {
   "Amber nicht gefunden": "Amber not found",
   "vom Nutzer abgelehnt": "rejected by user",
   "Signer nicht erreichbar — Entwurf gespeichert, wird nachgereicht.": "Signer unreachable — draft saved and will be sent later.",
+  "Debug-Log kopieren": "Copy debug log",
+  "Debug-Log kopiert": "Debug log copied",
+  "Log leeren": "Clear log",
+  "Log geleert": "Log cleared",
 };
 
 export default en;
