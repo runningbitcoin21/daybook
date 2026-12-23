@@ -1,4 +1,8 @@
 ## v0.7.0 — Sync v6 (C+A): Snapshot-Index + Kalender-Manifest + Ack
+
+> 0.6.1–0.6.15 / 0.7.1 waren interne Iterationen; Nutzer-Versionen: 0.6.0 → 0.7.0.
+
+- Chunks adressieren `snap:<cal>:<ts>:<i>` (writer-atomic, kein Header/Chunk-Ping-Pong), Tick 3 s sichtbar.
 - `rev` (logische Revision) in jedem Item; LWW nur über rev (Tombstone rev+1), `created_at` bleibt Fuzz.
 - Snapshot-Index pro Kalender: Header `30311 d=snap:<cal>` + Chunks `30312 d=snap:<cal>:<i>` `[[d,rev],…]`; Runde = Header/Chunks → Diff (`missing/stale`) → `REQ #d` in 80ern; Walk nur Fallback.
 - Kalender-Manifest `30310 d=cal:<cal>` `{epoch,key,alts,role,name,keyhash,members}` pull-basiert (Wraps bleiben Fallback).

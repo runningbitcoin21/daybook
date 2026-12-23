@@ -222,7 +222,7 @@ export function useDaybookState(identity: Identity | null) {
       void repairOrphans().catch(() => undefined).then(() => tick());
     }, 0);
     const stopWatch = sync.watch(() => void tick());
-    const timer = window.setInterval(() => void tick(), 10_000);
+    const timer = window.setInterval(() => void tick(), document.visibilityState === 'visible' ? 3_000 : 15_000);
     const onVis = () => document.visibilityState === 'visible' && void tick();
     document.addEventListener('visibilitychange', onVis);
     return () => {

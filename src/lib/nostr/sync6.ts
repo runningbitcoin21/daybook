@@ -91,7 +91,7 @@ export async function buildSnapshot(ctx: Ctx, cal: string, pub: string, tsOverri
     events.push(await ctx.signer.signEvent({
       kind: KINDS.snapChunk,
       created_at: header.ts,
-      tags: [['d', `snap:${cal}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
+      tags: [['d', `snap:${cal}:${header.ts}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
       content: encryptWithKey(k.key, json),
     }));
   }
@@ -118,7 +118,7 @@ export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): Snap
     const entries: Entry[] = [];
     let ok = true;
     for (let i = 0; i < body.chunks.length; i += 1) {
-      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && t[1] === `snap:${cal}:${i}`))
+      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && t[1] === `snap:${cal}:${body.ts}:${i}`))
         .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0];
       if (!ce) { ok = false; break; }
       const plain = dec(ctx, cal, ce.content);
@@ -145,7 +145,7 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
     const data = parseSnapshot(ctx, cal, [newest]);
     return data ? { data, hash: stateHash(data.entries) } : null;
   }
-  const dlist = body.chunks.map((_, i) => `snap:${cal}:${i}`);
+  const dlist = body.chunks.map((_, i) => `snap:${cal}:${body.ts}:${i}`);
   const chunks = await client.query({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays).catch(() => [] as NostrEvent[]);
   const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
   if (!data) return null;

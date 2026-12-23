@@ -45,3 +45,5 @@ Total ~2.2 d. Fallback toggle `daybook5:snap=0` keeps walk.
 - `sync6.ts`: build/parse/fetch snapshot, publish-if-hash-changed, manifest pull/publish, ack publish/pull.
 - round: manifest pull (1a4) → per cal snapshot diff (`meta.local/snap/missing/stale`) + stale re-put → fallback walk → snapshot publish → manifest → ack → peer diff.
 - UI diag line: `a7afd5: 1271/1271 · miss 0 · stale 0 · +0 · locked 0 · peer 1270≠`.
+
+- v0.7.0 final: chunk addr `snap:<cal>:<ts>:<i>` (fixes multi-writer header/chunk mismatch → walk every round = 1 min latency); visible tick 10 s → 3 s.
