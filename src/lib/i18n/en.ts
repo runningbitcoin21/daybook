@@ -782,6 +782,20 @@ const en: Record<string, string> = {
   "npub1… (anderes Gerät)": "npub1… (other device)",
   "Gerät hinzugefügt": "Device added",
   "Keys werden beim nächsten Sync verschickt": "Keys will be sent on next sync",
+  "Oder mit Signer anmelden (Schlüssel bleibt in der App):": "Or sign in with a signer (key stays in its app):",
+  "Mit Amber anmelden": "Sign in with Amber",
+  "Bunker (Remote-Signer)": "Bunker (remote signer)",
+  "Per QR anmelden (nostrconnect)": "Sign in via QR (nostrconnect)",
+  "nostrconnect-Link kopieren": "Copy nostrconnect link",
+  "Mit Bunker/nsec.app scannen oder Link einfügen …": "Scan with bunker/nsec.app or paste the link …",
+  "Verbinden": "Connect",
+  "Browser-Extension (NIP-07)": "Browser extension (NIP-07)",
+  "Bunker-Link beginnt mit bunker://": "Bunker link starts with bunker://",
+  "Keine Nostr-Extension gefunden.": "No Nostr extension found.",
+  "Amber hat nicht geantwortet — nochmal versuchen.": "Amber did not respond — try again.",
+  "Amber nicht gefunden": "Amber not found",
+  "vom Nutzer abgelehnt": "rejected by user",
+  "Signer nicht erreichbar — Entwurf gespeichert, wird nachgereicht.": "Signer unreachable — draft saved and will be sent later.",
 };
 
 export default en;

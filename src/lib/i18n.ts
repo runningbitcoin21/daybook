@@ -21,7 +21,7 @@ function initialLang(): Lang {
   } catch {
     /* egal */
   }
-  return 'de';
+  return 'en';
 }
 
 let current: Lang = initialLang();
@@ -157,6 +157,7 @@ const PATTERNS_EN: [RegExp, (...m: string[]) => string][] = [
   [/^v5: „(.+)“ wiederhergestellt$/, (_, n) => `“${n}” restored`],
   [/^v5: (\d+) Einträge mit neuem Key re-signiert$/, (_, n) => `${n} entries re-signed with new key`],
   [/^v5: (\d+) Einträge dem richtigen Kalender zugeordnet$/, (_, n) => `${n} entries moved back to their calendar`],
+  [/^Signer: (\w+) …$/, (_, k) => `Signer: ${k} …`],
 ];
 
 /** Einen UI-Text übersetzen (bereits interpolierte Strings). */

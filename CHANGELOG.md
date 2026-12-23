@@ -1,3 +1,7 @@
+## v0.9.3 — Default-Sprache Englisch (inkl. Startbildschirm)
+- Ohne gespeicherte Spracheinstellung startet die App auf EN (Unlock + Onboarding + UI via domI18n); gespeichertes `de` bleibt `de`.
+- Neue Login-Signer-Strings (Amber/Bunker/QR/Extension/PendingSign) im EN-Dictionary + Pattern `Signer: x …`.
+
 ## v0.9.2 — Amber-Result-Callback (Capacitor 8) + npub-Normalisierung
 - `AmberPlugin`: moderner `@ActivityCallback`-Weg (`onPubkey/onSign/onEncrypt/onDecrypt` + `ActivityResult`) statt deprecated `handleOnActivityResult` → Result kommt nach Amber-Approval sicher zurück; getPublicKey akzeptiert auch npub (decodiert zu hex); 180-s-Timeout mit Fehlermeldung.
 - Fix für „Amber approved, dann hängt Bitte warten".

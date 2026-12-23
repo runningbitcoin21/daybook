@@ -23,7 +23,7 @@ test('amber mock login: safe keyring, agent snapshots, reload', async ({ page })
     } } };
   });
   await page.goto('/');
-  await page.getByRole('button', { name: /Mit Amber anmelden/ }).click();
+  await page.getByRole('button', { name: /Mit Amber anmelden|Sign in with Amber/ }).click();
   const dialog = page.locator('[role=dialog]');
   await expect(dialog).toBeVisible({ timeout: 20_000 });
   await dialog.getByRole('button', { name: /Next|Weiter/ }).click();
@@ -58,8 +58,8 @@ test('amber mock login: safe keyring, agent snapshots, reload', async ({ page })
 
   // Reload -> remote mode shows unlock (no device auto-login); Amber restores keyring via safe
   await page.reload();
-  await expect(page.getByRole('button', { name: /Mit Amber anmelden/ })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('button', { name: /Mit Amber anmelden/ }).click();
+  await expect(page.getByRole('button', { name: /Mit Amber anmelden|Sign in with Amber/ })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: /Mit Amber anmelden|Sign in with Amber/ }).click();
   await page.waitForTimeout(1500);
   console.log('RELOAD_BODY', (await page.locator('body').innerText()).slice(0, 300).replace(/\n/g, ' | '));
   console.log('RELOAD_CALLS', JSON.stringify(await page.evaluate(() => (window as unknown as { __amberCalls: string[] }).__amberCalls)));
@@ -82,7 +82,13 @@ test('bunker QR (nostrconnect) renders in login sheet', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('daybook4:lang', 'en'));
   await page.goto('/');
   await page.getByRole('button', { name: /Bunker/ }).click();
-  await page.getByRole('button', { name: /Per QR anmelden/ }).click();
+  await page.getByRole('button', { name: /Per QR anmelden|Sign in via QR/ }).click();
   await expect(page.locator('img[alt="QR"]')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(/nostrconnect:\/\//)).toBeVisible();
+});
+
+test('fresh start screen defaults to English', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('One passphrase protects all data')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Unlock' })).toBeVisible();
 });
