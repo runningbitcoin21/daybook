@@ -1,3 +1,6 @@
+## v0.7.4.2 — Live-Notify
+- Leichter Live-REQ pro Relay (`#c` Keyring-Kalender, 30300–306/310–313): neues Event → Round in 50 ms (Debounce 400 ms); Tick sichtbar 2,5 s.
+
 ## v0.7.4.1 — Hotfix numbering + speed + calendar tombstone
 - Hotfixes: 0.7.4.1, 0.7.4.2 … (4th digit); minor 0.8.0 for features.
 - Round: snap headers 1 REQ für alle Cals, Ack-Pull max 20 s, `since` nur bei neuem Snapshot.

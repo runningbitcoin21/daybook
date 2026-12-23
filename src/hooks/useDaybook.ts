@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
 import { isV5Active, isV5Enabled } from '@/lib/nostr/v5db';
-import { describeV5Round, isSyncPaused, markDeletedCalendar, scheduleV5Round, v5Round } from '@/lib/nostr/syncv5';
+import { describeV5Round, isSyncPaused, markDeletedCalendar, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
@@ -222,7 +222,8 @@ export function useDaybookState(identity: Identity | null) {
       void repairOrphans().catch(() => undefined).then(() => tick());
     }, 0);
     const stopWatch = sync.watch(() => void tick());
-    const timer = window.setInterval(() => void tick(), document.visibilityState === 'visible' ? 3_000 : 15_000);
+    const stopLive = startLiveSync();
+    const timer = window.setInterval(() => void tick(), document.visibilityState === 'visible' ? 2_500 : 15_000);
     const onVis = () => document.visibilityState === 'visible' && void tick();
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -231,6 +232,7 @@ export function useDaybookState(identity: Identity | null) {
       window.clearInterval(localTimer);
       window.clearTimeout(kick);
       window.clearInterval(timer);
+      stopLive();
       stopWatch();
       document.removeEventListener('visibilitychange', onVis);
     };

@@ -814,6 +814,56 @@ export async function v5Members(): Promise<string[]> {
   return (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
 }
 
+
+/** Push-ish: keep a light REQ open; any new event for our calendars triggers a round (~1s). */
+export function startLiveSync(): () => void {
+  if (typeof WebSocket === 'undefined') return () => undefined;
+  let stopped = false;
+  const socks: WebSocket[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const kick = () => {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; if (!stopped) scheduleV5Round({}, 50); }, 400);
+  };
+  const open = (url: string) => {
+    if (stopped) return;
+    let ws: WebSocket;
+    try { ws = new WebSocket(url); } catch { return; }
+    socks.push(ws);
+    ws.onopen = () => {
+      const rt = getV5Runtime();
+      const relays = rt?.cfg.relays ?? [];
+      if (!rt || !relays.includes(url)) return;
+      const cals = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
+      if (cals.length === 0) return;
+      ws.send(JSON.stringify(['REQ', 'daybook-live', {
+        kinds: [KINDS.calendar, KINDS.event, KINDS.task, KINDS.note, KINDS.habit, KINDS.habitLog, KINDS.goal, KINDS.calManifest, KINDS.snap, KINDS.ack],
+        '#c': cals,
+      }]));
+    };
+    ws.onmessage = (msg) => {
+      try {
+        const m = JSON.parse(String(msg.data)) as unknown[];
+        if (m[0] === 'EVENT') kick();
+      } catch { /* ignore */ }
+    };
+    ws.onclose = () => {
+      if (stopped) return;
+      const i = socks.indexOf(ws);
+      if (i >= 0) socks.splice(i, 1);
+      setTimeout(() => open(url), 5000);
+    };
+  };
+  const rt = getV5Runtime();
+  for (const url of rt?.cfg.relays ?? []) open(url);
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    for (const ws of socks.splice(0)) { try { ws.close(); } catch { /* ignore */ } }
+  };
+}
+
 export function describeV5Round(r: V5RoundResult): string {
   const bits: string[] = [];
   if (r.migrated) bits.push(`${r.migrated} importiert`);
