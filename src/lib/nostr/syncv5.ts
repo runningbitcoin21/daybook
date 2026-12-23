@@ -237,12 +237,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 1a2) periodic reconciliation: every 60 s full-pull all key calendars (redundant safety net)
   {
     const lastFull = (await rt.store.getMeta<number>(lastFullKey(pub))) ?? 0;
-    const nowMs = opts.now ?? Date.now();
-    if (nowMs - lastFull > FULL_RECONCILE_MS) {
+    const nowMsVal = nowMs();
+    if (!lastFull) {
+      await rt.store.setMeta(lastFullKey(pub), nowMsVal); // first run: snapshot path is enough, no full storm
+    } else if (nowMsVal - lastFull > FULL_RECONCILE_MS) {
       const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
       for (const k of rt.cfg.keyring.all()) bf.add(k.cal);
       await rt.store.setMeta(backfillKey(pub), [...bf]);
-      await rt.store.setMeta(lastFullKey(pub), nowMs);
+      await rt.store.setMeta(lastFullKey(pub), nowMsVal);
     }
   }
 
@@ -465,7 +467,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       let meta: Partial<CalHealth> = {};
       try {
         const full = backfill.has(cal);
-        const snap = full ? null : await fetchSnapshot(sctx, pub, cal, client, relays).catch(() => null);
+        const snap = await fetchSnapshot(sctx, pub, cal, client, relays).catch(() => null);
         if (snap) {
           // v6 snapshot path: index [d,rev] -> missing/older by #d, stale -> re-put, recent since fast-path
           const localRows = await rt.store.list(undefined, cal);
