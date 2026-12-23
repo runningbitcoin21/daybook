@@ -430,6 +430,29 @@ describe('v5 sync round (mini relay)', () => {
     }
   });
 
+  it('perf: 7 cals / 2200 items — warm round + edit round', async () => {
+    const dist = [1301, 353, 140, 104, 94, 6, 2];
+    const rows: Row[] = [];
+    dist.forEach((n, ci) => {
+      rows.push({ kind: 'calendars', id: `p${ci}`, ref: '', updatedAt: clock, data: { name: `P${ci}`, color: '#fff' } });
+      for (let i = 0; i < n; i += 1) rows.push({ kind: 'tasks', id: `p${ci}t${i}`, ref: `p${ci}`, updatedAt: clock - 20_000_000 + i, data: { title: `T${i}`, calendarId: `p${ci}`, done: true } });
+    });
+    const cA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 1500 });
+    clients.push(cA);
+    await v5Round({ legacyRows: rows, client: cA, now: clock });
+    await v5Round({ legacyRows: [], client: cA, now: clock + 1000 });
+    const t1 = Date.now();
+    await v5Round({ legacyRows: [], client: cA, now: clock + 2000 });
+    const warm = Date.now() - t1;
+    await v5db.putRow({ kind: 'tasks', id: 'p0t0', ref: 'p0', updatedAt: clock + 5000, data: { title: 'edit', calendarId: 'p0', done: false } });
+    const t2 = Date.now();
+    await v5Round({ legacyRows: [], client: cA, now: clock + 6000 });
+    const edit = Date.now() - t2;
+    console.log('PERF7 warm', warm, 'ms; edit', edit, 'ms');
+    expect(warm).toBeLessThan(4000);
+    expect(edit).toBeLessThan(4000);
+  }, 40_000);
+
   it('scale: 12 devices x 200 items converge; measure round ms', async () => {
     const many: Row[] = [
       legacy[0]!,

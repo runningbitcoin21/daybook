@@ -1,3 +1,9 @@
+## v0.10.8 — Perf-Test + Snapshot-Cache/RAM + parallel Publish
+- Neuer **Perf-Test** (`syncv5.test.ts`): 7 Cals / 2200 Items (1301/353/140/104/94/6/2) auf Mini-Relay → **warm round 0,7 s, Edit-Runde 0,77 s** (vorher im selben Setup 6–7 s mit Pull-Overlap).
+- `fetchSnapshot`: **RAM-Cache** (cacheId) vor IndexedDB-JSON-Parse → p0-1301-Cache-Hit spart ~0,3–0,5 s/Runde.
+- Snapshot-Publish: Header+Chunks **parallel** (`Promise.all`, ein 600-ms-Fenster statt N sequenziell) und `sent` zählt Events mit mind. 1 Relay-OK.
+- Fix: Outbox-Deadletter nutzt `nowMs` (Test-Clock) statt Wanduhr.
+
 ## v0.10.7 — Runde weiter runter (Header/Wrap since, Ack-Hash-Reuse)
 - Snapshot-Header-Pull mit per-cal `since` (`v6:headSince:<pub>`) → unveränderte Cals werden nicht mehr jede Runde neu geladen.
 - 1059-Wrap-Pull mit Cursor (`v5:wrapSince:<pub>`, since−120 s; erste Runde voll) → kein 79-Wrap-Requery pro Tick.

@@ -148,6 +148,8 @@ export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): Snap
 export interface SnapshotFetch { headerEv: NostrEvent; chunkEvs: NostrEvent[]; hash: string }
 
 /** Fetch header, then only the chunks we don't have cached (cached in meta by chunk address+hash). */
+const snapMem = new Map<string, { id: string; entries: Entry[]; hash: string }>();
+
 export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[], preloaded?: NostrEvent): Promise<{ data: SnapData; hash: string; cached: boolean } | null> {
   const h = preloaded ? [preloaded] : await client.query({ kinds: [KINDS.snap], '#d': [`snap:${cal}`], limit: 5 }, relays).catch(() => [] as NostrEvent[]);
   if (h.length === 0) return null;
@@ -155,20 +157,27 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
   const body = dec(ctx, cal, newest.content) as unknown as SnapHeader | null;
   if (!body || !Array.isArray(body.chunks)) return null;
   const cacheKey = `v6:snapCache:${pub}`;
-  const cache = (await ctx.store.getMeta<Record<string, { ts: number; id?: string; entries: Entry[]; hash: string }>>(cacheKey)) ?? {};
-  const hit = cache[cal];
+  const memKey = `${pub}:${cal}`;
   if (body.count === 0) {
     const data = parseSnapshot(ctx, cal, [newest]);
     return data ? { data, hash: stateHash(data.entries), cached: false } : null;
   }
   const wp = newest.pubkey.slice(0, 8);
   const cacheId = `${body.ts}:${wp}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`;
-  if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) return { data: { header: body, entries: hit.entries }, hash: hit.hash, cached: true };
+  const memHit = snapMem.get(memKey);
+  if (memHit && memHit.id === cacheId) return { data: { header: body, entries: memHit.entries }, hash: memHit.hash, cached: true };
+  const cache = (await ctx.store.getMeta<Record<string, { ts: number; id?: string; entries: Entry[]; hash: string }>>(cacheKey)) ?? {};
+  const hit = cache[cal];
+  if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) {
+    snapMem.set(memKey, { id: cacheId, entries: hit.entries, hash: hit.hash });
+    return { data: { header: body, entries: hit.entries }, hash: hit.hash, cached: true };
+  }
   const dlist = body.chunks.flatMap((_, i) => [`snap:${cal}:${body.ts}:${wp}:${i}`, `snap:${cal}:${body.ts}:${i}`, `snap:${cal}:${i}`]);
   const chunks = await client.queryFast({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays, 2500).catch(() => [] as NostrEvent[]);
   const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
   if (!data) return null;
   const hash = stateHash(data.entries);
+  snapMem.set(memKey, { id: cacheId, entries: data.entries, hash });
   cache[cal] = { ts: body.ts, id: cacheId, entries: data.entries, hash };
   await ctx.store.setMeta(cacheKey, cache);
   return { data, hash, cached: false };
@@ -188,10 +197,9 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   const built = await buildSnapshot(ctx, cal, pub, tsNow);
   if (!built) return null;
   let sent = 0;
-  for (const ev of built.events) {
-    const [rep] = await client.publishFast(ev, relays).catch(() => [{ ok: false }]);
-    if (rep && rep.ok) sent += 1;
-  }
+  // publish header+chunks in parallel (one 600 ms relay window instead of N sequential)
+  const pubs = await Promise.all(built.events.map((ev) => client.publishFast(ev, relays).catch(() => [])));
+  for (const reps of pubs) if (reps.some((r) => r.ok)) sent += 1;
   if (sent > 0) {
     prev[cal] = hash;
     await ctx.store.setMeta(key, prev);
