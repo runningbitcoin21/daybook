@@ -7,6 +7,23 @@ import { deriveLegacyNostrKeyFromIdentity, type NostrSigner } from './signer';
 export const RELAY_KEY = 'daybook5:relays';
 export const KEYRING_KEY = 'daybook5:keyring';
 export const NPUB_KEY = 'daybook5:npub';
+export const ACTIVE_PUB_KEY = 'daybook5:activePub';
+export const SIGNER_KIND_KEY = 'daybook5:signerKind';
+export type SignerKind = 'local' | 'amber' | 'bunker' | 'nip07';
+export const keysafeKey = (pub: string) => `daybook5:keysafe:${pub}`;
+const keyringKey = (pub?: string) => (pub ? `${KEYRING_KEY}:${pub}` : KEYRING_KEY);
+let remoteCtx: { signer: NostrSigner; pub: string } | null = null;
+function activePub(): string { try { return localStorage.getItem(ACTIVE_PUB_KEY) ?? ''; } catch { return ''; } }
+function setActivePub(pub: string): void { try { if (pub) localStorage.setItem(ACTIVE_PUB_KEY, pub); } catch { /* ignore */ } }
+
+async function saveKeysafe(json: string): Promise<void> {
+  if (!remoteCtx) return;
+  try {
+    const ct = await remoteCtx.signer.nip44Encrypt(remoteCtx.pub, json);
+    localStorage.setItem(keysafeKey(remoteCtx.pub), JSON.stringify({ enc: 'nip44', v: 1, ct }));
+  } catch { /* signer offline -> retried on next save */ }
+}
+
 
 /** Public fallback relays; the family relay can be added above/below them. */
 export const DEFAULT_RELAYS = ['wss://relay.primal.net'];
@@ -82,7 +99,24 @@ export async function initKeyringAtRest(identity: Identity): Promise<void> {
 /** Async load: decrypts encrypted keyring, migrates legacy plaintext to encrypted. */
 export async function loadKeyringSecure(): Promise<CalendarKeyring> {
   try {
-    const raw = localStorage.getItem(KEYRING_KEY);
+    if (remoteCtx && !keyCrypt) {
+      const rawSafe = localStorage.getItem(keysafeKey(remoteCtx.pub));
+      if (rawSafe) {
+        const box = JSON.parse(rawSafe) as { enc?: string; ct?: string };
+        if (box.enc === 'nip44' && box.ct) {
+          const plain = await remoteCtx.signer.nip44Decrypt(remoteCtx.pub, box.ct);
+          return parseKeyringList(plain);
+        }
+      }
+      return new CalendarKeyring();
+    }
+    const pk = activePub();
+    let raw = pk ? localStorage.getItem(keyringKey(pk)) : localStorage.getItem(KEYRING_KEY);
+    if (!raw && pk) {
+      // migrate legacy unscoped keyring to the active pub
+      const legacy = localStorage.getItem(KEYRING_KEY);
+      if (legacy) { try { localStorage.setItem(keyringKey(pk), legacy); localStorage.removeItem(KEYRING_KEY); } catch { /* ignore */ } raw = legacy; }
+    }
     if (!raw) return new CalendarKeyring();
     if (raw.startsWith('{') && keyCrypt) {
       const box = JSON.parse(raw) as { enc?: number; iv?: string; ct?: string };
@@ -101,7 +135,8 @@ export async function loadKeyringSecure(): Promise<CalendarKeyring> {
 export function loadKeyring(): CalendarKeyring {
   const kr = new CalendarKeyring();
   try {
-    const raw = localStorage.getItem(KEYRING_KEY);
+    const pk = activePub();
+    const raw = localStorage.getItem(keyringKey(pk || undefined)) ?? localStorage.getItem(KEYRING_KEY);
     if (!raw) return kr;
     const list = JSON.parse(raw) as unknown;
     if (!Array.isArray(list)) return kr;
@@ -118,16 +153,18 @@ export function loadKeyring(): CalendarKeyring {
 
 export function saveKeyring(kr: CalendarKeyring): void {
   const json = JSON.stringify(kr.all());
+  if (remoteCtx) { void saveKeysafe(json); return; }
+  const storeKey = keyringKey(activePub() || undefined);
   if (!keyCrypt) {
-    try { localStorage.setItem(KEYRING_KEY, json); } catch { /* ignore */ }
+    try { localStorage.setItem(storeKey, json); } catch { /* ignore */ }
     return;
   }
-  const key = keyCrypt;
+  const cryptoKey = keyCrypt;
   void (async () => {
     try {
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(json)));
-      localStorage.setItem(KEYRING_KEY, JSON.stringify({ enc: 1, v: 1, iv: b64(iv), ct: b64(ct) }));
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, enc.encode(json)));
+      localStorage.setItem(storeKey, JSON.stringify({ enc: 1, v: 1, iv: b64(iv), ct: b64(ct) }));
     } catch { /* ignore */ }
   })();
 }
@@ -157,6 +194,9 @@ export interface V5Session {
 export async function bootstrapV5(identity: Identity, opts: { force?: boolean } = {}): Promise<V5Session> {
   const signer = await deriveLegacyNostrKeyFromIdentity(identity);
   const pubkey = await signer.getPublicKey();
+  remoteCtx = null;
+  setActivePub(pubkey);
+  try { localStorage.setItem(SIGNER_KIND_KEY, 'local'); } catch { /* ignore */ }
   const masterKey = await deriveMasterKey(identity);
   await initKeyringAtRest(identity);
   const keyring = await loadKeyringSecure();
@@ -175,9 +215,70 @@ export async function bootstrapV5(identity: Identity, opts: { force?: boolean } 
 }
 
 /** Drop the in-memory signer/keyring (lock / logout). Flag stays for next login. */
+/** Remote signer login (Amber NIP-55 / Bunker NIP-46 / NIP-07): uses the signer's pubkey,
+ *  NIP-44-self keyring safe, no passphrase. Items are signed by the remote signer;
+ *  snapshots/aks use the local per-calendar agent key (1 remote sign per edit). */
+export async function bootstrapV5Remote(signer: NostrSigner, kind: SignerKind): Promise<V5Session> {
+  const pubkey = await signer.getPublicKey();
+  remoteCtx = { signer, pub: pubkey };
+  keyCrypt = null;
+  setActivePub(pubkey);
+  try { localStorage.setItem(SIGNER_KIND_KEY, kind); } catch { /* ignore */ }
+  const keyring = await loadKeyringSecure();
+  const relays = getRelays();
+  const npub = nip19.npubEncode(pubkey);
+  const masterKey = { key: '', epoch: 0 };
+  const enabled = isV5Enabled();
+  if (enabled) {
+    setV5Enabled(true);
+    configureV5({ signer, keyring, masterKey: null, relays });
+    try { localStorage.setItem(NPUB_KEY, npub); } catch { /* ignore */ }
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('daybook5:ready'));
+  }
+  return { signer, pubkey, npub, masterKey, keyring, relays, enabled };
+}
+
+export async function loginWithAmber(): Promise<V5Session> {
+  const bridge = (window as unknown as { DaybookAmber?: import('./signer').Nip55Bridge }).DaybookAmber;
+  if (!bridge) throw new Error('Amber nicht gefunden');
+  const { AmberSigner } = await import('./signer');
+  const pub = await new AmberSigner(bridge).getPublicKey();
+  return bootstrapV5Remote(new AmberSigner(bridge, pub), 'amber');
+}
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const unhex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+
+export async function loginWithBunker(bunkerUrl: string, onAuth?: (url: string) => void): Promise<{ session: V5Session; close: () => void }> {
+  const { connectBunker } = await import('./signer');
+  const { generateSecretKey } = await import('nostr-tools');
+  const url = bunkerUrl.trim();
+  let clientSecretKey: Uint8Array | undefined;
+  try {
+    const raw = localStorage.getItem('daybook5:bunkerSession');
+    if (raw) {
+      const s = JSON.parse(raw) as { sk?: string; url?: string };
+      if (s.url === url && s.sk && /^[0-9a-f]{64}$/i.test(s.sk)) clientSecretKey = unhex(s.sk);
+    }
+  } catch { /* ignore */ }
+  if (!clientSecretKey) clientSecretKey = generateSecretKey();
+  try { localStorage.setItem('daybook5:bunkerSession', JSON.stringify({ sk: hex(clientSecretKey), url })); } catch { /* ignore */ }
+  const signer = await connectBunker(url, { clientSecretKey, onAuth: (u) => onAuth?.(u) });
+  const session = await bootstrapV5Remote(signer, 'bunker');
+  return { session, close: () => { try { signer.close(); } catch { /* ignore */ } } };
+}
+
+export function storedSignerKind(): SignerKind {
+  try {
+    const k = localStorage.getItem(SIGNER_KIND_KEY);
+    return k === 'amber' || k === 'bunker' || k === 'nip07' ? k : 'local';
+  } catch { return 'local'; }
+}
+
 export function teardownV5(): void {
   configureV5(null);
   keyCrypt = null;
+  remoteCtx = null;
   try { localStorage.removeItem(NPUB_KEY); } catch { /* ignore */ }
 }
 

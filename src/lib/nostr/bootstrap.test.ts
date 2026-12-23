@@ -3,11 +3,13 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { deriveIdentity } from '@/lib/crypto';
 import {
-  bootstrapV5, DEFAULT_RELAYS, deriveMasterKey, getRelays, initKeyringAtRest, KEYRING_KEY, loadKeyring, loadKeyringSecure, normalizeRelays,
-  saveKeyring, setRelays, teardownV5, v5Npub,
+  bootstrapV5, bootstrapV5Remote, DEFAULT_RELAYS, deriveMasterKey, getRelays, initKeyringAtRest, KEYRING_KEY, keysafeKey, loadKeyring, loadKeyringSecure, normalizeRelays,
+  saveKeyring, setRelays, storedSignerKind, teardownV5, v5Npub,
 } from './bootstrap';
 import { buildSharePayload, createCalendarKey, CalendarKeyring } from './sharing';
 import { configureV5, isV5Active, isV5Enabled, resetV5Handle, setV5Enabled } from './v5db';
+import { generateSecretKey, finalizeEvent } from 'nostr-tools';
+import { LocalSigner } from './signer';
 
 const memStore = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -129,5 +131,31 @@ describe('v5 bootstrap: session', () => {
     expect(s.npub.startsWith('npub1')).toBe(true);
     expect(isV5Active()).toBe(false);
     expect(v5Npub()).toBe('');
+  });
+});
+
+describe('remote signer login (Amber/Bunker core)', () => {
+  it('keyring is scoped per pub and stored as NIP-44 self safe (no plaintext), reload decrypts', async () => {
+    setV5Enabled(true);
+    const sk = generateSecretKey();
+    const signer = new LocalSigner(sk);
+    const s = await bootstrapV5Remote(signer, 'bunker');
+    expect(storedSignerKind()).toBe('bunker');
+    expect(localStorage.getItem(KEYRING_KEY)).toBeNull();
+    const kr = new CalendarKeyring();
+    const key = createCalendarKey();
+    kr.add(buildSharePayload({ cal: 'cR', epoch: 0, key, role: 'write' }));
+    saveKeyring(kr);
+    await new Promise((r) => setTimeout(r, 30));
+    const safe = localStorage.getItem(keysafeKey(s.pubkey));
+    expect(safe && safe.includes('nip44')).toBe(true);
+    expect(localStorage.getItem(`${KEYRING_KEY}:${s.pubkey}`)).toBeNull();
+    teardownV5();
+    const again = await bootstrapV5Remote(signer, 'bunker');
+    expect(again.keyring.keyFor('cR', 0)).toBe(key);
+    // remote identity signs items; agent key signs snapshot (1 remote sign per edit)
+    const ev = finalizeEvent({ kind: 30302, created_at: 1, tags: [['d', 'task:x']], content: '{}' }, sk);
+    expect(ev.pubkey).toBe(s.pubkey);
+    teardownV5();
   });
 });

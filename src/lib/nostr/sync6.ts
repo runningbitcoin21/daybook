@@ -7,6 +7,7 @@ import type { CalendarKeyring, SharePayload } from './sharing';
 import { decryptBody, decryptWithKey, encryptWithKey } from './sharing';
 import type { NostrSigner } from './signer';
 import type { RelayClient } from './relay';
+import { agentSigner } from './agent';
 
 export const SNAP_CHUNK = 420; // entries per chunk (~20 KB)
 
@@ -82,6 +83,9 @@ function dec(ctx: Ctx, cal: string, ct: string): Record<string, unknown> | null 
 export async function buildSnapshot(ctx: Ctx, cal: string, pub: string, tsOverride?: number): Promise<{ events: NostrEvent[]; header: SnapHeader; hash: string } | null> {
   const k = calKey(ctx, cal);
   if (!k) return null;
+  const ag = agentSigner(cal);
+  const agPub = await ag.getPublicKey();
+  void pub;
   const rows = await ctx.store.list(undefined, cal);
   const entries = localEntries(rows, cal);
   const header: SnapHeader = {
@@ -97,15 +101,15 @@ export async function buildSnapshot(ctx: Ctx, cal: string, pub: string, tsOverri
     const part = entries.slice(i * SNAP_CHUNK, (i + 1) * SNAP_CHUNK);
     const json = JSON.stringify(part);
     header.chunks.push(fnv(json));
-    events.push(await ctx.signer.signEvent({
+    events.push(await agentSigner(cal).signEvent({
       kind: KINDS.snapChunk,
       created_at: header.ts,
-      tags: [['d', `snap:${cal}:${header.ts}:${pub.slice(0, 8)}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
+      tags: [['d', `snap:${cal}:${header.ts}:${agPub.slice(0, 8)}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
       content: encryptWithKey(k.key, json),
     }));
   }
   if (entries.length === 0) header.chunks = [fnv('[]')];
-  const headerEv = await ctx.signer.signEvent({
+  const headerEv = await agentSigner(cal).signEvent({
     kind: KINDS.snap,
     created_at: header.ts,
     tags: [['d', `snap:${cal}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)], ['rev', String(header.rev)], ['count', String(header.count)]],
@@ -199,7 +203,7 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
     const oldIds = idsMap[cal] ?? [];
     const newIds = built.events.filter((e) => e.kind === KINDS.snapChunk).map((e) => e.id);
     if (oldIds.length > 0) {
-      const del = await ctx.signer.signEvent({
+      const del = await agentSigner(cal).signEvent({
         kind: KINDS.delete,
         created_at: Math.max(tsNow, Math.floor(ctx.now() / 1000)),
         tags: oldIds.map((id) => ['e', id]),
@@ -297,10 +301,10 @@ export async function publishAck(ctx: Ctx, pub: string, cal: string, client: Rel
   const ackTsKey = `v6:ackTs:${pub}`;
   const ackTsMap = (await ctx.store.getMeta<Record<string, number>>(ackTsKey)) ?? {};
   const ackTs = Math.max(Math.floor(ctx.now() / 1000), (ackTsMap[cal] ?? 0) + 1);
-  const body = { v: 6, cal, epoch: cur.epoch, count: entries.length, hash: stateHash(entries), ts: ackTs };
+  const body = { v: 6, cal, epoch: cur.epoch, count: entries.length, hash: stateHash(entries), ts: ackTs, by: pub };
   const e = await enc(ctx, cal, body);
   if (!e) return;
-  const ev = await ctx.signer.signEvent({
+  const ev = await agentSigner(cal).signEvent({
     kind: KINDS.ack,
     created_at: ackTs,
     tags: [['d', ackD(cal, pub)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)]],
@@ -315,15 +319,17 @@ export async function publishAck(ctx: Ctx, pub: string, cal: string, client: Rel
 
 export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<PeerAck[]> {
   const evs = await client.query({ kinds: [KINDS.ack], '#c': [cal], limit: 40 }, relays).catch(() => [] as NostrEvent[]);
-  const by = new Map<string, { ev: NostrEvent; b: PeerAck }>();
+  const latestBy = new Map<string, PeerAck>();
   for (const ev of evs) {
     const body = dec(ctx, cal, ev.content) as Record<string, unknown> | null;
     if (!body || typeof body.count !== 'number' || typeof body.hash !== 'string') continue;
-    const a: PeerAck = { pub: ev.pubkey, epoch: Number(body.epoch) || 0, count: body.count, hash: body.hash, ts: Number(body.ts) || ev.created_at };
-    const prev = by.get(ev.pubkey);
-    if (!prev || a.ts > prev.b.ts) by.set(ev.pubkey, { ev, b: a });
+    const by = typeof body.by === 'string' ? body.by : ev.pubkey;
+    if (by === pub) continue;
+    const a: PeerAck = { pub: by, epoch: Number(body.epoch) || 0, count: body.count, hash: body.hash, ts: Number(body.ts) || ev.created_at };
+    const prev = latestBy.get(by);
+    if (!prev || a.ts > prev.ts) latestBy.set(by, a);
   }
-  return [...by.values()].map((x) => x.b).filter((a) => a.pub !== pub).sort((a, b) => a.pub.localeCompare(b.pub));
+  return [...latestBy.values()].sort((a, b) => a.pub.localeCompare(b.pub));
 }
 
 
@@ -331,21 +337,22 @@ export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: Relay
 export async function pullAcksMany(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[]): Promise<Record<string, PeerAck[]>> {
   if (cals.length === 0) return {};
   const evs = await client.queryFast({ kinds: [KINDS.ack], '#c': cals, limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
-  const latest = new Map<string, NostrEvent>();
+  const latest = new Map<string, PeerAck>();
   for (const ev of evs) {
     const cal = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
     if (!cals.includes(cal)) continue;
-    const key = `${cal}:${ev.pubkey}`;
-    const prev = latest.get(key);
-    if (!prev || ev.created_at > prev.created_at) latest.set(key, ev);
-  }
-  const out: Record<string, PeerAck[]> = {};
-  for (const [key, ev] of latest) {
-    const cal = key.split(':')[0];
     const body = dec(ctx, cal, ev.content) as Record<string, unknown> | null;
     if (!body || typeof body.count !== 'number' || typeof body.hash !== 'string') continue;
-    if (ev.pubkey === pub) continue;
-    const a: PeerAck = { pub: ev.pubkey, epoch: Number(body.epoch) || 0, count: body.count, hash: body.hash, ts: Number(body.ts) || ev.created_at };
+    const by = typeof body.by === 'string' ? body.by : ev.pubkey;
+    if (by === pub) continue;
+    const a: PeerAck = { pub: by, epoch: Number(body.epoch) || 0, count: body.count, hash: body.hash, ts: Number(body.ts) || ev.created_at };
+    const key = `${cal}:${by}`;
+    const prev = latest.get(key);
+    if (!prev || a.ts > prev.ts) latest.set(key, a);
+  }
+  const out: Record<string, PeerAck[]> = {};
+  for (const [key, a] of latest) {
+    const cal = key.slice(0, key.lastIndexOf(':'));
     (out[cal] ??= []).push(a);
   }
   for (const cal of Object.keys(out)) out[cal]!.sort((a, b) => a.pub.localeCompare(b.pub));

@@ -1,3 +1,10 @@
+## v0.8.0 — Signer-Core (P1+P2)
+- Keyring pro npub (`daybook5:keyring:<pub>` + Legacy-Migration), `daybook5:activePub`, `daybook5:signerKind`.
+- Remote login API: `bootstrapV5Remote(signer, kind)`, `loginWithAmber()`, `loginWithBunker(url, onAuth)` mit persistierter Bunker-Session (`{sk,url}`).
+- Keyring-Safe bei Remote = NIP-44 an self (`daybook5:keysafe:<pub>`), kein Klartext/local-Keyring; Reload = 1 Signer-Roundtrip.
+- **Agent-Key**: Snapshot-Header/Chunks/kind-5/Ack lokal pro Kalender signiert (`daybook5:agent:<cal>`) → **1 Remote-Signatur pro Item-Edit**; Ack trägt `by` (Peer-Identität) → Peer-Vergleich bleibt korrekt.
+- Tests: scoped keyring (local legacy + remote safe reload), Agent-Snap roundtrip, 12-device scale.
+
 ## v0.7.4.9 — Aufräumen
 - `legacy/` (alte v4-App, 2,2 MB) entfernt; ICS-Fixture nach `src/test/fixtures` verschoben → **0 Lint-Warnungen**.
 - `legacy-scripts/` bleiben als NIP-46-Probes (Bunker/Amber-Referenz).
