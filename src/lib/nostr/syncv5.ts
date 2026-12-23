@@ -166,7 +166,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     };
     const [preWraps, preOpen] = await Promise.all([
       client.query({ kinds: [1059], '#p': [pub] }, relays).catch(() => [] as NostrEvent[]),
-      client.query({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays).catch(() => [] as NostrEvent[]),
+      client.queryWithin({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000).catch(() => [] as NostrEvent[]),
     ]);
     for (const w of [...preWraps, ...preOpen]) {
       if (seen.has(w.id)) continue;
@@ -470,7 +470,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const calMapNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
     const legacyMembersNow = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
     const manifestClients = [{ client, relays }];
-    const preHeads = await client.query({ kinds: [KINDS.snap], '#c': calPull, limit: 200 }, relays).catch(() => [] as NostrEvent[]);
+    const preHeads = await client.queryWithin({ kinds: [KINDS.snap], '#c': calPull, limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
     const headByCal = new Map<string, NostrEvent>();
     for (const ev of preHeads) {
       const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
@@ -494,7 +494,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     // one shared 5-min race window across all calendars (events newer than the newest snapshot header)
     const newestHeadTs = Math.max(0, ...[...headByCal.values()].map((e) => e.created_at));
     if (newestHeadTs > 0) {
-      const recent = await client.query({ kinds: ITEM_KINDS, '#c': calPull, since: Math.max(0, newestHeadTs - 300), limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+      const recent = await client.queryWithin({ kinds: ITEM_KINDS, '#c': calPull, since: Math.max(0, newestHeadTs - 300), limit: 500 }, relays, 2000).catch(() => [] as NostrEvent[]);
       if (recent.length > 0) {
         for (const ev of recent) { pulledIds.add(ev.id); newestSeen = Math.max(newestSeen, ev.created_at); }
         result.applied += await rt.repo.ingestEvents(recent);
@@ -532,7 +532,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           const evs: NostrEvent[] = [];
           for (let i = 0; i < missing.length; i += 80) {
             const chunk = missing.slice(i, i + 80);
-            const got = await client.query({ kinds: ITEM_KINDS, '#d': chunk, limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+            const got = await client.queryWithin({ kinds: ITEM_KINDS, '#d': chunk, limit: 500 }, relays, 2500).catch(() => [] as NostrEvent[]);
             evs.push(...got);
           }
           const uniq = new Map<string, NostrEvent>();

@@ -161,7 +161,7 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
   const cacheId = `${body.ts}:${wp}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`;
   if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) return { data: { header: body, entries: hit.entries }, hash: hit.hash, cached: true };
   const dlist = body.chunks.flatMap((_, i) => [`snap:${cal}:${body.ts}:${wp}:${i}`, `snap:${cal}:${body.ts}:${i}`, `snap:${cal}:${i}`]);
-  const chunks = await client.query({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays).catch(() => [] as NostrEvent[]);
+  const chunks = await client.queryWithin({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays, 2500).catch(() => [] as NostrEvent[]);
   const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
   if (!data) return null;
   const hash = stateHash(data.entries);
@@ -238,7 +238,7 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
 /** Pull manifests for our calendars; apply newest epoch/key/alts. Returns calendars whose keyring changed. */
 export async function pullManifests(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[], extra?: (cal: string, p: SharePayload) => Promise<void>): Promise<string[]> {
   if (cals.length === 0) return [];
-  const evs = await client.query({ kinds: [KINDS.calManifest], '#d': cals.map(manifestD), limit: 200 }, relays).catch(() => [] as NostrEvent[]);
+  const evs = await client.queryWithin({ kinds: [KINDS.calManifest], '#d': cals.map(manifestD), limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
   const newest = new Map<string, NostrEvent>();
   for (const ev of evs) {
     const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
@@ -311,7 +311,7 @@ export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: Relay
 /** One REQ for all calendars' acks. */
 export async function pullAcksMany(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[]): Promise<Record<string, PeerAck[]>> {
   if (cals.length === 0) return {};
-  const evs = await client.query({ kinds: [KINDS.ack], '#c': cals, limit: 200 }, relays).catch(() => [] as NostrEvent[]);
+  const evs = await client.queryWithin({ kinds: [KINDS.ack], '#c': cals, limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
   const latest = new Map<string, NostrEvent>();
   for (const ev of evs) {
     const cal = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';

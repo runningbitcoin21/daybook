@@ -92,6 +92,24 @@ export class RelayClient {
     return [...seen.values()];
   }
 
+  /** Like query() but caps each relay at `ms` (hot-path rounds must not wait 12 s for one slow relay). */
+  async queryWithin(filter: Filter, relays: string[] = this.relays, ms = 2500): Promise<NostrEvent[]> {
+    const lists = await Promise.all(relays.map(async (relay): Promise<NostrEvent[]> => {
+      try {
+        const r = await this.pool.ensureRelay(relay, { connectionTimeout: Math.min(this.connectTimeoutMs, ms) });
+        const events: NostrEvent[] = [];
+        await new Promise<void>((resolve) => {
+          const sub = r.subscribe([filter], { onevent: (ev) => { events.push(ev); }, oneose: () => { sub.close(); resolve(); } });
+          setTimeout(() => { try { sub.close(); } catch { /* ignore */ } resolve(); }, ms);
+        });
+        return events;
+      } catch { return []; }
+    }));
+    const seen = new Map<string, NostrEvent>();
+    for (const ev of lists.flat()) if (!seen.has(ev.id)) seen.set(ev.id, ev);
+    return [...seen.values()];
+  }
+
   /** Query with pagination for relays that cap each REQ (e.g. Primal 500): walks `until` backwards. */
   async queryAll(filter: Filter, relays: string[] = this.relays, pageLimit = 500, maxPages = 20, onPage?: (page: number, got: number, total: number) => void): Promise<NostrEvent[]> {
     const seen = new Map<string, NostrEvent>();

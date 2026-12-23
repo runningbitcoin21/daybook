@@ -1,3 +1,6 @@
+## v0.7.4.4 — queryWithin: 2,5-s-Cap im Hot-Path
+- Relay-Query wartete bis 12 s auf EOSE eines langsamen Relays (Primal) → Runde 12–24 s. Hot-Path-Queries (Header, Chunks, #d, Acks, Manifeste, recent) cappen jetzt bei 2–2,5 s; nächste Runde füllt Rest.
+
 ## v0.7.4.3 — one round, two requests
 - Ack-Pull: 1 REQ für alle Cals (statt 6), max 1×/20 s; `since`-Fenster entfernt (Writer publiziert Event vor Snapshot).
 - Live-Sub startet sicher nach Runtime/Keyring (1-s-Retry), sonst nur Tick.
