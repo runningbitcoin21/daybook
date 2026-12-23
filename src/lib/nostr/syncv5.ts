@@ -8,7 +8,7 @@ import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
 import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, getDevicePubkeys, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, sealOpenInvites, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
-import { fetchSnapshot, localEntries, publishAck, publishManifestIfChanged, publishSnapshotIfChanged, pullAcks, pullManifests, rowRev, stateHash } from './sync6';
+import { fetchSnapshot, localEntries, publishAck, publishManifestIfChanged, publishSnapshotIfChanged, pullAcksMany, pullManifests, rowRev, stateHash } from './sync6';
 import { saveKeyring } from './bootstrap';
 
 export interface V5RoundOptions {
@@ -477,6 +477,29 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const prev = headByCal.get(c);
       if (!prev || ev.created_at > prev.created_at || (ev.created_at === prev.created_at && ev.id < prev.id)) headByCal.set(c, ev);
     }
+    const ackAt0 = (await rt.store.getMeta<number>(ackPullKey(pub))) ?? 0;
+    let acksByCal: Record<string, { count: number; diff: boolean }[]> | null = null;
+    if (client && nowMs() - ackAt0 > 20_000) {
+      try {
+        const all = await pullAcksMany(sctx, pub, calPull, client, relays);
+        const localHashes: Record<string, string> = {};
+        for (const cal of calPull) localHashes[cal] = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
+        acksByCal = {};
+        for (const [cal, list] of Object.entries(all)) {
+          acksByCal[cal] = list.slice(0, 4).map((a) => ({ count: a.count, diff: a.hash !== localHashes[cal] }));
+        }
+        await rt.store.setMeta(ackPullKey(pub), nowMs());
+      } catch { /* best-effort */ }
+    }
+    // one shared 5-min race window across all calendars (events newer than the newest snapshot header)
+    const newestHeadTs = Math.max(0, ...[...headByCal.values()].map((e) => e.created_at));
+    if (newestHeadTs > 0) {
+      const recent = await client.query({ kinds: ITEM_KINDS, '#c': calPull, since: Math.max(0, newestHeadTs - 300), limit: 500 }, relays).catch(() => [] as NostrEvent[]);
+      if (recent.length > 0) {
+        for (const ev of recent) { pulledIds.add(ev.id); newestSeen = Math.max(newestSeen, ev.created_at); }
+        result.applied += await rt.repo.ingestEvents(recent);
+      }
+    }
     for (const cal of calPull) {
       const appBefore = result.applied;
       let pages = 1;
@@ -511,11 +534,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             const chunk = missing.slice(i, i + 80);
             const got = await client.query({ kinds: ITEM_KINDS, '#d': chunk, limit: 500 }, relays).catch(() => [] as NostrEvent[]);
             evs.push(...got);
-          }
-          // events newer than snapshot (writer race): small since window
-          if (!snap.cached && snap.data.header.ts > 0) {
-            const recent = await client.query({ kinds: ITEM_KINDS, '#c': [cal], since: Math.max(0, snap.data.header.ts - 300), limit: 500 }, relays).catch(() => [] as NostrEvent[]);
-            evs.push(...recent);
           }
           const uniq = new Map<string, NostrEvent>();
           for (const ev of evs) uniq.set(ev.id, ev);
@@ -568,14 +586,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           const membersCal = [...new Set([...getDevicePubkeys(), ...(calMapNow[cal] ?? []), ...(/·\s*geteilt/i.test((rt.cfg.keyring.label(cal).name ?? '')) ? legacyMembersNow : [])])];
           await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCal);
           await publishAck(sctx, pub, cal, client, relays);
-          const ackAt = (await rt.store.getMeta<number>(ackPullKey(pub))) ?? 0;
-          if (nowMs() - ackAt > 20_000) {
-            const acks = await pullAcks(sctx, pub, cal, client, relays);
-            const localHash = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
-            meta.peer = acks.slice(0, 4).map((a) => ({ count: a.count, diff: a.hash !== localHash }));
-          } else {
-            meta.peer = health[cal]?.peer;
-          }
+          meta.peer = acksByCal ? (acksByCal[cal] ?? []) : health[cal]?.peer;
         }
         fresh = result.applied - appBefore;
         health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, ...meta };
@@ -584,7 +595,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (backfill.has(cal)) left.push(cal);
       }
     }
-    if (nowMs() - ((await rt.store.getMeta<number>(ackPullKey(pub))) ?? 0) > 20_000) await rt.store.setMeta(ackPullKey(pub), nowMs());
     await rt.store.setMeta(healthKey(pub), health);
     await rt.store.setMeta(backfillKey(pub), left);
   }
@@ -855,10 +865,21 @@ export function startLiveSync(): () => void {
       setTimeout(() => open(url), 5000);
     };
   };
-  const rt = getV5Runtime();
-  for (const url of rt?.cfg.relays ?? []) open(url);
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  const init = () => {
+    if (stopped) return;
+    const rt = getV5Runtime();
+    const relays = rt?.cfg.relays ?? [];
+    if (!rt || relays.length === 0 || rt.cfg.keyring.all().length === 0) {
+      retry = setTimeout(init, 1000);
+      return;
+    }
+    for (const url of relays) open(url);
+  };
+  init();
   return () => {
     stopped = true;
+    if (retry) clearTimeout(retry);
     if (timer) clearTimeout(timer);
     for (const ws of socks.splice(0)) { try { ws.close(); } catch { /* ignore */ } }
   };

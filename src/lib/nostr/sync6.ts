@@ -307,6 +307,32 @@ export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: Relay
   return [...by.values()].map((x) => x.b).filter((a) => a.pub !== pub).sort((a, b) => a.pub.localeCompare(b.pub));
 }
 
+
+/** One REQ for all calendars' acks. */
+export async function pullAcksMany(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[]): Promise<Record<string, PeerAck[]>> {
+  if (cals.length === 0) return {};
+  const evs = await client.query({ kinds: [KINDS.ack], '#c': cals, limit: 200 }, relays).catch(() => [] as NostrEvent[]);
+  const latest = new Map<string, NostrEvent>();
+  for (const ev of evs) {
+    const cal = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
+    if (!cals.includes(cal)) continue;
+    const key = `${cal}:${ev.pubkey}`;
+    const prev = latest.get(key);
+    if (!prev || ev.created_at > prev.created_at) latest.set(key, ev);
+  }
+  const out: Record<string, PeerAck[]> = {};
+  for (const [key, ev] of latest) {
+    const cal = key.split(':')[0];
+    const body = dec(ctx, cal, ev.content) as Record<string, unknown> | null;
+    if (!body || typeof body.count !== 'number' || typeof body.hash !== 'string') continue;
+    if (ev.pubkey === pub) continue;
+    const a: PeerAck = { pub: ev.pubkey, epoch: Number(body.epoch) || 0, count: body.count, hash: body.hash, ts: Number(body.ts) || ev.created_at };
+    (out[cal] ??= []).push(a);
+  }
+  for (const cal of Object.keys(out)) out[cal]!.sort((a, b) => a.pub.localeCompare(b.pub));
+  return out;
+}
+
 export function itemTypeOf(d: string): ItemType | null {
   const t = d.split(':')[0];
   return (['cal', 'ev', 'task', 'note', 'habit', 'goal', 'contact'] as string[]).includes(t) ? (t === 'cal' ? 'calendar' : t === 'ev' ? 'event' : (t as ItemType)) : null;

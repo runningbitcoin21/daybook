@@ -1,3 +1,7 @@
+## v0.7.4.3 — one round, two requests
+- Ack-Pull: 1 REQ für alle Cals (statt 6), max 1×/20 s; `since`-Fenster entfernt (Writer publiziert Event vor Snapshot).
+- Live-Sub startet sicher nach Runtime/Keyring (1-s-Retry), sonst nur Tick.
+
 ## v0.7.4.2 — Live-Notify
 - Leichter Live-REQ pro Relay (`#c` Keyring-Kalender, 30300–306/310–313): neues Event → Round in 50 ms (Debounce 400 ms); Tick sichtbar 2,5 s.
 
