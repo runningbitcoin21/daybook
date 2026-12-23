@@ -231,6 +231,11 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
     v: 6, cal, epoch: cur.epoch, key: cur.key, alts: all?.alts ?? [], role: all?.role ?? ctx.keyring.current(cal)?.role ?? 'write',
     name: all?.name ?? ctx.keyring.label(cal).name, keyhash: keyhashOf(cur.key, all?.alts), members: [...new Set([pub, ...extraMembers])], ts: Math.floor(ctx.now() / 1000),
   };
+  const key = `v6:manPub:${pub}`;
+  const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
+  const stamp = `${body.epoch}:${body.keyhash}:${body.members.length}:${(body.alts ?? []).length}`;
+  // Check BEFORE signing: remote signers (Amber/Bunker) must never see a manifest prompt for an unchanged calendar.
+  if (prev[cal] === stamp) return false;
   const e = await enc(ctx, cal, body);
   if (!e) return false;
   const manTsKey = `v6:manTs:${pub}`;
@@ -242,10 +247,6 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
     tags: [['d', manifestD(cal)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)], ['kh', body.keyhash]],
     content: e.content,
   });
-  const key = `v6:manPub:${pub}`;
-  const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
-  const stamp = `${body.epoch}:${body.keyhash}:${body.members.length}:${(body.alts ?? []).length}`;
-  if (prev[cal] === stamp) return false;
   let ok = false;
   for (const { client, relays } of clients) {
     const reps = await client.publishFast(ev, relays).catch(() => []);

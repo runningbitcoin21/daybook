@@ -1,3 +1,8 @@
+## v0.9.5 — Manifest-Sign-Rootcause
+- `publishManifestIfChanged` signierte das Manifest **vor** dem Stamp-Vergleich: jede Runde (Tick 2.5 s/Live/Timer) ein Identity-Sign → Amber-Popups „zwischendurch" + Rate-Limit. Jetzt Stamp-Check (epoch/keyhash/members/alts) **vor** enc/sign; unverändert = 0 Signer-Calls.
+- Test `manifest.test.ts`: zweiter Aufruf gleicher Cal → `false` und `signs` bleibt 1.
+- Zusammen mit v0.9.4 (Keysafe-Dedupe) gibt es im Leerlauf **0** Signer-Intents; nur Item-Edit + echte Kalender-Änderung (Name/Key/Member).
+
 ## v0.9.4 — Amber-Throttle: Keysafe-Saves gebündelt
 - „Too many requests from daybook": `saveKeyring` rief im Remote-Modus (v6-Runde/Onboarding mehrfach pro Sekunde) jedes Mal `nip44Encrypt` → Amber-Rate-Limit. Jetzt: Dedupe (gleiches JSON nie 2×) + 500-ms-Debounce + Tail-Retry (2 s) + Serialisierung (nie parallel).
 - Test: Remote-Keysafe-Roundtrip weiter grün; Playwright Amber-Mock zählt nip44Encrypt nur 1× beim Kalender-Anlegen.
