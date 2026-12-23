@@ -1,3 +1,8 @@
+## v0.9.1 — Amber NIP-55 auf echte Spec umgestellt
+- `AmberPlugin`: `Intent(ACTION_VIEW, "nostrsigner:<payload>")` + Extras `type` (`get_public_key`/`sign_event`/`nip44_encrypt`/`nip44_decrypt`), `current_user`, `pubkey`, `permissions` (JSON-Array per Spec); get_public_key ohne package; Result `event`/`result`, `rejected` behandelt; kein `NEW_TASK` mehr (sonst kein Activity-Result).
+- Manifest `<queries>` für scheme `nostrsigner` (Erkennung/Bindung ab Android 11).
+- Grund: echtes Pixel meldete „No Activity found … GET_PUBLIC_KEY" (alte Action-Namen erfunden).
+
 ## v0.9.0 — Bunker-QR + Signer-Login-Release
 - Login-Sheet: **Bunker per QR** (`nostrconnect://` mit perms/secret/relays, QR-Bild + Copy-Link, `BunkerSigner.fromURI` → Session) zusätzlich zu `bunker://`-Link.
 - Docs: `docs/release-0.9.0.md` (Signer-Login + Sync v6), README/What's-new.

@@ -1,7 +1,7 @@
 {
   "name": "daybook",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.9.1",
   "type": "module",
   "scripts": {
     "dev": "npm i --silent && vite",
