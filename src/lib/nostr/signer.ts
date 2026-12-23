@@ -3,6 +3,7 @@ import {
 } from 'nostr-tools';
 import { BunkerSigner, parseBunkerInput, type BunkerPointer } from 'nostr-tools/nip46';
 import * as nip49 from 'nostr-tools/nip49';
+import { decode } from 'nostr-tools/nip19';
 import { SimplePool } from 'nostr-tools';
 import { deriveIdentity, exportMaster, type Identity } from '@/lib/crypto';
 
@@ -204,7 +205,11 @@ export function installAmberBridge(): void {
     return String(v ?? '');
   };
   g.DaybookAmber = {
-    async getPublicKey() { return str(await p.getPublicKey({})); },
+    async getPublicKey() {
+      const raw = str(await p.getPublicKey({}));
+      if (raw.startsWith('npub1')) { try { return decode(raw).data as string; } catch { /* keep */ } }
+      return raw;
+    },
     async signEvent(eventJson: string, currentUser?: string) { return str(await p.signEvent({ event: eventJson, currentUser: currentUser ?? '' })); },
     async nip44Encrypt(pubkey: string, plaintext: string, currentUser?: string) { return str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })); },
     async nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string) { void pubkey; return str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })); },

@@ -267,7 +267,7 @@ export default function App() {
   }
 
   async function connectAmber() {
-    await remoteLogin('amber', async () => { await loginWithAmber(); });
+    await remoteLogin('amber', async () => { await withTimeout(loginWithAmber(), 180_000, 'Amber hat nicht geantwortet — nochmal versuchen.'); });
   }
   async function connectBunker() {
     if (!bunkerUrl.trim().startsWith('bunker://')) { setError('Bunker-Link beginnt mit bunker://'); return; }

@@ -10,6 +10,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.ActivityCallback;
+import androidx.activity.result.ActivityResult;
 import org.json.JSONObject;
 
 /** NIP-55 bridge to Amber (com.greenart7c3.nostrsigner) via activities. */
@@ -29,14 +31,45 @@ public class AmberPlugin extends Plugin {
     call.resolve(r);
   }
 
-  private void launch(PluginCall call, Intent intent, int req) {
+  private void launch(PluginCall call, Intent intent, String cb) {
     intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
     try {
-      startActivityForResult(call, intent, req);
+      startActivityForResult(call, intent, cb);
     } catch (Exception e) {
       call.reject("Amber not reachable: " + e.getMessage());
     }
   }
+
+  private void finish(PluginCall call, ActivityResult res, boolean isSign) {
+    Intent data = res.getData();
+    if (res.getResultCode() != android.app.Activity.RESULT_OK || data == null) {
+      call.reject("Amber abgebrochen (code " + res.getResultCode() + ")");
+      return;
+    }
+    if (data.getBooleanExtra("rejected", false)) { call.reject("vom Nutzer abgelehnt"); return; }
+    String err = data.getStringExtra("error");
+    if (err != null) { call.reject(err); return; }
+    JSObject out = new JSObject();
+    String result = data.getStringExtra("result");
+    String event = data.getStringExtra("event");
+    String pkg = data.getStringExtra("package");
+    if (pkg != null) out.put("package", pkg);
+    if (isSign) out.put("event", event != null ? event : result);
+    else out.put("result", result != null ? result : "");
+    call.resolve(out);
+  }
+
+  @ActivityCallback
+  private void onPubkey(PluginCall call, ActivityResult res) { finish(call, res, false); }
+
+  @ActivityCallback
+  private void onSign(PluginCall call, ActivityResult res) { finish(call, res, true); }
+
+  @ActivityCallback
+  private void onEncrypt(PluginCall call, ActivityResult res) { finish(call, res, false); }
+
+  @ActivityCallback
+  private void onDecrypt(PluginCall call, ActivityResult res) { finish(call, res, false); }
 
   private static String permsJson() {
     try {
@@ -54,7 +87,7 @@ public class AmberPlugin extends Plugin {
     i.putExtra("type", "get_public_key");
     String perms = call.getString("permissions", null);
     i.putExtra("permissions", perms != null ? perms : permsJson());
-    launch(call, i, 101);
+    launch(call, i, "onPubkey");
   }
 
   @PluginMethod
@@ -67,7 +100,7 @@ public class AmberPlugin extends Plugin {
       i.putExtra("type", "sign_event");
       String user = call.getString("currentUser", null);
       if (user != null && !user.isEmpty()) i.putExtra("current_user", user);
-      launch(call, i, 102);
+      launch(call, i, "onSign");
     } catch (Exception e) {
       call.reject("bad event: " + e.getMessage());
     }
@@ -81,7 +114,7 @@ public class AmberPlugin extends Plugin {
     i.putExtra("pubkey", call.getString("pubkey", ""));
     String user = call.getString("currentUser", null);
     if (user != null && !user.isEmpty()) i.putExtra("current_user", user);
-    launch(call, i, 103);
+    launch(call, i, "onEncrypt");
   }
 
   @PluginMethod
@@ -92,26 +125,7 @@ public class AmberPlugin extends Plugin {
     i.putExtra("pubkey", call.getString("pubkey", ""));
     String user = call.getString("currentUser", null);
     if (user != null && !user.isEmpty()) i.putExtra("current_user", user);
-    launch(call, i, 104);
+    launch(call, i, "onDecrypt");
   }
 
-  @Override
-  protected void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
-    super.handleOnActivityResult(requestCode, resultCode, data);
-    PluginCall call = getSavedCall();
-    if (call == null) return;
-    if (data == null) { call.reject("Amber cancelled"); saveCall(null); return; }
-    if (data.getBooleanExtra("rejected", false)) { call.reject("vom Nutzer abgelehnt"); saveCall(null); return; }
-    String err = data.getStringExtra("error");
-    if (err != null) { call.reject(err); saveCall(null); return; }
-    String result = data.getStringExtra("result");
-    String event = data.getStringExtra("event");
-    String pkg = data.getStringExtra("package");
-    JSObject out = new JSObject();
-    if (pkg != null) out.put("package", pkg);
-    if (requestCode == 102) out.put("event", event != null ? event : result);
-    else out.put("result", result != null ? result : "");
-    call.resolve(out);
-    saveCall(null);
-  }
 }

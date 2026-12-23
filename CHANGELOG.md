@@ -1,3 +1,7 @@
+## v0.9.2 — Amber-Result-Callback (Capacitor 8) + npub-Normalisierung
+- `AmberPlugin`: moderner `@ActivityCallback`-Weg (`onPubkey/onSign/onEncrypt/onDecrypt` + `ActivityResult`) statt deprecated `handleOnActivityResult` → Result kommt nach Amber-Approval sicher zurück; getPublicKey akzeptiert auch npub (decodiert zu hex); 180-s-Timeout mit Fehlermeldung.
+- Fix für „Amber approved, dann hängt Bitte warten".
+
 ## v0.9.1 — Amber NIP-55 auf echte Spec umgestellt
 - `AmberPlugin`: `Intent(ACTION_VIEW, "nostrsigner:<payload>")` + Extras `type` (`get_public_key`/`sign_event`/`nip44_encrypt`/`nip44_decrypt`), `current_user`, `pubkey`, `permissions` (JSON-Array per Spec); get_public_key ohne package; Result `event`/`result`, `rejected` behandelt; kein `NEW_TASK` mehr (sonst kein Activity-Result).
 - Manifest `<queries>` für scheme `nostrsigner` (Erkennung/Bindung ab Android 11).
