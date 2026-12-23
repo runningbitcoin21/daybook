@@ -52,6 +52,7 @@ public class AmberPlugin extends Plugin {
     if (err != null) { call.reject(err); return; }
     JSObject out = new JSObject();
     String result = data.getStringExtra("result");
+    if (result != null && (result.startsWith("Could not") || result.startsWith("Not logged") || result.startsWith("Too many"))) { call.reject(result); return; }
     String event = data.getStringExtra("event");
     String pkg = data.getStringExtra("package");
     if (pkg != null) out.put("package", pkg);
@@ -84,6 +85,7 @@ public class AmberPlugin extends Plugin {
         if (rej >= 0 && c.getInt(rej) != 0) { call.reject("vom Nutzer abgelehnt"); return true; }
         int ir = c.getColumnIndex("result");
         String result = ir >= 0 && !c.isNull(ir) ? c.getString(ir) : "";
+        if (result.startsWith("Could not") || result.startsWith("Not logged") || result.startsWith("Too many")) { call.reject(result); return true; }
         JSObject out = new JSObject();
         if (isSign) {
           int ie = c.getColumnIndex("event");

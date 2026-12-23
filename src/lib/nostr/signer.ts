@@ -243,8 +243,7 @@ export function installAmberBridge(): void {
       return paced(async () => str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })), 'nip44_encrypt');
     },
     async nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string) {
-      void pubkey;
-      return paced(async () => str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })), 'nip44_decrypt');
+      return paced(async () => str(await p.nip44Decrypt({ pubkey, ciphertext, currentUser: currentUser ?? '' })), 'nip44_decrypt');
     },
   };
 }

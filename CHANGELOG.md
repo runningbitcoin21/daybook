@@ -1,3 +1,7 @@
+## v0.10.4 — Rootcause frischer Restore: nip44_decrypt ohne pubkey
+- Debug-Log zeigte `wrap: FAIL kind=30310 … "Could not …" is not valid JSON`: JS-Bridge ließ beim `nip44_decrypt` das Feld `pubkey` weg (`void pubkey`) → Java-Extra leer → Amber kann Conversation-Key nicht bilden → ContentResolver liefert Text „Could not decrypt" (20–40 ms) → JSON.parse knallt. Gleiches hätte Keysafe-Reload getroffen.
+- Fix: `pubkey` wird durchgereicht (ContentResolver + Intent), Amber-Fehlertexte („Could not/Not logged/Too many") werden als Fehler abgelehnt statt als Ergebnis geparst.
+
 ## v0.10.3 — Copy-Paste-Debug-Log
 - `debugLog.ts` (Ring 300, `daybook5:debug`): round start/done (ms, mig/push/pull/app/wraps/keys), wrap pull (1059/env counts, per-wrap ok/FAIL mit Fehlertext), keysafe load/save/FAIL, login (kind/pub/keys), Amber-Intent Name+ms/FAIL.
 - Settings → Erweitert & Diagnose: **Debug-Log kopieren** (Header build/v5/signer/pub/keysafe/lang/status/relays/signerlog + Diag + letzte 150 Zeilen), **Log leeren**, Live-`<pre>` der letzten 40 Zeilen.
