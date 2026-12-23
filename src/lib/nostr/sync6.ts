@@ -175,13 +175,13 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
 }
 
 /** Publish snapshot only if local state hash differs from what we published before. */
-export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<{ sent: number; hash: string } | null> {
+export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<{ sent: number; hash: string; count: number } | null> {
   const key = `v6:snapPub:${pub}`;
   const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
   const rows = await ctx.store.list(undefined, cal);
   const entries = localEntries(rows, cal);
   const hash = stateHash(entries);
-  if (prev[cal] === hash) return { sent: 0, hash };
+  if (prev[cal] === hash) return { sent: 0, hash, count: entries.length };
   const tsKey = `v6:snapTs:${pub}`;
   const prevTsMap = (await ctx.store.getMeta<Record<string, number>>(tsKey)) ?? {};
   const tsNow = Math.max(Math.floor(ctx.now() / 1000), (prevTsMap[cal] ?? 0) + 1);
@@ -214,7 +214,7 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
     idsMap[cal] = newIds;
     await ctx.store.setMeta(idKey, idsMap);
   }
-  return { sent, hash };
+  return { sent, hash, count: entries.length };
 }
 
 // ---------- calendar manifest (epoch/keys/members) ----------
@@ -291,18 +291,24 @@ export async function pullManifests(ctx: Ctx, pub: string, cals: string[], clien
 
 export function ackD(cal: string, pub: string): string { return `ack:${cal}:${pub.slice(0, 12)}`; }
 
-export async function publishAck(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<void> {
+export async function publishAck(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[], pre?: { hash: string; count: number }): Promise<void> {
   const cur = calKey(ctx, cal);
   if (!cur) return;
-  const entries = localEntries(await ctx.store.list(undefined, cal), cal);
+  let hash = pre?.hash ?? '';
+  let count = pre?.count ?? -1;
+  if (!hash || count < 0) {
+    const entries = localEntries(await ctx.store.list(undefined, cal), cal);
+    hash = stateHash(entries);
+    count = entries.length;
+  }
   const ackLastKey = `v6:ackLast:${pub}`;
   const ackLast = (await ctx.store.getMeta<Record<string, string>>(ackLastKey)) ?? {};
-  const stampNow = `${cur.epoch}:${entries.length}:${stateHash(entries)}`;
+  const stampNow = `${cur.epoch}:${count}:${hash}`;
   if (ackLast[cal] === stampNow) return;
   const ackTsKey = `v6:ackTs:${pub}`;
   const ackTsMap = (await ctx.store.getMeta<Record<string, number>>(ackTsKey)) ?? {};
   const ackTs = Math.max(Math.floor(ctx.now() / 1000), (ackTsMap[cal] ?? 0) + 1);
-  const body = { v: 6, cal, epoch: cur.epoch, count: entries.length, hash: stateHash(entries), ts: ackTs, by: pub };
+  const body = { v: 6, cal, epoch: cur.epoch, count, hash, ts: ackTs, by: pub };
   const e = await enc(ctx, cal, body);
   if (!e) return;
   const ev = await agentSigner(cal).signEvent({

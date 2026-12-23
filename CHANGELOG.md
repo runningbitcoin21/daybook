@@ -1,3 +1,14 @@
+## v0.10.7 — Runde weiter runter (Header/Wrap since, Ack-Hash-Reuse)
+- Snapshot-Header-Pull mit per-cal `since` (`v6:headSince:<pub>`) → unveränderte Cals werden nicht mehr jede Runde neu geladen.
+- 1059-Wrap-Pull mit Cursor (`v5:wrapSince:<pub>`, since−120 s; erste Runde voll) → kein 79-Wrap-Requery pro Tick.
+- `publishAck` nutzt `hash/count` aus `publishSnapshotIfChanged` (statt 7× `localEntries`+`stateHash` doppelt zu rechnen).
+- Erwartung: Runde ~2–4 s statt 14–35 s; Event-Empfang ~1–2 s.
+
+## v0.10.6 — Runde entschlacken (35 s → wenige s)
+- **Manifest-Pull nur alle 30 s** statt jede Runde (7 cals/manifest query + decrypt/encrypt + keyring write pro Tick); `step: manifests` loggt wenn >500 ms.
+- **Outbox-Deadletter**: Events >24 h alt oder auf allen Relays ≥8 Fehlversuche werden beim `prune` gelöscht → deine `pending=219` (Primal-Non-Acks aus alten Tagen) fluten nicht mehr jede Runde (`ok=6` Retry verschwindet).
+- Timing-Log erweitert (`self-heal`, `manifests`).
+
 ## v0.10.5 — Round-Timing im Debug-Log
 - `step`-Logs: `push ms=… ok/pending`, `heads+acks ms=…`, pro Kalender `cal=… ms= local/snap/miss/stale/fresh`, `publish cal=… ms= snapSent=` (nur wenn >500 ms) → zeigt, welcher Teil die 25–35 s frisst (Verdacht: Snapshot-Publish auf 2 Relays / Primal oder outbox-Pending).
 

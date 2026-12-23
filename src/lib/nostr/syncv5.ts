@@ -178,8 +178,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         result.wraps += 1;
       }
     };
+    const wrapSinceKey = `v5:wrapSince:${pub}`;
+    const wrapSince = (await rt.store.getMeta<number>(wrapSinceKey)) ?? 0;
     const [preWraps, preOpen] = await Promise.all([
-      client.queryFast({ kinds: [1059], '#p': [pub] }, relays, 2000).catch(() => [] as NostrEvent[]),
+      client.queryFast({ kinds: [1059], '#p': [pub], ...(wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, 2000).catch(() => [] as NostrEvent[]),
       client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000).catch(() => [] as NostrEvent[]),
     ]);
     dlog('wrap', `pull pub=${short(pub)} 1059=${preWraps.length} env=${preOpen.length} seen=${seen.size} keys=${rt.cfg.keyring.all().length}`);
@@ -212,6 +214,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
     if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
+    {
+      const maxTs = Math.max(wrapSince, 0, ...[...preWraps, ...preOpen].map((w) => w.created_at));
+      if (maxTs > wrapSince) await rt.store.setMeta(wrapSinceKey, maxTs);
+    }
   }
   if (gen !== roundGeneration) return result; // reset while we were querying
 
@@ -280,17 +286,25 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     }
   }
 
-  // 1a4) sync v6: pull calendar manifests (epoch/key/alts/members) before key-dependent work
+  // 1a4) sync v6: pull calendar manifests (epoch/key/alts/members) before key-dependent work.
+  // Manifests change only on key/member changes; poll them every 30 s, not every 2.5 s tick.
   if (client) {
-    const calsM = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
-    try {
-      const changedM = await pullManifests(sctx, pub, calsM, client, relays, async (cal, payload) => {
-        await addInvite(rt, pub, payload, '');
-        opts.onProgress?.(`v6: Manifest ${cal.slice(0, 6)} → Epoch ${payload.epoch}`);
-      });
-      if (changedM.length > 0) result.wraps += changedM.length;
-    } catch { /* manifest pull is best-effort; wraps remain fallback */ }
+    const manAt = (await rt.store.getMeta<number>(`v6:manPullAt:${pub}`)) ?? 0;
+    if (nowMs() - manAt > 30_000) {
+      const tMan = Date.now();
+      const calsM = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
+      try {
+        const changedM = await pullManifests(sctx, pub, calsM, client, relays, async (cal, payload) => {
+          await addInvite(rt, pub, payload, '');
+          opts.onProgress?.(`v6: Manifest ${cal.slice(0, 6)} → Epoch ${payload.epoch}`);
+        });
+        if (changedM.length > 0) result.wraps += changedM.length;
+        await rt.store.setMeta(`v6:manPullAt:${pub}`, nowMs());
+      } catch { /* manifest pull is best-effort; wraps remain fallback */ }
+      if (Date.now() - tMan > 500) dlog('step', `manifests ms=${Date.now() - tMan}`);
+    }
   }
+  const tHeal = Date.now();
 
   // 1b) self-heal: deleted-by-peer shared calendar -> resurrect from keyring (name in payload);
   //     calendars we have keys for but no row yet -> full backfill
@@ -420,6 +434,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     if (reenc > 0) opts.onProgress?.(`v5: ${reenc} Einträge mit neuem Key re-signiert`);
   }
 
+  if (Date.now() - tHeal > 500) dlog('step', `self-heal ms=${Date.now() - tHeal}`);
   // 1c) new relay added to the list -> upload existing history automatically
   const knownRelays = (await rt.store.getMeta<string[]>(relaysKnownKey(pub))) ?? [];
   const newRelays = knownRelays.length > 0 ? relays.filter((r) => !knownRelays.includes(r)) : [];
@@ -432,7 +447,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 2) push outbox (self-backup missing keys first, then bounded batch)
   const tPush = Date.now();
   await ensureSelfWraps(rt, pub, relays);
-  await rt.outbox.prune(relays);
+  await rt.outbox.prune(relays, { nowMs: nowMs() });
   result.reports = await client.flush(rt.outbox, relays, opts.now, 32, opts.maxFlush ?? 2500, (ok, done, total) => opts.onProgress?.(`v5: ${ok}/${total} gesendet …`));
   result.pushed += result.reports.filter((r) => r.ok).length;
   result.pending = (await rt.outbox.size?.()) ?? 0;
@@ -495,7 +510,21 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const legacyMembersNow = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
     const manifestClients = [{ client, relays }];
     const tHeads = Date.now();
-    const preHeads = await client.queryFast({ kinds: [KINDS.snap], '#c': calPull, limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
+    const headSinceKey = `v6:headSince:${pub}`;
+    const headSince = (await rt.store.getMeta<Record<string, number>>(headSinceKey)) ?? {};
+    const sinceByCal = new Map<string, number>(Object.entries(headSince));
+    // Only ask for headers newer than what we already pulled per cal (replaceable, monotonic ts).
+    const sinceVals = calPull.map((c) => sinceByCal.get(c) ?? 0);
+    const sinceMin = Math.min(...sinceVals);
+    const preHeads = sinceMin > 0
+      ? await client.queryFast({ kinds: [KINDS.snap], '#c': calPull, since: sinceMin, limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[])
+      : await client.queryFast({ kinds: [KINDS.snap], '#c': calPull, limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
+    for (const ev of preHeads) {
+      const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
+      const i = calPull.indexOf(c);
+      if (i >= 0 && ev.created_at > (sinceByCal.get(c) ?? 0)) sinceByCal.set(c, ev.created_at);
+    }
+    await rt.store.setMeta(headSinceKey, Object.fromEntries(calPull.map((c) => [c, sinceByCal.get(c) ?? 0])));
     const headByCal = new Map<string, NostrEvent>();
     for (const ev of preHeads) {
       const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
@@ -612,7 +641,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           const tP = Date.now();
           const pubRes = await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
           await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCalOf(rt, cal, calMapNow, legacyMembersNow));
-          await publishAck(sctx, pub, cal, client, relays);
+          await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
           if (Date.now() - tP > 500) dlog('step', `publish cal=${short(cal)} ms=${Date.now() - tP} snapSent=${pubRes?.sent ?? -1}`);
           meta.peer = acksByCal ? (acksByCal[cal] ?? []) : health[cal]?.peer;
         }

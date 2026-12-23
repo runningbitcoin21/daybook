@@ -220,12 +220,16 @@ export class DexieOutbox {
   }
 
   /** Mark relays that are no longer configured as done (avoids stuck pending after list edits). */
-  async prune(activeRelays: string[]): Promise<void> {
+  async prune(activeRelays: string[], opts: { maxAgeSec?: number; maxAttempts?: number; nowMs?: number } = {}): Promise<void> {
     const rows = await this.db.outbox.toArray();
     const active = new Set(activeRelays);
     const del: string[] = [];
     const put: OutboxRow[] = [];
+    const cutoff = Math.floor((opts.nowMs ?? Date.now()) / 1000) - (opts.maxAgeSec ?? 86_400);
+    const maxAttempts = opts.maxAttempts ?? 8;
     for (const row of rows) {
+      // Dead-letter: too old or every relay failed repeatedly -> drop (219 stale retries were delaying every round).
+      if (row.event.created_at < cutoff || row.relays.every((r) => (row.attempts[r] ?? 0) >= maxAttempts)) { del.push(row.eventId); continue; }
       let changed = false;
       for (const r of row.relays) {
         if (!active.has(r) && !row.acked[r]) { row.acked[r] = true; changed = true; }
