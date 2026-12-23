@@ -167,7 +167,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     };
     const [preWraps, preOpen] = await Promise.all([
-      client.query({ kinds: [1059], '#p': [pub] }, relays).catch(() => [] as NostrEvent[]),
+      client.queryFast({ kinds: [1059], '#p': [pub] }, relays, 2000).catch(() => [] as NostrEvent[]),
       client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000).catch(() => [] as NostrEvent[]),
     ]);
     for (const w of [...preWraps, ...preOpen]) {
@@ -554,7 +554,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             });
             const ev = await rt.cfg.signer.signEvent(draft as EventTemplate);
             await rt.repo.ingestEvent(ev);
-            await client.publish(ev, relays).catch(() => []);
+            await client.publishFast(ev, relays).catch(() => []);
           }
           meta = { local: localRows.length, snap: snap.data.entries.length, missing: missing.length, stale: stale.length };
           pages = 1 + Math.ceil(missing.length / 80);

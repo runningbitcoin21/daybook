@@ -185,7 +185,7 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   if (!built) return null;
   let sent = 0;
   for (const ev of built.events) {
-    const [rep] = await client.publish(ev, relays).catch(() => [{ ok: false }]);
+    const [rep] = await client.publishFast(ev, relays).catch(() => [{ ok: false }]);
     if (rep && rep.ok) sent += 1;
   }
   if (sent > 0) {
@@ -193,6 +193,22 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
     await ctx.store.setMeta(key, prev);
     prevTsMap[cal] = tsNow;
     await ctx.store.setMeta(tsKey, prevTsMap);
+    // hygiene: delete previous generation's chunk events on relays (NIP-09), keep only current ts
+    const idKey = `v6:snapChunkIds:${pub}`;
+    const idsMap = (await ctx.store.getMeta<Record<string, string[]>>(idKey)) ?? {};
+    const oldIds = idsMap[cal] ?? [];
+    const newIds = built.events.filter((e) => e.kind === KINDS.snapChunk).map((e) => e.id);
+    if (oldIds.length > 0) {
+      const del = await ctx.signer.signEvent({
+        kind: KINDS.delete,
+        created_at: Math.max(tsNow, Math.floor(ctx.now() / 1000)),
+        tags: oldIds.map((id) => ['e', id]),
+        content: 'snapshot prune',
+      });
+      await client.publishFast(del, relays).catch(() => []);
+    }
+    idsMap[cal] = newIds;
+    await ctx.store.setMeta(idKey, idsMap);
   }
   return { sent, hash };
 }
@@ -228,7 +244,7 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
   if (prev[cal] === stamp) return false;
   let ok = false;
   for (const { client, relays } of clients) {
-    const reps = await client.publish(ev, relays).catch(() => []);
+    const reps = await client.publishFast(ev, relays).catch(() => []);
     if (reps.some((r) => r.ok)) ok = true;
   }
   if (ok) { prev[cal] = stamp; await ctx.store.setMeta(key, prev); manTsMap[cal] = manTs; await ctx.store.setMeta(manTsKey, manTsMap); }
@@ -290,8 +306,11 @@ export async function publishAck(ctx: Ctx, pub: string, cal: string, client: Rel
     tags: [['d', ackD(cal, pub)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)]],
     content: e.content,
   });
-  const reps = await client.publish(ev, relays).catch(() => []);
-  if (reps.some((r) => r.ok)) { ackTsMap[cal] = ackTs; await ctx.store.setMeta(ackTsKey, ackTsMap); ackLast[cal] = stampNow; await ctx.store.setMeta(ackLastKey, ackLast); }
+  ackTsMap[cal] = ackTs;
+  ackLast[cal] = stampNow;
+  await ctx.store.setMeta(ackTsKey, ackTsMap);
+  await ctx.store.setMeta(ackLastKey, ackLast);
+  void client.publishFast(ev, relays).catch(() => []); // no await: ack is advisory
 }
 
 export async function pullAcks(ctx: Ctx, pub: string, cal: string, client: RelayClient, relays: string[]): Promise<PeerAck[]> {

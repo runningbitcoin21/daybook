@@ -68,6 +68,20 @@ export class RelayClient {
     }));
   }
 
+  /** Hot-path publish: cap each relay at ms (default 600) — slow OK never blocks the round. */
+  async publishFast(event: NostrEvent, relays: string[] = this.relays, ms = 600): Promise<RelayReport[]> {
+    return Promise.all(relays.map(async (relay) => {
+      const t0 = Date.now();
+      try {
+        const r = await this.pool.ensureRelay(relay, { connectionTimeout: Math.min(this.connectTimeoutMs, ms) });
+        const reason = await this.withTimeout(r.publish(event), ms, 'publish');
+        return { relay, eventId: event.id, ok: true, reason: reason || undefined, ms: Date.now() - t0 };
+      } catch (err) {
+        return { relay, eventId: event.id, ok: false, reason: err instanceof Error ? err.message : String(err), ms: Date.now() - t0 };
+      }
+    }));
+  }
+
   /** Query all relays, dedupe by event id. One slow relay never blocks beyond timeout. */
   async query(filter: Filter, relays: string[] = this.relays): Promise<NostrEvent[]> {
     const wanted = filter;
@@ -140,10 +154,8 @@ export class RelayClient {
           } catch { /* ignore */ }
           pending -= 1;
           if (finished) return;
-          if (seen.size > 0 || pending === 0) {
-            // got data (or everyone empty): short grace to merge fast second relay, then resolve
-            if (!graceTimer) graceTimer = setTimeout(() => { clearTimeout(overall); done(); }, grace);
-          }
+          // first relay done (even empty): short merge grace, then resolve — slow relay fills next round
+          if (!graceTimer) graceTimer = setTimeout(() => { clearTimeout(overall); done(); }, grace);
         })();
       }
     });

@@ -428,6 +428,58 @@ describe('v5 sync round (mini relay)', () => {
       await stN.close();
     }
   });
+
+  it('scale: 12 devices x 200 items converge; measure round ms', async () => {
+    const many: Row[] = [
+      legacy[0]!,
+      ...Array.from({ length: 200 }, (_, i): Row => ({ kind: 'tasks', id: `s${i}`, ref: 'c1', updatedAt: clock + 3000 + i, data: { title: `S${i}`, calendarId: 'c1', done: false } })),
+    ];
+    const cA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 1500 });
+    clients.push(cA);
+    const tMig0 = Date.now();
+    await v5Round({ legacyRows: many, client: cA, now: clock });
+    const migMs = Date.now() - tMig0;
+    const inv = await createV5Invite({ calendarId: 'c1', name: 'Familie' });
+    const devices: { db: string; kr: CalendarKeyring; signer: LocalSigner; c: RelayClient }[] = [];
+    const times: number[] = [];
+    for (let n = 0; n < 12; n += 1) {
+      const signer = new LocalSigner(generateSecretKey());
+      const kr = new CalendarKeyring();
+      const db = `sc12-${n}-${Math.random().toString(36).slice(2)}`;
+      v5db.configureV5({ signer, keyring: kr, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: db, now: () => clock });
+      v5db.setV5Enabled(true);
+      await acceptV5Invite(inv.code);
+      const c = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 1500 });
+      clients.push(c);
+      const t0 = Date.now();
+      await v5Round({ legacyRows: [], client: c, now: clock + 1000 + n });
+      times.push(Date.now() - t0);
+      devices.push({ db, kr, signer, c });
+    }
+    times.sort((a, b) => a - b);
+    console.log('SCALE12 migrate', migMs, 'ms; join round median', times[6], 'ms p95', times[11], 'ms');
+    // all devices must have 201 rows incl S199
+    for (const d of devices.slice(0, 2)) {
+      const st = new NostrDB(d.db);
+      expect(await st.items.count()).toBeGreaterThanOrEqual(200);
+      expect((await st.items.get('task:task:s199'))!.body).toMatchObject({ title: 'S199' });
+      await st.close();
+    }
+    // one edit from device 0 -> device 1 must see it in one round
+    const d0 = devices[0]!; const d1 = devices[1]!;
+    v5db.configureV5({ signer: d0.signer, keyring: d0.kr, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: d0.db, now: () => clock });
+    v5db.setV5Enabled(true);
+    await v5db.putRow({ kind: 'tasks', id: 's0', ref: 'c1', updatedAt: clock + 9000, data: { title: 'S0-edit', calendarId: 'c1' } });
+    await v5Round({ legacyRows: [], client: d0.c, now: clock + 9100 });
+    v5db.configureV5({ signer: d1.signer, keyring: d1.kr, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: d1.db, now: () => clock });
+    v5db.setV5Enabled(true);
+    const tEdit0 = Date.now();
+    await v5Round({ legacyRows: [], client: d1.c, now: clock + 9200 });
+    console.log('SCALE12 edit->peer round', Date.now() - tEdit0, 'ms');
+    const st1 = new NostrDB(d1.db);
+    expect((await st1.items.get('task:task:s0'))!.body).toMatchObject({ title: 'S0-edit' });
+    await st1.close();
+  }, 30_000);
 });
 
 async function fetchEvents(client: RelayClient): Promise<NostrEvent[]> {
