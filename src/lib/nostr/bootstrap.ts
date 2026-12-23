@@ -16,12 +16,37 @@ let remoteCtx: { signer: NostrSigner; pub: string } | null = null;
 function activePub(): string { try { return localStorage.getItem(ACTIVE_PUB_KEY) ?? ''; } catch { return ''; } }
 function setActivePub(pub: string): void { try { if (pub) localStorage.setItem(ACTIVE_PUB_KEY, pub); } catch { /* ignore */ } }
 
-async function saveKeysafe(json: string): Promise<void> {
-  if (!remoteCtx) return;
+let lastKeysafe = '';
+let pendingKeysafe = '';
+let keysafeTimer: ReturnType<typeof setTimeout> | null = null;
+let keysafeBusy = false;
+function scheduleKeysafe(json: string, delay: number): void {
+  if (!remoteCtx || json === lastKeysafe) return;
+  pendingKeysafe = json;
+  if (keysafeTimer || keysafeBusy) return;
+  keysafeTimer = setTimeout(() => { keysafeTimer = null; void flushKeysafe(); }, delay);
+}
+async function flushKeysafe(): Promise<void> {
+  if (!remoteCtx || keysafeBusy || !pendingKeysafe) return;
+  const json = pendingKeysafe;
+  pendingKeysafe = '';
+  keysafeBusy = true;
   try {
     const ct = await remoteCtx.signer.nip44Encrypt(remoteCtx.pub, json);
     localStorage.setItem(keysafeKey(remoteCtx.pub), JSON.stringify({ enc: 'nip44', v: 1, ct }));
-  } catch { /* signer offline -> retried on next save */ }
+    lastKeysafe = json;
+  } catch {
+    // signer throttled/offline: retry once after a pause with the same JSON
+    if (!pendingKeysafe) pendingKeysafe = json;
+    setTimeout(() => { if (!keysafeBusy) { void flushKeysafe(); } }, 2000);
+  } finally {
+    keysafeBusy = false;
+    if (pendingKeysafe) scheduleKeysafe(pendingKeysafe, 300);
+  }
+}
+async function saveKeysafe(json: string): Promise<void> {
+  // Amber throttles per package: coalesce saves + never re-encrypt an unchanged keyring.
+  scheduleKeysafe(json, 500);
 }
 
 
@@ -303,6 +328,10 @@ export function teardownV5(): void {
   configureV5(null);
   keyCrypt = null;
   remoteCtx = null;
+  lastKeysafe = '';
+  pendingKeysafe = '';
+  if (keysafeTimer) { clearTimeout(keysafeTimer); keysafeTimer = null; }
+  keysafeBusy = false;
   try { localStorage.removeItem(NPUB_KEY); } catch { /* ignore */ }
 }
 

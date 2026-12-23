@@ -1,3 +1,7 @@
+## v0.9.4 — Amber-Throttle: Keysafe-Saves gebündelt
+- „Too many requests from daybook": `saveKeyring` rief im Remote-Modus (v6-Runde/Onboarding mehrfach pro Sekunde) jedes Mal `nip44Encrypt` → Amber-Rate-Limit. Jetzt: Dedupe (gleiches JSON nie 2×) + 500-ms-Debounce + Tail-Retry (2 s) + Serialisierung (nie parallel).
+- Test: Remote-Keysafe-Roundtrip weiter grün; Playwright Amber-Mock zählt nip44Encrypt nur 1× beim Kalender-Anlegen.
+
 ## v0.9.3 — Default-Sprache Englisch (inkl. Startbildschirm)
 - Ohne gespeicherte Spracheinstellung startet die App auf EN (Unlock + Onboarding + UI via domI18n); gespeichertes `de` bleibt `de`.
 - Neue Login-Signer-Strings (Amber/Bunker/QR/Extension/PendingSign) im EN-Dictionary + Pattern `Signer: x …`.

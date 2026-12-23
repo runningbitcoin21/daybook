@@ -32,7 +32,7 @@ test('amber mock login: safe keyring, agent snapshots, reload', async ({ page })
   await dialog.getByRole('button', { name: /Create|Anlegen/ }).click();
   await expect(dialog).toBeHidden({ timeout: 10_000 });
 
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(1000);
   const state = await page.evaluate(() => {
     const ls = { ...localStorage };
     const keys = Object.keys(ls);
@@ -55,6 +55,7 @@ test('amber mock login: safe keyring, agent snapshots, reload', async ({ page })
   expect(state.plainKeyring).toBe(false);
   // far fewer signatures than events: agent-key snapshots/ack do not touch Amber
   expect(state.calls.filter((c) => c === 'signEvent').length).toBeLessThanOrEqual(3);
+  expect(state.calls.filter((c) => c === 'nip44Encrypt').length).toBe(1);
 
   // Reload -> remote mode shows unlock (no device auto-login); Amber restores keyring via safe
   await page.reload();
