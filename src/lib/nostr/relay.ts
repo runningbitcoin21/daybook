@@ -129,7 +129,6 @@ export class RelayClient {
     return new Promise<NostrEvent[]>((resolve) => {
       const seen = new Map<string, NostrEvent>();
       let finished = false;
-      let pending = relays.length;
       let graceTimer: ReturnType<typeof setTimeout> | null = null;
       const done = () => {
         if (finished) return;
@@ -152,7 +151,6 @@ export class RelayClient {
               setTimeout(() => { try { sub.close(); } catch { /* ignore */ } res(); }, ms);
             });
           } catch { /* ignore */ }
-          pending -= 1;
           if (finished) return;
           // first relay done (even empty): short merge grace, then resolve — slow relay fills next round
           if (!graceTimer) graceTimer = setTimeout(() => { clearTimeout(overall); done(); }, grace);
