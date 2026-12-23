@@ -853,6 +853,7 @@ export function startLiveSync(): () => void {
       ws.send(JSON.stringify(['REQ', 'daybook-live', {
         kinds: [KINDS.calendar, KINDS.event, KINDS.task, KINDS.note, KINDS.habit, KINDS.habitLog, KINDS.goal, KINDS.calManifest, KINDS.snap, KINDS.ack],
         '#c': cals,
+        since: Math.floor(Date.now() / 1000) - 20, // no full-history replay: bursts of 2000 EVENTS were stalling iOS
       }]));
     };
     ws.onmessage = (msg) => {

@@ -1,3 +1,6 @@
+## v0.7.4.7 — Live-Sub ohne History-Flut
+- Live-REQ mit `since=now-20s`: vorher schickte jedes Öffnen/Reconnect alle 2000+ Events → kick-Debounce dauernd neu, iOS 20–40 s. Jetzt nur Delta; Rest per Tick.
+
 ## v0.7.4.6 — queryFast: erstes Relay gewinnt
 - Hot-Path-Queries warten nicht mehr auf beide Relays: erste Antwort + 120 ms Merge-Grace, max 1,5 s. Runde ~0,3–1 s statt 10–22 s, wenn Primal EOSE spät schickt.
 
