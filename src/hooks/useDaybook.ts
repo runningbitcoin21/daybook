@@ -122,7 +122,7 @@ export function useDaybookState(identity: Identity | null) {
   // v5: a local change schedules a background push (~0.5 s) instead of waiting for the tick.
   const kickSync = useCallback(() => {
     if (!identity) return;
-    if (isV5Active()) scheduleV5Round({}, 500);
+    if (isV5Active()) scheduleV5Round({}, 120);
     // v4-Server-Sync ist stillgelegt; v4-DB bleibt nur Import/Keys/Contacts
   }, [identity]);
 
