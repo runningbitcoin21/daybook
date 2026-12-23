@@ -4,6 +4,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type Event, type EventTemplate } from 'nostr-tools';
 import { getConversationKey } from 'nostr-tools/nip44';
 import { connectBunker } from './signer';
+import { createNostrConnect } from './bootstrap';
 
 type Sub = { id: string; ws: WebSocket; filters: Record<string, unknown>[] };
 const subs: Sub[] = [];
@@ -54,6 +55,7 @@ beforeAll(async () => {
           } else if (req.method === 'nip44_encrypt') result = nip44.encrypt(req.params[1], getConversationKey(bpSk, req.params[0]));
           else if (req.method === 'nip44_decrypt') result = nip44.decrypt(req.params[1], getConversationKey(bpSk, req.params[0]));
           else if (req.method === 'ping') result = 'pong';
+          else if (req.method === 'switch_relays') result = 'null';
           else throw new Error(`unknown ${req.method}`);
           const out = finalizeEvent({ kind: 24133, created_at: Math.floor(Date.now() / 1000), tags: [['p', ev.pubkey]], content: nip44.encrypt(JSON.stringify({ id: req.id, result }), conv) }, bpSk);
           events.push(out);
@@ -86,5 +88,28 @@ describe('bunker login (NIP-46) against mini relay + responder', () => {
     expect(await signer.nip44Decrypt(bpPub, ct)).toBe('hello');
     signer.close();
     expect(hex(bpSk).length).toBe(64);
+  }, 20_000);
+});
+
+describe('nostrconnect QR (client-initiated bunker)', () => {
+  it('scan reply by signer (secret) + login session', async () => {
+    const c = createNostrConnect([`ws://127.0.0.1:${port}`]);
+    const u = new URL(c.url);
+    expect(c.url.startsWith('nostrconnect://')).toBe(true);
+    const clientPub = u.host;
+    const secret = u.searchParams.get('secret')!;
+    const pending = c.connect();
+    await new Promise((r) => setTimeout(r, 150));
+    // simulate signer scanning the QR: answers with the secret
+    const scanEvent = finalizeEvent({
+      kind: 24133, created_at: Math.floor(Date.now() / 1000), tags: [['p', clientPub]],
+      content: nip44.encrypt(JSON.stringify({ id: 'scan-1', result: secret }), getConversationKey(bpSk, clientPub)),
+    }, bpSk);
+    events.push(scanEvent);
+    for (const sub of subs) if (sub.filters.some((f) => match(f, scanEvent))) sub.ws.send(JSON.stringify(['EVENT', sub.id, scanEvent]));
+    const { session, close } = await pending;
+    expect(session.pubkey).toBe(bpPub);
+    expect(session.signer.kind).toBe('bunker');
+    close();
   }, 20_000);
 });

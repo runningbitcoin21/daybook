@@ -1,3 +1,8 @@
+## v0.9.0 — Bunker-QR + Signer-Login-Release
+- Login-Sheet: **Bunker per QR** (`nostrconnect://` mit perms/secret/relays, QR-Bild + Copy-Link, `BunkerSigner.fromURI` → Session) zusätzlich zu `bunker://`-Link.
+- Docs: `docs/release-0.9.0.md` (Signer-Login + Sync v6), README/What's-new.
+- Tests: QR-Render-E2E, QR-Scan-Unit (Mini-Relay + Responder), Amber-Mock-E2E, Bunker `bunker://` Unit; Gate 251.
+
 ## v0.8.3 — P4: pendingSign + Bunker-Test
 - `pendingSign.ts`: Item-Sign schlägt fehl (Amber/Bunker offline) → verschlüsselter Draft in `daybook5:pendingSign` (ersetzen per address, max 200), Fehler `PendingSignError`; nächste Sync-Runde `repo.flushPending()` signiert, ingestiert, outboxed. Test: offline → queue → online → Zeile + outbox-fertig.
 - Bunker-E2E/Unit (`bunker.test.ts`): Mini-WS-Relay + NIP-46-Responder, `connectBunker(bunker://…)` → getPublicKey/signEvent/nip44Encrypt+Decrypt grün.

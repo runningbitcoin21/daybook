@@ -5,7 +5,8 @@ import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } 
 import * as db from '@/lib/db';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
-import { bootstrapV5, bootstrapV5Remote, loginWithAmber, loginWithBunker, storedSignerKind, teardownV5 } from '@/lib/nostr/bootstrap';
+import { bootstrapV5, bootstrapV5Remote, createNostrConnect, loginWithAmber, loginWithBunker, storedSignerKind, teardownV5 } from '@/lib/nostr/bootstrap';
+import QRCode from 'qrcode';
 import { installAmberBridge, Nip07Signer, type Nip07Provider } from '@/lib/nostr/signer';
 
 installAmberBridge();
@@ -47,6 +48,8 @@ export default function App() {
   const [pending, setPending] = useState<Identity | null>(null);
   const [bunkerUrl, setBunkerUrl] = useState(() => localStorage.getItem('daybook5:bunkerUrl') ?? '');
   const [showBunker, setShowBunker] = useState(false);
+  const [qr, setQr] = useState('');
+  const [qrImg, setQrImg] = useState('');
   const remoteRef = useRef(false);
   const bunkerCloseRef = useRef<(() => void) | null>(null);
 
@@ -117,6 +120,11 @@ export default function App() {
   useEffect(() => {
     window.__daybookIdentity = identity ?? undefined;
   }, [identity]);
+
+  useEffect(() => {
+    if (!qr) return;
+    void QRCode.toDataURL(qr, { margin: 1, width: 220, errorCorrectionLevel: 'L' }).then(setQrImg).catch(() => setQrImg(''));
+  }, [qr]);
 
   // v5 (Nostr) session: deterministic signer + master key from the unlocked identity.
   useEffect(() => {
@@ -247,6 +255,16 @@ export default function App() {
   }
   const [remoteKind, setRemoteKind] = useState('');
   function sayRemoteBusy(kind: string) { setRemoteKind(kind); }
+
+  async function connectQr() {
+    const c = createNostrConnect();
+    setQr(c.url);
+    await remoteLogin('bunker', async () => {
+      const r = await c.connect((u) => window.open(u, '_blank', 'noopener'));
+      bunkerCloseRef.current = r.close;
+      setQr('');
+    });
+  }
 
   async function connectAmber() {
     await remoteLogin('amber', async () => { await loginWithAmber(); });
@@ -384,6 +402,20 @@ export default function App() {
           </Button>
           {showBunker ? (
             <div className="space-y-2">
+              {!qr ? (
+                <Button variant="outline" className="w-full" disabled={busy} onClick={() => void connectQr()}>
+                  Per QR anmelden (nostrconnect)
+                </Button>
+              ) : (
+                <div className="space-y-2 rounded-lg border border-border p-2">
+                  {qrImg ? <img src={qrImg} alt="QR" className="mx-auto block size-[220px] rounded bg-white p-1" /> : null}
+                  <p className="break-all font-mono text-[10px] text-muted-foreground">{qr}</p>
+                  <Button size="sm" variant="ghost" className="w-full" onClick={() => { void navigator.clipboard?.writeText(qr); }}>
+                    nostrconnect-Link kopieren
+                  </Button>
+                  <p className="text-center text-[11px] text-muted-foreground">Mit Bunker/nsec.app scannen oder Link einfügen …</p>
+                </div>
+              )}
               <input
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
                 placeholder="bunker://…"

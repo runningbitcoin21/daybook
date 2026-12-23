@@ -1,8 +1,8 @@
-import { nip19 } from 'nostr-tools';
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import { exportMaster, type Identity } from '@/lib/crypto';
 import {updateV5Relays, configureV5, isV5Enabled, setV5Enabled} from './v5db';
 import { CalendarKeyring, bytesToB64url, calendarKeyBytes, type SharePayload } from './sharing';
-import { deriveLegacyNostrKeyFromIdentity, type NostrSigner } from './signer';
+import { BunkerNostrSigner, deriveLegacyNostrKeyFromIdentity, type NostrSigner } from './signer';
 
 export const RELAY_KEY = 'daybook5:relays';
 export const KEYRING_KEY = 'daybook5:keyring';
@@ -251,7 +251,6 @@ const unhex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseI
 
 export async function loginWithBunker(bunkerUrl: string, onAuth?: (url: string) => void): Promise<{ session: V5Session; close: () => void }> {
   const { connectBunker } = await import('./signer');
-  const { generateSecretKey } = await import('nostr-tools');
   const url = bunkerUrl.trim();
   let clientSecretKey: Uint8Array | undefined;
   try {
@@ -266,6 +265,31 @@ export async function loginWithBunker(bunkerUrl: string, onAuth?: (url: string) 
   const signer = await connectBunker(url, { clientSecretKey, onAuth: (u) => onAuth?.(u) });
   const session = await bootstrapV5Remote(signer, 'bunker');
   return { session, close: () => { try { signer.close(); } catch { /* ignore */ } } };
+}
+
+/** Client-initiated bunker login (nostrconnect QR): URL to show + promise resolving once signer approves. */
+export function createNostrConnect(relaysIn?: string[]): { url: string; connect: (onAuth?: (u: string) => void) => Promise<{ session: V5Session; close: () => void }> } {
+  const sk = generateSecretKey();
+  const clientPub = getPublicKey(sk);
+  const relays = (relaysIn ?? getRelays()).filter((r) => /^wss?:\/\//.test(r));
+  const secret = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const q = new URLSearchParams();
+  for (const r of relays) q.append('relay', r);
+  q.set('secret', secret);
+  q.set('name', 'Daybook');
+  q.set('perms', 'get_public_key,sign_event:30300,sign_event:30301,sign_event:30302,sign_event:30303,sign_event:30304,sign_event:30305,sign_event:30306,sign_event:30307,sign_event:30310,sign_event:30311,sign_event:30312,sign_event:30313,nip44_encrypt,nip44_decrypt');
+  const url = `nostrconnect://${clientPub}?${q.toString()}`;
+  return {
+    url,
+    connect: async (onAuth?: (u: string) => void) => {
+      const { BunkerSigner } = await import('nostr-tools/nip46');
+      const { SimplePool } = await import('nostr-tools/pool');
+      const inner = await BunkerSigner.fromURI(sk, url, { pool: new SimplePool(), onauth: onAuth });
+      const signer = new BunkerNostrSigner(inner);
+      const session = await bootstrapV5Remote(signer, 'bunker');
+      return { session, close: () => { try { signer.close(); } catch { /* ignore */ } } };
+    },
+  };
 }
 
 export function storedSignerKind(): SignerKind {

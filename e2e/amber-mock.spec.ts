@@ -77,3 +77,12 @@ test('amber mock login: safe keyring, agent snapshots, reload', async ({ page })
   expect(after.ready).toBe(true);
   expect(after.plain).toContain('"role":"write"');
 });
+
+test('bunker QR (nostrconnect) renders in login sheet', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('daybook4:lang', 'en'));
+  await page.goto('/');
+  await page.getByRole('button', { name: /Bunker/ }).click();
+  await page.getByRole('button', { name: /Per QR anmelden/ }).click();
+  await expect(page.locator('img[alt="QR"]')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/nostrconnect:\/\//)).toBeVisible();
+});
