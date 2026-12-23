@@ -1,3 +1,6 @@
+## v0.10.9 — Default-Relays: daybook-Relay + Primal
+- Frisch installierte Geräte (Amber/Bunker) hatten nur `relay.primal.net` → Primal liefert Snapshot-Chunks/Replaceables unzuverlässig → `snap=0`, Walk-Fallback, 5–22 s Runden. `DEFAULT_RELAYS` = **[relay.daybook…, relay.primal.net]**; alte „nur Primal"-Einstellung wird einmalig migriert.
+
 ## v0.10.8 — Perf-Test + Snapshot-Cache/RAM + parallel Publish
 - Neuer **Perf-Test** (`syncv5.test.ts`): 7 Cals / 2200 Items (1301/353/140/104/94/6/2) auf Mini-Relay → **warm round 0,7 s, Edit-Runde 0,77 s** (vorher im selben Setup 6–7 s mit Pull-Overlap).
 - `fetchSnapshot`: **RAM-Cache** (cacheId) vor IndexedDB-JSON-Parse → p0-1301-Cache-Hit spart ~0,3–0,5 s/Runde.

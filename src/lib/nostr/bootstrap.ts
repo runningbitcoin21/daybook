@@ -54,7 +54,8 @@ async function saveKeysafe(json: string): Promise<void> {
 
 
 /** Public fallback relays; the family relay can be added above/below them. */
-export const DEFAULT_RELAYS = ['wss://relay.primal.net'];
+export const DEFAULT_RELAYS = ['wss://relay.daybook.srv1804058.hstgr.cloud', 'wss://relay.primal.net'];
+const OLD_DEFAULT_RELAY = 'wss://relay.primal.net';
 
 export function normalizeRelays(input: string | string[]): string[] {
   const parts = (Array.isArray(input) ? input : input.split(/[,\s]+/))
@@ -76,7 +77,14 @@ export function getRelays(): string[] {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
         const clean = normalizeRelays(parsed.filter((x): x is string => typeof x === 'string'));
-        if (clean.length > 0) return clean;
+        if (clean.length > 0) {
+          // Migration: old builds defaulted to Primal only (slow, drops snapshot chunks) -> add the family relay.
+          if (clean.length === 1 && clean[0] === OLD_DEFAULT_RELAY) {
+            try { localStorage.setItem(RELAY_KEY, JSON.stringify(DEFAULT_RELAYS)); } catch { /* ignore */ }
+            return [...DEFAULT_RELAYS];
+          }
+          return clean;
+        }
       }
     }
   } catch { /* ignore */ }
