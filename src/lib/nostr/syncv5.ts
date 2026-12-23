@@ -1031,6 +1031,25 @@ export async function v5Stats(): Promise<V5Stats | null> {
 }
 
 /** Forget which keys were backed up and wrap every key in the keyring again (publish next rounds). */
+/** Rebuild + republish snapshots for all calendars (repair button). */
+export async function rebuildSnapshots(): Promise<number> {
+  const rt = getV5Runtime();
+  if (!rt) throw new Error('v5 inactive');
+  const pub = await rt.cfg.signer.getPublicKey();
+  const relays = rt.cfg.relays ?? [];
+  if (relays.length === 0) return 0;
+  await rt.store.setMeta(`v6:snapPub:${pub}`, {});
+  await rt.store.setMeta(`v6:snapTs:${pub}`, {});
+  const client = clientFor(relays);
+  const sctx = { store: rt.store, keyring: rt.cfg.keyring, signer: rt.cfg.signer, now: () => rt.cfg.now?.() ?? Date.now() };
+  let n = 0;
+  for (const p of rt.cfg.keyring.all()) {
+    const r = await publishSnapshotIfChanged(sctx, pub, p.cal, client, relays);
+    n += r?.sent ?? 0;
+  }
+  return n;
+}
+
 export async function rewrapAllKeys(): Promise<number> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');

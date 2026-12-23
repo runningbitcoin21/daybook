@@ -428,6 +428,34 @@ describe('v5 sync round (mini relay)', () => {
     expect((await storeA.items.get('task:task:t1'))!.deleted).toBe(true);
     await storeA.close();
   });
+
+  it('v6 scales: 4 fresh devices converge from snapshot in one round each', async () => {
+    const many: Row[] = [
+      ...legacy,
+      ...Array.from({ length: 30 }, (_, i): Row => ({ kind: 'tasks', id: `m${i}`, ref: 'c1', updatedAt: clock + 3000 + i, data: { title: `Task ${i}`, calendarId: 'c1', done: false } })),
+    ];
+    const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 1500 });
+    clients.push(clientA);
+    const rA = await v5Round({ legacyRows: many, client: clientA, now: clock });
+    expect(rA.migrated).toBe(33);
+    const inv = await createV5Invite({ calendarId: 'c1', name: 'Familie' });
+    for (let n = 0; n < 4; n += 1) {
+      const signerN = new LocalSigner(generateSecretKey());
+      const krN = new CalendarKeyring();
+      const dbN = `scale-${n}-${Math.random().toString(36).slice(2)}`;
+      v5db.configureV5({ signer: signerN, keyring: krN, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbN, now: () => clock });
+      v5db.setV5Enabled(true);
+      await acceptV5Invite(inv.code);
+      const clientN = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 1500 });
+      clients.push(clientN);
+      const rN = await v5Round({ legacyRows: [], client: clientN, now: clock + 1000 + n * 10 });
+      expect(rN.applied).toBeGreaterThanOrEqual(32);
+      const stN = new NostrDB(dbN);
+      expect(await stN.items.count()).toBeGreaterThanOrEqual(32);
+      expect((await stN.items.get('task:task:m29'))!.body).toMatchObject({ title: 'Task 29' });
+      await stN.close();
+    }
+  });
 });
 
 async function fetchEvents(client: RelayClient): Promise<NostrEvent[]> {

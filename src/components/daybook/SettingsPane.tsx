@@ -31,7 +31,7 @@ import { isTimeFuzz } from '@/lib/nostr/codec';
 import { addDeviceAddress, getDevicePubkeys, setDevicePubkeys } from '@/lib/nostr/sharing';
 import { publishMyProfile } from '@/lib/nostr/contactNostr';
 import { DonateCard } from '@/components/daybook/DonateCard';
-import { acceptV5Invite, createV5Invite, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
+import { acceptV5Invite, createV5Invite, rebuildSnapshots, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
@@ -712,6 +712,12 @@ export function SettingsPane({
                 onClick={() => { void rewrapAllKeys().then((n) => toast({ title: `${n} Keys gesichert` })); }}
               >
                 Keys neu sichern
+              </Button>
+              <Button
+                variant="ghost" size="sm" className="h-8 text-xs" disabled={!v5On}
+                onClick={() => { void rebuildSnapshots().then((n) => { toast({ title: 'Snapshots neu gebaut', description: `${n} Events` }); scheduleV5Round({}, 300); }); }}
+              >
+                Snapshot neu bauen
               </Button>
               <Button
                 variant="ghost" size="sm" className="h-8 text-xs"
