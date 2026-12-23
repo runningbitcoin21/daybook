@@ -1,3 +1,6 @@
+## v0.7.4.6 — queryFast: erstes Relay gewinnt
+- Hot-Path-Queries warten nicht mehr auf beide Relays: erste Antwort + 120 ms Merge-Grace, max 1,5 s. Runde ~0,3–1 s statt 10–22 s, wenn Primal EOSE spät schickt.
+
 ## v0.7.4.5 — Resume-Reset + Rundendauer sichtbar
 - Bei visibilitychange/pageshow/focus: Relay-Pool neu (tote iOS-Sockets) + sofortiger Tick; Status zeigt `· N ms` je Runde.
 

@@ -110,6 +110,45 @@ export class RelayClient {
     return [...seen.values()];
   }
 
+  /** Hot path: resolve on the FIRST relay that finishes (small merge grace), never wait for a slow relay. */
+  async queryFast(filter: Filter, relays: string[] = this.relays, ms = 1500, grace = 120): Promise<NostrEvent[]> {
+    return new Promise<NostrEvent[]>((resolve) => {
+      const seen = new Map<string, NostrEvent>();
+      let finished = false;
+      let pending = relays.length;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        resolve([...seen.values()]);
+      };
+      const overall = setTimeout(done, ms);
+      if (relays.length === 0) { clearTimeout(overall); resolve([]); return; }
+      for (const relay of relays) {
+        void (async () => {
+          try {
+            const r = await this.pool.ensureRelay(relay, { connectionTimeout: Math.min(this.connectTimeoutMs, ms) });
+            if (finished) return;
+            await new Promise<void>((res) => {
+              const sub = r.subscribe([filter], {
+                onevent: (ev) => { if (!finished) seen.set(ev.id, ev); },
+                oneose: () => { try { sub.close(); } catch { /* ignore */ } res(); },
+              });
+              setTimeout(() => { try { sub.close(); } catch { /* ignore */ } res(); }, ms);
+            });
+          } catch { /* ignore */ }
+          pending -= 1;
+          if (finished) return;
+          if (seen.size > 0 || pending === 0) {
+            // got data (or everyone empty): short grace to merge fast second relay, then resolve
+            if (!graceTimer) graceTimer = setTimeout(() => { clearTimeout(overall); done(); }, grace);
+          }
+        })();
+      }
+    });
+  }
+
   /** Query with pagination for relays that cap each REQ (e.g. Primal 500): walks `until` backwards. */
   async queryAll(filter: Filter, relays: string[] = this.relays, pageLimit = 500, maxPages = 20, onPage?: (page: number, got: number, total: number) => void): Promise<NostrEvent[]> {
     const seen = new Map<string, NostrEvent>();
