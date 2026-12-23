@@ -5,7 +5,10 @@ import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } 
 import * as db from '@/lib/db';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
-import { bootstrapV5, teardownV5 } from '@/lib/nostr/bootstrap';
+import { bootstrapV5, bootstrapV5Remote, loginWithAmber, loginWithBunker, storedSignerKind, teardownV5 } from '@/lib/nostr/bootstrap';
+import { installAmberBridge, Nip07Signer, type Nip07Provider } from '@/lib/nostr/signer';
+
+installAmberBridge();
 import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { acceptV5Invite } from '@/lib/nostr/syncv5';
 import { parseInviteFragment } from '@/lib/nostr/sharing';
@@ -42,6 +45,10 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Identity | null>(null);
+  const [bunkerUrl, setBunkerUrl] = useState(() => localStorage.getItem('daybook5:bunkerUrl') ?? '');
+  const [showBunker, setShowBunker] = useState(false);
+  const remoteRef = useRef(false);
+  const bunkerCloseRef = useRef<(() => void) | null>(null);
 
 
   const daybook = useDaybookState(identity);
@@ -85,7 +92,7 @@ export default function App() {
             return;
           }
         }
-        if (!saved || localStorage.getItem('daybook4:locked') === '1') {
+        if (!saved || localStorage.getItem('daybook4:locked') === '1' || storedSignerKind() !== 'local') {
           setPhase('unlock');
           return;
         }
@@ -113,7 +120,7 @@ export default function App() {
 
   // v5 (Nostr) session: deterministic signer + master key from the unlocked identity.
   useEffect(() => {
-    if (!identity || !isV5Enabled()) return;
+    if (!identity || !isV5Enabled() || remoteRef.current) return;
     let alive = true;
     void bootstrapV5(identity).catch((err) => {
       if (alive) console.error('v5 bootstrap failed', err);
@@ -173,6 +180,7 @@ export default function App() {
     setBusy(true);
     setError('');
     setPending(null);
+    const wasRemote = remoteRef.current;
     try {
       if (pass.length < 8) throw new Error('Mindestens 8 Zeichen.');
       // Notbremse: kein Knopf bleibt ewig auf „Bitte warten …" hängen.
@@ -181,7 +189,9 @@ export default function App() {
       if (stored && stored !== id.verifier) throw new Error('Passphrase passt nicht zu diesem Konto.');
       if (isV5Enabled()) {
         // v5: identity is derived locally; no v4 server round-trip / "new account?" prompt.
+        remoteRef.current = false;
         await withTimeout(finish(id), 15_000, 'Anmeldung dauert zu lange — Seite neu laden.');
+        if (wasRemote) await withTimeout(bootstrapV5(id), 15_000, 'Anmeldung dauert zu lange — Seite neu laden.');
         return;
       }
       try {
@@ -201,6 +211,56 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Remote signer (Amber/Bunker/Extension): the local v4 DB gets a random device identity,
+   *  Nostr identity comes from the signer; keyring safe is NIP-44-self. */
+  async function remoteLogin(kind: 'amber' | 'bunker' | 'nip07', connect: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      let devPass = localStorage.getItem('daybook5:remoteDevice');
+      if (!devPass) { devPass = randomHex(24); localStorage.setItem('daybook5:remoteDevice', devPass); }
+      const id = await withTimeout(deriveIdentity(devPass), 15_000, 'Ableitung dauert zu lange.');
+      const prev = await db.getMeta<string>(META_ID);
+      if (prev && prev !== id.accountId) {
+        try { await db.clearAll(); } catch { /* ignore */ }
+        sync.forgetToken();
+      }
+      await db.setMeta(META_ID, id.accountId);
+      await db.setMeta(META_VERIFIER, id.verifier);
+      await db.setMeta(META_KEY, { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt });
+      localStorage.removeItem('daybook4:locked');
+      setPass('');
+      remoteRef.current = true;
+      sayRemoteBusy(kind);
+      setIdentity(id);
+      setPhase('ready');
+      await connect();
+    } catch (err) {
+      remoteRef.current = false;
+      setError(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const [remoteKind, setRemoteKind] = useState('');
+  function sayRemoteBusy(kind: string) { setRemoteKind(kind); }
+
+  async function connectAmber() {
+    await remoteLogin('amber', async () => { await loginWithAmber(); });
+  }
+  async function connectBunker() {
+    if (!bunkerUrl.trim().startsWith('bunker://')) { setError('Bunker-Link beginnt mit bunker://'); return; }
+    await remoteLogin('bunker', async () => {
+      const r = await loginWithBunker(bunkerUrl, (u) => window.open(u, '_blank', 'noopener'));
+      bunkerCloseRef.current = r.close;
+    });
+  }
+  async function connectExt() {
+    const prov = (window as unknown as { nostr?: Nip07Provider }).nostr;
+    if (!prov) { setError('Keine Nostr-Extension gefunden.'); return; }
+    await remoteLogin('nip07', async () => { await bootstrapV5Remote(new Nip07Signer(prov), 'nip07'); });
   }
 
   async function clearDevice() {
@@ -244,6 +304,9 @@ export default function App() {
   function lock() {
     sync.forgetToken();
     teardownV5();
+    try { bunkerCloseRef.current?.(); } catch { /* ignore */ }
+    bunkerCloseRef.current = null;
+    remoteRef.current = false;
     localStorage.setItem('daybook4:locked', '1');
     setIdentity(null);
     window.__daybookIdentity = undefined;
@@ -308,6 +371,37 @@ export default function App() {
         <Button disabled={busy || phase === 'loading'} onClick={() => void unlock()}>
           {phase === 'loading' ? 'Lade …' : busy ? 'Bitte warten …' : 'Entsperren'}
         </Button>
+        <div className="mt-2 space-y-2 border-t border-border/60 pt-3">
+          <p className="text-[11px] text-muted-foreground">Oder mit Signer anmelden (Schlüssel bleibt in der App):</p>
+          {(window as unknown as { DaybookAmber?: unknown }).DaybookAmber ? (
+            <Button variant="outline" className="w-full" disabled={busy || phase === 'loading'} onClick={() => void connectAmber()}>
+              Mit Amber anmelden
+            </Button>
+          ) : null}
+          <Button variant="outline" className="w-full" disabled={busy || phase === 'loading'} onClick={() => setShowBunker((v) => !v)}>
+            Bunker (Remote-Signer)
+          </Button>
+          {showBunker ? (
+            <div className="space-y-2">
+              <input
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+                placeholder="bunker://…"
+                value={bunkerUrl}
+                onChange={(e) => setBunkerUrl(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void connectBunker()}
+              />
+              <Button className="w-full" disabled={busy || !bunkerUrl.trim()} onClick={() => void connectBunker()}>
+                Verbinden
+              </Button>
+            </div>
+          ) : null}
+          {(window as unknown as { nostr?: unknown }).nostr ? (
+            <Button variant="outline" className="w-full" disabled={busy || phase === 'loading'} onClick={() => void connectExt()}>
+              Browser-Extension (NIP-07)
+            </Button>
+          ) : null}
+          {busy && remoteKind ? <p className="text-xs text-muted-foreground">Signer: {remoteKind} …</p> : null}
+        </div>
         <span className="hidden" data-build={randomHex(3)} />
       </main>
     );

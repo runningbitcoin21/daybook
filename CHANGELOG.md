@@ -1,3 +1,9 @@
+## v0.8.1 — Login-Sheet + Amber-Plugin (P3)
+- Login-Screen: **Amber** (nur wenn `window.DaybookAmber`), **Bunker** (`bunker://` Input, onauth öffnet Tab, URL gemerkt), **Extension** (nur `window.nostr`); Passphrase bleibt Default.
+- Remote-Login nutzt lokale Device-Identity (random `daybook5:remoteDevice`) für v4-DB; Nostr-Identität kommt vom Signer; Reload mit Remote-Kind → Unlock-Screen (kein Auto-Login mit Geräte-Key).
+- `AmberPlugin.java` (Capacitor): `isAvailable/getPublicKey/signEvent/nip44Encrypt/nip44Decrypt` via NIP-55-Intents, `installAmberBridge()` mappt auf `window.DaybookAmber`.
+- APK 0.8.1/8001 mit Plugin gebaut.
+
 ## v0.8.0 — Signer-Core (P1+P2)
 - Keyring pro npub (`daybook5:keyring:<pub>` + Legacy-Migration), `daybook5:activePub`, `daybook5:signerKind`.
 - Remote login API: `bootstrapV5Remote(signer, kind)`, `loginWithAmber()`, `loginWithBunker(url, onAuth)` mit persistierter Bunker-Session (`{sk,url}`).

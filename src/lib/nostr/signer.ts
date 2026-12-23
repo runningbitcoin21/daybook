@@ -186,3 +186,27 @@ export async function deriveLegacyNostrKeyFromIdentity(id: Identity): Promise<Lo
 export function newLocalSigner(): LocalSigner {
   return new LocalSigner(generateSecretKey());
 }
+
+
+/** Wires window.DaybookAmber to the native Capacitor plugin (APK only). Call once at startup. */
+export function installAmberBridge(): void {
+  const g = globalThis as unknown as { Capacitor?: { Plugins?: { Amber?: Record<string, (o: Record<string, unknown>) => Promise<unknown>> } }; DaybookAmber?: Nip55Bridge };
+  const p = g.Capacitor?.Plugins?.Amber;
+  if (!p || g.DaybookAmber) return;
+  const str = (v: unknown) => {
+    if (typeof v === 'string') return v;
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      if (typeof o.event === 'string') return o.event;
+      if (typeof o.result === 'string') return o.result;
+      if (typeof o.value === 'string') return o.value;
+    }
+    return String(v ?? '');
+  };
+  g.DaybookAmber = {
+    async getPublicKey() { return str(await p.getPublicKey({})); },
+    async signEvent(eventJson: string, currentUser?: string) { return str(await p.signEvent({ event: eventJson, currentUser: currentUser ?? '' })); },
+    async nip44Encrypt(pubkey: string, plaintext: string, currentUser?: string) { return str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })); },
+    async nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string) { void pubkey; return str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })); },
+  };
+}
