@@ -3,7 +3,7 @@
 Local-first calendar, tasks, notes and habits — private by default, shared over Nostr relays.
 Runs as a PWA (phone + desktop) and as an Android app via Capacitor; listed on [Zapstore](https://zapstore.dev).
 
-> **Status:** v0.6.0 — **Nostr-native v5** is the default: addressable events per item (kinds 30300–30307),
+> **Status:** v0.7.4.8 — **Sync v6**: rev-LWW, snapshot index (30311/30312), key manifests (30310 d=cal), device acks (30313). Items stay addressable (kinds 30300–30307),
 > NIP-44 bodies, NIP-59 gift-wrap invites, calendar keys at rest (AES-GCM), keyring rotation with fallbacks,
 > restore on peer deletions, contacts synced as kind 30307. v4 IndexedDB stays as one-time import source.
 > See [CHANGELOG.md](CHANGELOG.md) and [docs/NOSTR.md](docs/NOSTR.md).

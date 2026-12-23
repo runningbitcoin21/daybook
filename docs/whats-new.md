@@ -1,5 +1,13 @@
 # What's new
 
+## v0.7.4.8 — Sync v6 (snapshot index + manifests + fast rounds)
+- **Deterministic merge**: every item carries `rev`; LWW by rev, tombstones rev+1 (clock/fuzz/backdating no longer affects correctness).
+- **Snapshot index**: `30311 snap:<cal>` header + `30312` chunks `[[d,rev],…]` (420/chunk, writer-atomic `snap:<cal>:<ts>:<writer8>:<i>`), old generations pruned via kind-5; round = header → diff (`missing/stale`) → `#d` fetch → stale re-put same rev → rebuild if changed.
+- **Key manifests**: `30310 d=cal:<cal>` `{epoch,key,alts,members,keyhash}` pull-based; wraps remain fallback.
+- **Ack/diag**: `30313 d=ack:<cal>:<dev>`; Diagnose `local/snap miss stale locked peer`, status shows `· N ms`.
+- **Speed**: hot path `queryFast` (first relay + 120 ms grace, 2–2.5 s cap), 1 snap-header REQ for all cals, ack batch 1 REQ/20 s, live-notify sub `since=now-20s`, visible tick 2.5 s, pool reset on wake.
+- Measured (real relays): join 1.06 s, write 0.88 s, receive **0.74 s**; 12 devices × 200 items: join median 1.08 s, edit→peer 0.97 s.
+
 ## v5 sync hardening
 - Shared calendars are indexed with a single-letter `c` tag (works on public relays like Primal).
 - Cursor follows the newest seen event (not wall clock); 1h delta + newest-100 head pull + 60s full reconcile.
