@@ -4,7 +4,7 @@ import type { Event as NostrEvent } from 'nostr-tools';
 import { KINDS, type ItemType } from './kinds';
 import type { DexieItemStore, ItemRow } from './dexie';
 import type { CalendarKeyring, SharePayload } from './sharing';
-import { decryptBody, encryptWithKey } from './sharing';
+import { decryptBody, decryptWithKey, encryptWithKey } from './sharing';
 import type { NostrSigner } from './signer';
 import type { RelayClient } from './relay';
 
@@ -60,6 +60,15 @@ async function enc(ctx: Ctx, cal: string, obj: unknown): Promise<{ key: string; 
   return { ...k, content: encryptWithKey(k.key, JSON.stringify(obj)) };
 }
 
+function decRaw(ctx: Ctx, cal: string, ct: string): unknown | null {
+  for (const k of ctx.keyring.keysFor(cal, ctx.keyring.current(cal)?.epoch ?? 0)) {
+    try { return JSON.parse(decryptWithKey(k, ct)) as unknown; } catch { /* next */ }
+  }
+  const cur = ctx.keyring.current(cal);
+  if (!cur) return null;
+  try { return JSON.parse(decryptWithKey(cur.key, ct)) as unknown; } catch { return null; }
+}
+
 function dec(ctx: Ctx, cal: string, ct: string): Record<string, unknown> | null {
   for (const k of ctx.keyring.keysFor(cal, ctx.keyring.current(cal)?.epoch ?? 0)) {
     const b = decryptBody(k, ct);
@@ -91,7 +100,7 @@ export async function buildSnapshot(ctx: Ctx, cal: string, pub: string, tsOverri
     events.push(await ctx.signer.signEvent({
       kind: KINDS.snapChunk,
       created_at: header.ts,
-      tags: [['d', `snap:${cal}:${header.ts}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
+      tags: [['d', `snap:${cal}:${header.ts}:${pub.slice(0, 8)}:${i}`], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(k.epoch)]],
       content: encryptWithKey(k.key, json),
     }));
   }
@@ -104,7 +113,6 @@ export async function buildSnapshot(ctx: Ctx, cal: string, pub: string, tsOverri
   });
   events.push(headerEv);
   const hash = fnv(JSON.stringify(entries));
-  void pub;
   return { events, header, hash };
 }
 
@@ -118,11 +126,11 @@ export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): Snap
     const entries: Entry[] = [];
     let ok = true;
     for (let i = 0; i < body.chunks.length; i += 1) {
-      const dNew = `snap:${cal}:${body.ts}:${i}`; const dOld = `snap:${cal}:${i}`;
-      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && (t[1] === dNew || t[1] === dOld)))
+      const dNew = `snap:${cal}:${body.ts}:${he.pubkey.slice(0, 8)}:${i}`; const dOld = `snap:${cal}:${body.ts}:${i}`; const dOld0 = `snap:${cal}:${i}`;
+      const ce = events.filter((e) => e.kind === KINDS.snapChunk && e.tags.some((t) => t[0] === 'd' && (t[1] === dNew || t[1] === dOld || t[1] === dOld0)))
         .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0];
       if (!ce) { ok = false; break; }
-      const plain = dec(ctx, cal, ce.content);
+      const plain = decRaw(ctx, cal, ce.content);
       if (!plain || !Array.isArray(plain)) { ok = false; break; }
       const json = JSON.stringify(plain);
       if (fnv(json) !== body.chunks[i]) { ok = false; break; }
@@ -149,14 +157,15 @@ export async function fetchSnapshot(ctx: Ctx, pub: string, cal: string, client: 
     const data = parseSnapshot(ctx, cal, [newest]);
     return data ? { data, hash: stateHash(data.entries) } : null;
   }
-  const cacheId = `${body.ts}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`;
+  const wp = newest.pubkey.slice(0, 8);
+  const cacheId = `${body.ts}:${wp}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`;
   if (hit && hit.ts === body.ts && (hit as { id?: string }).id === cacheId) return { data: { header: body, entries: hit.entries }, hash: hit.hash };
-  const dlist = body.chunks.flatMap((_, i) => [`snap:${cal}:${body.ts}:${i}`, `snap:${cal}:${i}`]);
+  const dlist = body.chunks.flatMap((_, i) => [`snap:${cal}:${body.ts}:${wp}:${i}`, `snap:${cal}:${body.ts}:${i}`, `snap:${cal}:${i}`]);
   const chunks = await client.query({ kinds: [KINDS.snapChunk], '#d': dlist, limit: 100 }, relays).catch(() => [] as NostrEvent[]);
   const data = parseSnapshot(ctx, cal, [newest, ...chunks]);
   if (!data) return null;
   const hash = stateHash(data.entries);
-  cache[cal] = { ts: body.ts, id: `${body.ts}:${body.count}:${body.chunks.length}:${body.chunks[0] ?? ''}`, entries: data.entries, hash };
+  cache[cal] = { ts: body.ts, id: cacheId, entries: data.entries, hash };
   await ctx.store.setMeta(cacheKey, cache);
   return { data, hash };
 }

@@ -74,8 +74,9 @@ export async function migrateV4Rows(rows: Row[], opts: MigrateV4Options): Promis
     }
     const createdAt = updatedAt > 0 ? Math.floor(updatedAt / 1000) : nowSec;
     const d = addressFor(type, id, iso);
+    const rev = updatedAt > 0 ? updatedAt : createdAt * 1000;
     const draft = buildItemDraft({
-      type, id, iso, cal, body, epoch: key.epoch,
+      type, id, iso, cal, body, epoch: key.epoch, rev,
       createdAt, encryptedContent: encryptWithKey(key.key, JSON.stringify(body)),
     });
     const event = await opts.signer.signEvent(draft as EventTemplate);

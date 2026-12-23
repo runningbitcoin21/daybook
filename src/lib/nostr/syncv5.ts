@@ -503,8 +503,19 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           for (const ev of uniq.values()) { pulled += 1; newest = Math.max(newest, ev.created_at); newestSeen = Math.max(newestSeen, ev.created_at); pulledIds.add(ev.id); }
           if (uniq.size > 0) result.applied += await rt.repo.ingestEvents([...uniq.values()]);
           for (const st of stale.slice(0, 150)) {
-            if (!st.body && !localByD.get(addressFor(st.type, st.id, st.iso))?.deleted) continue;
-            await rt.repo.put({ type: st.type, id: st.id, iso: st.iso, cal: st.cal, body: st.body });
+            const row = localByD.get(addressFor(st.type, st.id, st.iso));
+            if (!row) continue;
+            const rev = rowRev(row);
+            const bodyKeep = row.deleted ? null : { ...(row.body ?? rt.repo.read(row) ?? {}), rev };
+            const kk = rt.repo.keyFor(row.cal, row.epoch);
+            const draft = buildItemDraft({
+              type: row.type, id: row.id, iso: row.iso, cal: row.cal, epoch: row.epoch, createdAt: Math.floor(nowMs() / 1000),
+              body: bodyKeep, rev, deleted: row.deleted,
+              encryptedContent: kk && !row.deleted ? encryptWithKey(kk.key, JSON.stringify(bodyKeep)) : undefined,
+            });
+            const ev = await rt.cfg.signer.signEvent(draft as EventTemplate);
+            await rt.repo.ingestEvent(ev);
+            await client.publish(ev, relays).catch(() => []);
           }
           meta = { local: localRows.length, snap: snap.data.entries.length, missing: missing.length, stale: stale.length };
           pages = 1 + Math.ceil(missing.length / 80);

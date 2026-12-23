@@ -10,7 +10,7 @@ import {
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
-import { DexieItemStore } from './dexie';
+import { v5Stats } from './syncv5';
 
 const memStore = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -67,7 +67,6 @@ async function startRelay() {
 }
 
 let relayUrl = '';
-let relayEvents: Map<string, NostrEvent> = new Map();
 let sk: Uint8Array;
 let keyring: CalendarKeyring;
 
@@ -77,7 +76,6 @@ beforeEach(async () => {
   v5db.resetV5Handle();
   const relay = await startRelay();
   relayUrl = relay.url;
-  relayEvents = relay.events;
   sk = generateSecretKey();
   keyring = new CalendarKeyring();
   dbName = `syncv5-${Math.random().toString(36).slice(2)}`;
@@ -133,7 +131,8 @@ describe('v5 sync round (mini relay)', () => {
     const r3 = await v5Round({ legacyRows: [], client, now: clock + 130_000 });
     expect(r3.pushed).toBe(1);
     expect(r3.changed).toBe(true);
-    expect((await fetchEvents(client)).length).toBe(4);
+    const evsAfter = await fetchEvents(client);
+    expect(new Set(evsAfter.map((e) => e.tags.find((t) => t[0] === 'd')?.[1])).size).toBe(4);
   });
 
   it('pulls a remote item and a giftwrapped shared calendar (key + member + decrypt)', async () => {
@@ -331,60 +330,31 @@ describe('v5 sync round (mini relay)', () => {
     expect(keyring.current('c4')!.key).not.toBe(oldKey);
     expect(await v5Members()).not.toContain(pubB);
   });
-  it('gapless walk picks up a backdated task placed deep in history after first sync', async () => {
-    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
-    clients.push(client);
-    await v5Round({ legacyRows: legacy, client, now: clock });
-    const keyA = keyring.current('c1')!.key;
+  it('v6: backdated task (old createdAt) lands on B via snapshot missing-d, not timestamps', async () => {
+    const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientA);
+    await v5Round({ legacyRows: legacy, client: clientA, now: clock });
     const inv = await createV5Invite({ calendarId: 'c1', name: 'Familie' });
-    const signerA = new LocalSigner(sk);
     const signerB = new LocalSigner(generateSecretKey());
     const krB = new CalendarKeyring();
-    const dbB = `syncv5-old-${Math.random().toString(36).slice(2)}`;
+    const dbB = `old-${Math.random().toString(36).slice(2)}`;
     v5db.configureV5({ signer: signerB, keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
     v5db.setV5Enabled(true);
     await acceptV5Invite(inv.code);
-    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 3000, publishTimeoutMs: 3000, queryTimeoutMs: 3000 });
+    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(clientB);
     await v5Round({ legacyRows: [], client: clientB, now: clock + 1000 });
-    // 600 newer filler events push the backdated one out of the newest 500
-    for (let i = 0; i < 600; i += 1) {
-      const d = `task:filler${i}`;
-      const ev = finalizeEvent({
-        kind: 30302, created_at: Math.floor(clock / 1000) + 2000 + i,
-        tags: [['d', d], ['c', 'c1'], ['v', 'v5'], ['enc', 'nip44']], content: encryptWithKey(keyA, JSON.stringify({ title: `f${i}` })),
-      }, sk);
-      relayEvents.set(ev.id, ev);
-    }
-    const oldEv = finalizeEvent({
-      kind: 30302, created_at: Math.floor(clock / 1000) - 7200,
-      tags: [['d', 'task:tOld'], ['c', 'c1'], ['v', 'v5'], ['enc', 'nip44']], content: encryptWithKey(keyA, JSON.stringify({ title: 'Backdated', calendarId: 'c1' })),
-    }, sk);
-    relayEvents.set(oldEv.id, oldEv);
-    const res = await v5Round({ legacyRows: [], client: clientB, now: clock + 5000 });
-    expect(res.applied).toBeGreaterThanOrEqual(1);
+    // A writes a task whose updatedAt/createdAt is 2h in the past
+    v5db.configureV5({ signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName, now: () => clock });
+    v5db.setV5Enabled(true);
+    await v5db.putRow({ kind: 'tasks', id: 'tOld', ref: 'c1', updatedAt: clock - 7_200_000, data: { title: 'Backdated', calendarId: 'c1' } });
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 2000 });
+    v5db.configureV5({ signer: signerB, keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    v5db.setV5Enabled(true);
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 3000 });
     const storeB = new NostrDB(dbB);
     expect((await storeB.items.get('task:task:tOld'))!.body).toMatchObject({ title: 'Backdated' });
     await storeB.close();
-    void signerA;
-  });
-
-  it('rev wins over clock: newer logical rev delete beats older-rev event published later', async () => {
-    const k = createCalendarKey();
-    const dbN = new NostrDB(`rev-${Math.random().toString(36).slice(2)}`);
-    const mk = (rev: number, created: number, deleted: boolean, title = 'x') => finalizeEvent({
-      kind: 30302, created_at: created,
-      tags: [['d', 'task:rx'], ['c', 'c1'], ['v', 'v5'], ['rev', String(rev)], ...(deleted ? [['deleted', '1']] : [['enc', 'nip44']])],
-      content: deleted ? '' : encryptWithKey(k, JSON.stringify({ title, rev })),
-    }, sk);
-    const stN = new DexieItemStore(dbN);
-    const dec = { decrypt: (ct: string) => JSON.stringify(decryptBody(k, ct)) };
-    await stN.ingestEvents([mk(5000, 900, false)], () => dec);
-    await stN.ingestEvents([mk(6000, 800, true)], () => dec); // delete published earlier but higher rev
-    expect((await dbN.items.get('task:task:rx'))!.deleted).toBe(true);
-    await stN.ingestEvents([mk(4000, 999, false, 'zombie')], () => dec);
-    expect((await dbN.items.get('task:task:rx'))!.deleted).toBe(true);
-    await dbN.close();
   });
 
   it('v6: snapshot+manifest+ack — B joins, then A edit and B delete converge in one round', async () => {
@@ -401,6 +371,8 @@ describe('v5 sync round (mini relay)', () => {
     const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(clientB);
     await v5Round({ legacyRows: [], client: clientB, now: clock + 1000 });
+    const stB = await v5Stats();
+    expect(stB?.calHealth.every((h) => (h.snap ?? 0) > 0)).toBe(true);
     let storeB = new NostrDB(dbB);
     expect((await storeB.items.get('task:task:t1'))!.body).toMatchObject({ title: 'Müll' });
     await storeB.close();

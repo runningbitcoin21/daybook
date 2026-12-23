@@ -69,10 +69,10 @@ export class ItemRepo {
     const k = this.keyFor(cal);
     if (cal && k?.role === 'read') throw new Error('calendar is read-only');
     const prev = await this.opts.store.get(input.type, input.id, input.iso);
-    const prevRev = prev?.rev ?? (prev?.body && typeof prev.body.rev === 'number' ? prev.body.rev : 0);
-    const rev = Math.max(this.now(), (prevRev || 0) + 1);
-    const bodyWithRev = input.body ? { ...input.body, rev } : null;
+    const prevRev = prev?.rev || (prev?.body && typeof prev.body.rev === 'number' ? prev.body.rev : 0) || (prev ? prev.createdAt * 1000 : 0);
     const base = input.createdAt ?? Math.floor(this.now() / 1000);
+    const rev = Math.max(this.now(), prevRev + 1, base * 1000 + 1);
+    const bodyWithRev = input.body ? { ...input.body, rev } : null;
     const createdAt = nextCreatedAt(prev?.createdAt, base);
     const deleted = input.body === null;
     const draft = buildItemDraft({
