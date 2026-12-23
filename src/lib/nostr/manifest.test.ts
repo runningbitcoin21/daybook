@@ -29,10 +29,10 @@ describe('manifest: unchanged cal never asks the (remote) signer', () => {
     const clients = [{ client, relays: ['ws://x'] }];
     const first = await publishManifestIfChanged(ctx, pub, 'cM', clients);
     expect(first).toBe(true);
-    expect(signs).toBe(1);
+    expect(signs).toBe(0); // manifest is signed by the per-calendar agent key
     // unchanged: stamp matches -> returns false WITHOUT calling signer
     const second = await publishManifestIfChanged(ctx, pub, 'cM', clients);
     expect(second).toBe(false);
-    expect(signs).toBe(1);
+    expect(signs).toBe(0);
   });
 });

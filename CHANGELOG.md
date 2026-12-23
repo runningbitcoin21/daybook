@@ -1,3 +1,9 @@
+## v0.9.6 — Amber ruhigstellen: ContentResolver + Pacing + Manifest agent
+- Java `tryContent` zuerst (NIP-55 ContentResolver, „remember": kein Activity/Popup) für `SIGN_EVENT`/`NIP44_ENCRYPT`/`NIP44_DECRYPT`; Intent nur Fallback.
+- JS Bridge: **700-ms-Pacing + Serialisierung** aller Amber-Intents (`getPublicKey` sofort), Ring-Log `daybook5:signLog`; Unlock zeigt bei Fehler die letzten 8 Calls mit Timestamp.
+- Manifest (30310) jetzt **Agent-Key**-signiert (Reader prüfen nur `#d` + cal-Key) → Kalender-anlegen: nur 1 Amber-Sign (cal) + Keysafe 1× (debounced 1,5 s).
+- Tests: manifest signs=0 (Agent), Keysafe-Debounce 1,5 s, E2E 4 passed.
+
 ## v0.9.5 — Manifest-Sign-Rootcause
 - `publishManifestIfChanged` signierte das Manifest **vor** dem Stamp-Vergleich: jede Runde (Tick 2.5 s/Live/Timer) ein Identity-Sign → Amber-Popups „zwischendurch" + Rate-Limit. Jetzt Stamp-Check (epoch/keyhash/members/alts) **vor** enc/sign; unverändert = 0 Signer-Calls.
 - Test `manifest.test.ts`: zweiter Aufruf gleicher Cal → `false` und `signs` bleibt 1.

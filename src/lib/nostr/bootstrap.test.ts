@@ -146,7 +146,7 @@ describe('remote signer login (Amber/Bunker core)', () => {
     const key = createCalendarKey();
     kr.add(buildSharePayload({ cal: 'cR', epoch: 0, key, role: 'write' }));
     saveKeyring(kr);
-    await new Promise((r) => setTimeout(r, 900));
+    await new Promise((r) => setTimeout(r, 2000));
     const safe = localStorage.getItem(keysafeKey(s.pubkey));
     expect(safe && safe.includes('nip44')).toBe(true);
     expect(localStorage.getItem(`${KEYRING_KEY}:${s.pubkey}`)).toBeNull();

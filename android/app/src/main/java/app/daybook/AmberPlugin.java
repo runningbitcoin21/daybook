@@ -1,6 +1,7 @@
 package app.daybook;
 
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -71,6 +72,37 @@ public class AmberPlugin extends Plugin {
   @ActivityCallback
   private void onDecrypt(PluginCall call, ActivityResult res) { finish(call, res, false); }
 
+  /** NIP-55 ContentResolver: background call for "remembered" permissions (no Activity, no popup). */
+  private boolean tryContent(PluginCall call, String method, String payload, String pubkey, String user, boolean isSign) {
+    try {
+      Uri uri = Uri.parse("content://" + AMBER + "." + method);
+      Cursor c = getContext().getContentResolver().query(uri, new String[]{payload, pubkey == null ? "" : pubkey, user == null ? "" : user}, null, null, null);
+      if (c == null) return false;
+      try {
+        if (!c.moveToFirst()) return false;
+        int rej = c.getColumnIndex("rejected");
+        if (rej >= 0 && c.getInt(rej) != 0) { call.reject("vom Nutzer abgelehnt"); return true; }
+        int ir = c.getColumnIndex("result");
+        String result = ir >= 0 && !c.isNull(ir) ? c.getString(ir) : "";
+        JSObject out = new JSObject();
+        if (isSign) {
+          int ie = c.getColumnIndex("event");
+          String ev = ie >= 0 && !c.isNull(ie) ? c.getString(ie) : null;
+          if (ev == null && result != null && result.startsWith("{")) ev = result;
+          if (ev == null) return false; // not signed -> fallthrough to intent
+          out.put("event", ev);
+        } else {
+          if (result == null) return false;
+          out.put("result", result);
+        }
+        call.resolve(out);
+        return true;
+      } finally { c.close(); }
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   private static String permsJson() {
     try {
       JSONArray a = new JSONArray();
@@ -95,6 +127,8 @@ public class AmberPlugin extends Plugin {
     try {
       JSONObject tpl = new JSONObject(call.getString("event", "{}"));
       if (!tpl.has("created_at")) tpl.put("created_at", System.currentTimeMillis() / 1000);
+      String user0 = call.getString("currentUser", null);
+      if (tryContent(call, "SIGN_EVENT", tpl.toString(), "", user0, true)) return;
       Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:" + tpl.toString()));
       i.setPackage(AMBER);
       i.putExtra("type", "sign_event");
@@ -108,7 +142,9 @@ public class AmberPlugin extends Plugin {
 
   @PluginMethod
   public void nip44Encrypt(PluginCall call) {
-    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:" + call.getString("plaintext", "")));
+    String plain = call.getString("plaintext", "");
+    if (tryContent(call, "NIP44_ENCRYPT", plain, call.getString("pubkey", ""), call.getString("currentUser", null), false)) return;
+    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:" + plain));
     i.setPackage(AMBER);
     i.putExtra("type", "nip44_encrypt");
     i.putExtra("pubkey", call.getString("pubkey", ""));
@@ -119,7 +155,9 @@ public class AmberPlugin extends Plugin {
 
   @PluginMethod
   public void nip44Decrypt(PluginCall call) {
-    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:" + call.getString("ciphertext", "")));
+    String cipher = call.getString("ciphertext", "");
+    if (tryContent(call, "NIP44_DECRYPT", cipher, call.getString("pubkey", ""), call.getString("currentUser", null), false)) return;
+    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("nostrsigner:" + cipher));
     i.setPackage(AMBER);
     i.putExtra("type", "nip44_decrypt");
     i.putExtra("pubkey", call.getString("pubkey", ""));

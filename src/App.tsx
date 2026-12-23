@@ -370,6 +370,14 @@ export default function App() {
           Gleiche Passphrase wie auf deinen Geräten. Andere Kalender holst du danach in der App mit einem Code.
         </p>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? (() => {
+          try {
+            const log = JSON.parse(localStorage.getItem('daybook5:signLog') ?? '[]') as { m: string; t: number }[];
+            if (!log.length) return null;
+            const t0 = log[0].t;
+            return <p className="break-all font-mono text-[9px] text-muted-foreground">signer: {log.slice(-8).map((e) => `${e.m}+${((e.t - t0) / 1000).toFixed(1)}s`).join(' · ')}</p>;
+          } catch { return null; }
+        })() : null}
         {pending ? (
           <div className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-xs">
             <p className="font-medium">Diese Passphrase gehört zu keinem Konto — neu anlegen?</p>

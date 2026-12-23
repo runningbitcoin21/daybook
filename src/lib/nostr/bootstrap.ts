@@ -46,7 +46,7 @@ async function flushKeysafe(): Promise<void> {
 }
 async function saveKeysafe(json: string): Promise<void> {
   // Amber throttles per package: coalesce saves + never re-encrypt an unchanged keyring.
-  scheduleKeysafe(json, 500);
+  scheduleKeysafe(json, 1500);
 }
 
 

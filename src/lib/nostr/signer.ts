@@ -204,14 +204,48 @@ export function installAmberBridge(): void {
     }
     return String(v ?? '');
   };
+  // Serialize + pace intents: Amber rejects bursts ("too many requests from <pkg>"). Content-Resolver calls
+  // are fast; 700 ms spacing is invisible for one edit and keeps multi-request flows under the limit.
+  let chain: Promise<unknown> = Promise.resolve();
+  let lastAt = 0;
+  const paced = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = async () => {
+      const wait = Math.max(0, 700 - (Date.now() - lastAt));
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastAt = Date.now();
+      return fn();
+    };
+    const p = chain.then(run, run);
+    chain = p.catch(() => undefined);
+    return p;
+  };
+  const log = (m: string) => {
+    try {
+      const raw = localStorage.getItem('daybook5:signLog');
+      const arr = raw ? (JSON.parse(raw) as { m: string; t: number }[]) : [];
+      arr.push({ m, t: Date.now() });
+      localStorage.setItem('daybook5:signLog', JSON.stringify(arr.slice(-30)));
+    } catch { /* ignore */ }
+  };
   g.DaybookAmber = {
     async getPublicKey() {
       const raw = str(await p.getPublicKey({}));
+      log('getPublicKey');
       if (raw.startsWith('npub1')) { try { return decode(raw).data as string; } catch { /* keep */ } }
       return raw;
     },
-    async signEvent(eventJson: string, currentUser?: string) { return str(await p.signEvent({ event: eventJson, currentUser: currentUser ?? '' })); },
-    async nip44Encrypt(pubkey: string, plaintext: string, currentUser?: string) { return str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })); },
-    async nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string) { void pubkey; return str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })); },
+    async signEvent(eventJson: string, currentUser?: string) {
+      log('sign_event');
+      return paced(async () => str(await p.signEvent({ event: eventJson, currentUser: currentUser ?? '' })));
+    },
+    async nip44Encrypt(pubkey: string, plaintext: string, currentUser?: string) {
+      log('nip44_encrypt');
+      return paced(async () => str(await p.nip44Encrypt({ pubkey, plaintext, currentUser: currentUser ?? '' })));
+    },
+    async nip44Decrypt(pubkey: string, ciphertext: string, currentUser?: string) {
+      void pubkey;
+      log('nip44_decrypt');
+      return paced(async () => str(await p.nip44Decrypt({ ciphertext, currentUser: currentUser ?? '' })));
+    },
   };
 }

@@ -241,7 +241,7 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
   const manTsKey = `v6:manTs:${pub}`;
   const manTsMap = (await ctx.store.getMeta<Record<string, number>>(manTsKey)) ?? {};
   const manTs = Math.max(Math.floor(ctx.now() / 1000), (manTsMap[cal] ?? 0) + 1);
-  const ev = await ctx.signer.signEvent({
+  const ev = await agentSigner(cal).signEvent({
     kind: KINDS.calManifest,
     created_at: manTs,
     tags: [['d', manifestD(cal)], ['c', cal], ['v', 'v6'], ['enc', 'nip44'], ['epoch', String(cur.epoch)], ['kh', body.keyhash]],
