@@ -177,7 +177,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       client.queryFast({ kinds: [1059], '#p': [pub] }, relays, 2000).catch(() => [] as NostrEvent[]),
       client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000).catch(() => [] as NostrEvent[]),
     ]);
-    for (const w of [...preWraps, ...preOpen]) {
+    // Envelopes first (1 decrypt, cal in clear tags); only fall back to 1059 giftwraps (2 decrypts)
+    // when no unseen envelope is available -> fresh Amber restore stays at 1 request per calendar.
+    const openNew = preOpen.filter((w) => !seen.has(w.id));
+    const wrapsNew = preWraps.filter((w) => !seen.has(w.id));
+    for (const w of [...openNew, ...(openNew.length === 0 ? wrapsNew : [])]) {
       if (seen.has(w.id)) continue;
       try {
         let opened: Opened;

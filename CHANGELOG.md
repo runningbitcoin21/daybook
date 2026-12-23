@@ -1,3 +1,7 @@
+## v0.10.2 — Restore: Envelopes vor 1059
+- Wrap-Pull verarbeitet **30310-Envelopes zuerst** und lässt 1059-Giftwraps nur als Fallback, wenn kein neues Envelope da ist → frische Installation macht **1 Decrypt/Kalender** statt 1059(2)+Envelope(1) = 3 (Throttle-Falle); Alt-1059 kommen erst in Folgerunden dran.
+- Hintergrund: Relay hat pro Kalender genau 1 self-Envelope (`cal`-Tag im Klartext) — Probe bestätigt.
+
 ## v0.10.1 — Frisch-Install-Restore (gleicher npub)
 - Self-Backup: 1059-Self-Giftwrap weggelassen, nur noch 30310 `t=daybook-key` NIP-44-Envelope → **1 Decrypt pro Kalender** beim Restore (vorher 3); andere Geräte/Member bekommen weiter 1059+Envelope.
 - Restore merkt `daybook:onboarded` und Index schließt den Welcome-Wizard automatisch, sobald Kalender ankommen (kein „Welcome trotz Restore").
