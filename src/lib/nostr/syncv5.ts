@@ -129,6 +129,12 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
   const pulledIds = new Set<string>();
 
+  // 0a) pending remote-sign drafts: sign + publish now that the signer may be back
+  try {
+    const flushed = await rt.repo.flushPending();
+    if (flushed > 0) { result.changed = true; result.applied += flushed; }
+  } catch { /* signer still offline */ }
+
   // 0) wraps first: a self-backup wrap means this npub already has v5 data -> restore, don't re-import v4
   const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
   let restored = false;

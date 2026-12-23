@@ -1,3 +1,8 @@
+## v0.8.3 — P4: pendingSign + Bunker-Test
+- `pendingSign.ts`: Item-Sign schlägt fehl (Amber/Bunker offline) → verschlüsselter Draft in `daybook5:pendingSign` (ersetzen per address, max 200), Fehler `PendingSignError`; nächste Sync-Runde `repo.flushPending()` signiert, ingestiert, outboxed. Test: offline → queue → online → Zeile + outbox-fertig.
+- Bunker-E2E/Unit (`bunker.test.ts`): Mini-WS-Relay + NIP-46-Responder, `connectBunker(bunker://…)` → getPublicKey/signEvent/nip44Encrypt+Decrypt grün.
+- Gate 250/250.
+
 ## v0.8.2 — Remote-Login-Fixes (nach Amber-Mock-Test)
 - `putRow` schrieb den Keyring direkt als Klartext (`daybook5:keyring`) → jetzt `saveKeyring` (remote: NIP-44-Safe, local: scoped/encrypted). Kein Klartext-Keyring mehr im Remote-Modus.
 - Remote-Login verbindet den Signer **vor** dem UI-Start (Keyring-Safe war sonst leer, weil Onboarding vor remoteCtx lief).

@@ -6,6 +6,7 @@ import type { DexieOutbox } from './dexie';
 import type { CalendarKeyring } from './sharing';
 import { decryptBody, encryptWithKey } from './sharing';
 import type { NostrSigner } from './signer';
+import { loadPending, PendingSignError, queuePending, savePendingList } from './pendingSign';
 
 export interface ItemRepoOptions {
   store: DexieItemStore;
@@ -81,13 +82,42 @@ export class ItemRepo {
       encryptedContent: k && !deleted ? encryptWithKey(k.key, JSON.stringify(bodyWithRev)) : undefined,
       deleted,
     });
-    const event = await this.opts.signer.signEvent(draft as EventTemplate);
+    const address = addressFor(input.type, input.id, input.iso);
+    let event: NostrEvent;
+    try {
+      event = await this.opts.signer.signEvent(draft as EventTemplate);
+    } catch (err) {
+      // Remote signer offline/timeout: keep the encrypted draft and retry in flushPending().
+      const pendingId = `${input.type}:${input.id}:${input.iso ?? ''}`;
+      queuePending({ id: pendingId, draft: draft as EventTemplate, address, relays: this.opts.relays ?? [], cal, epoch: k?.epoch ?? 0, createdAt: this.now() });
+      const wrapped = new PendingSignError(pendingId);
+      (wrapped as Error & { cause?: unknown }).cause = err;
+      throw wrapped;
+    }
     await this.opts.store.ingest(event, { decrypt: this.decryptFor(cal, k?.epoch) });
     if (this.opts.outbox && (this.opts.relays?.length ?? 0) > 0) {
-      await this.opts.outbox.enqueue(event, this.opts.relays ?? [], addressFor(input.type, input.id, input.iso));
+      await this.opts.outbox.enqueue(event, this.opts.relays ?? [], address);
     }
     const row = await this.opts.store.get(input.type, input.id, input.iso);
     return { event, row };
+  }
+
+  /** Sign + ingest queued drafts (signer back online). Returns how many went through. */
+  async flushPending(): Promise<number> {
+    const list = loadPending();
+    if (list.length === 0) return 0;
+    const rest = [];
+    let done = 0;
+    for (const p of list) {
+      try {
+        const ev = await this.opts.signer.signEvent(p.draft);
+        await this.opts.store.ingest(ev, { decrypt: this.decryptFor(p.cal, p.epoch) });
+        if (this.opts.outbox && p.relays.length > 0) await this.opts.outbox.enqueue(ev, p.relays, p.address);
+        done += 1;
+      } catch { rest.push(p); }
+    }
+    if (done > 0) savePendingList(rest);
+    return done;
   }
 
   async remove(type: ItemType, id: string, opts: { iso?: string; cal?: string; createdAt?: number } = {}): Promise<PutItemResult> {
