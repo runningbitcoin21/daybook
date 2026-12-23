@@ -1,3 +1,8 @@
+## v0.10.1 — Frisch-Install-Restore (gleicher npub)
+- Self-Backup: 1059-Self-Giftwrap weggelassen, nur noch 30310 `t=daybook-key` NIP-44-Envelope → **1 Decrypt pro Kalender** beim Restore (vorher 3); andere Geräte/Member bekommen weiter 1059+Envelope.
+- Restore merkt `daybook:onboarded` und Index schließt den Welcome-Wizard automatisch, sobald Kalender ankommen (kein „Welcome trotz Restore").
+- E2E-Probe (Mock-Amber, echter Relay): frische Storage + DB gelöscht → Login → Keyring (Name/Key/Role) zurück, Onboarding zu, Calls: 1× decrypt pro Altkalender.
+
 ## v0.10.0 — Signer-Login release + live invite pickup
 - Live-Notify: zweite WS-Sub `#p` (1059 giftwrap + 30310 key envelope) → Einladung/Key kommt in ~1 s an statt bis 2,5 s Tick.
 - Docs: `docs/release-0.10.0.md`, README/What's-new; APK 10000.

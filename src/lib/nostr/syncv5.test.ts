@@ -105,7 +105,7 @@ describe('v5 sync round (mini relay)', () => {
     clients.push(client);
     const r1 = await v5Round({ legacyRows: legacy, client, now: clock });
     expect(r1.migrated).toBe(3);
-    expect(r1.pushed).toBe(5); // 3 items + self key wrap (1059 + 30310 envelope)
+    expect(r1.pushed).toBe(4); // 3 items + self key envelope (30310; no self giftwrap)
     expect(r1.changed).toBe(true);
     expect(keyring.current('c1')).not.toBeNull();
     expect(memStore.get('daybook5:keyring')).toContain('c1');
@@ -237,8 +237,9 @@ describe('v5 sync round (mini relay)', () => {
     ];
     const ra = await v5Round({ legacyRows: rows, client: clientA, now: clock + 2000 });
     expect(ra.migrated).toBe(2);
-    const wraps = await clientA.query({ kinds: [1059], '#p': [await new LocalSigner(sk).getPublicKey()] });
-    expect(wraps.length).toBeGreaterThanOrEqual(1);
+    const selfPub = await new LocalSigner(sk).getPublicKey();
+    const wraps = await clientA.query({ kinds: [30310], '#p': [selfPub], '#t': ['daybook-key'] });
+    expect(wraps.length).toBeGreaterThanOrEqual(1); // plain self envelope = 1 decrypt on restore
 
     // fresh device, same passphrase/npub, empty keyring
     const krB = new CalendarKeyring();
@@ -286,7 +287,7 @@ describe('v5 sync round (mini relay)', () => {
     await v5db.putRow({ kind: 'calendars', id: 'c3', ref: 'c3', updatedAt: clock, data: { name: 'Reise', color: '#fff' } });
     await v5db.putRow({ kind: 'tasks', id: 't3', ref: 'c3', updatedAt: clock + 1000, data: { title: 'Koffer' } });
     const ra = await v5Round({ legacyRows: [], client: clientA, now: clock + 2000 });
-    expect(ra.pushed).toBe(4); // 2 items + self key wrap (1059 + 30310 envelope)
+    expect(ra.pushed).toBe(3); // 2 items + self key envelope (30310)
 
     // device B (own key, fresh v5 DB) joins via link
     const skB = generateSecretKey();

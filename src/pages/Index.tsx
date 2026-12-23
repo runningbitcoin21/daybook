@@ -115,6 +115,13 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
       setWelcome(true);
     }
   }, [welcome, daybook.status, daybook.calendars.length]);
+  // Restored from relay (fresh install, same npub): calendars arrived -> close welcome wizard.
+  useEffect(() => {
+    if (welcome && daybook.calendars.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setWelcome(false);
+    }
+  }, [welcome, daybook.calendars.length]);
   // Erst nach kurzer Tipp-Pause suchen — sonst springt die Ansicht ab dem
   // zweiten Buchstaben weg, während man noch tippt.
   // Suche startet erst auf Bestätigung (Enter oder Lupe), nicht nach Zeit.

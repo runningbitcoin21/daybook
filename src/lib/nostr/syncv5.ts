@@ -145,6 +145,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       if (opened.sender === pub) {
         restored = true;
         await addInvite(rt, pub, opened.payload, opened.sender);
+        try { localStorage.setItem('daybook:onboarded', '1'); } catch { /* ignore */ }
         return;
       }
       const curKey = rt.cfg.keyring.keyFor(opened.payload.cal, opened.payload.epoch);
@@ -806,8 +807,11 @@ async function ensureSelfWraps(rt: Rt, pub: string, relays: string[]): Promise<n
     const id = `${p.cal}:${p.epoch}:${fp}:${recipients.length}:${rid}`;
     if (done.has(id)) continue;
     const payload: SharePayload = { ...p, v: 5, createdAt: Math.floor(Date.now() / 1000) };
+    // Self-restore uses the plain NIP-44 envelope (1 decrypt per cal) — a self-giftwrap costs 2 decrypts
+    // (Amber/Bunker round-trips) and throttled Amb. Other devices/members still get both (1059 + envelope).
+    const others = recipients.filter((r) => r !== pub);
     const wraps = [
-      ...(await wrapShareInvites({ sender: rt.cfg.signer, recipients, payload })),
+      ...(others.length > 0 ? await wrapShareInvites({ sender: rt.cfg.signer, recipients: others, includeSelf: false, payload }) : []),
       ...(await sealOpenInvites({ sender: rt.cfg.signer, recipients, payload })),
     ];
     for (const w of wraps) await rt.outbox.enqueue(w, relays, `self:${id}:${w.id.slice(0, 8)}`);
