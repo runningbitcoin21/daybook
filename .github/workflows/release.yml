@@ -84,21 +84,25 @@ jobs:
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -n "$KS" ]; then
-            KS="$KS" python3 - <<'PY'
-          import base64, os, re
-          raw = os.environ.get('KS', '')
-          b = re.sub(r'[^A-Za-z0-9+/=]', '', raw).rstrip('=')
-          b += '=' * ((4 - len(b) % 4) % 4)
-          data = base64.b64decode(b)
-          open('android/app/daybook-release.jks', 'wb').write(data)
-          print('keystore written:', len(raw), 'chars ->', len(data), 'bytes, magic', data[:4].hex())
-          PY
-            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" 2>&1 | grep -E 'daybook|SHA|error|Error|password' || true
-            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" >/dev/null 2>&1 && echo 'keystore verified' || echo 'WARN: keytool verify failed (alias/pass?)'
-          else
-            echo "no keystore secret -> debug signing"
-          fi
+          set +e
+          {
+            echo "KS_len=${#KS} PASS_len=${#ANDROID_KEYSTORE_PASS} ALIAS=${ANDROID_KEY_ALIAS}"
+            if [ -n "$KS" ]; then
+              python3 -c "import base64,os,re;raw=os.environ['KS'];b=re.sub(r'[^A-Za-z0-9+/=]','',raw).rstrip('=');b+='='*((4-len(b)%4)%4);d=base64.b64decode(b);open('android/app/daybook-release.jks','wb').write(d);print('decoded',len(raw),'->',len(d),'bytes magic',d[:8].hex())"
+              echo "python_exit=$?"
+              ls -l android/app/daybook-release.jks
+              keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" 2>&1 | sed -n '1,8p'
+            else
+              echo "no keystore secret -> debug signing"
+            fi
+          } > diag.txt 2>&1
+          cat diag.txt
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag
+          path: diag.txt
       - name: Build APK (release, fallback debug)
         env:
           VERSION_NAME: ${{ steps.v.outputs.name }}
