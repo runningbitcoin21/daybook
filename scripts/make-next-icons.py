@@ -29,8 +29,11 @@ for src, dst, size in JOBS:
     d = ImageDraw.Draw(im)
     bw = int(W * 0.36)
     pad = int(W * 0.055)
-    x1, y1 = W - pad, H - pad
-    x0, y0 = x1 - bw, y1 - bw
+    # N badge on the LEFT side (bottom-left) so it is distinct from the stable icon
+    x0 = pad
+    x1 = x0 + bw
+    y1 = H - pad
+    y0 = y1 - bw
     r = int(bw * 0.22)
     d.rounded_rectangle([x0, y0, x1, y1], radius=r, fill=(139, 233, 193, 255), outline=(11, 15, 14, 255), width=max(2, int(W * 0.012)))
     f = font(int(bw * 0.72))
