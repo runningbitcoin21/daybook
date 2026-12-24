@@ -258,7 +258,7 @@ export function SettingsPane({
       icon: ShieldCheck,
       summary: devices.length ? `${devices.length} ${devices.length === 1 ? 'Gerät' : 'Geräte'}` : 'Keine hinterlegt.',
     },
-    { id: 'about', label: 'Über Daybook', desc: 'Version und Hinweise', icon: Info, summary: window.__daybookBuild || '—' },
+    { id: 'about', label: 'Über Daybook', desc: 'Version und Hinweise', icon: Info, summary: window.__daybookVersion || window.__daybookBuild || '—' },
   ];
 
   const bodies: Record<CatId, ReactNode> = {
