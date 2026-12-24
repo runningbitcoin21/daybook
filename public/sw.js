@@ -1,7 +1,7 @@
 // Service Worker: App-Hülle offline verfügbar halten.
 // Regeln: Sync-API immer ans Netz (frische Daten bzw. Fehler), Hülle aus dem
 // Cache, sobald das Netz fehlt. HTML network-first, damit neue Builds ankommen.
-const SHELL = 'daybook-shell-v8';
+const SHELL = 'daybook-shell-v9';
 const SHELL_FILES = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-180.png', '/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -29,6 +29,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/sync/')) return;
+  // Next-Kanal (/next/): nie in den Stable-SW-Cache mischen (eigene Assets/Hashes, sonst schwarzer Screen).
+  if (url.pathname === '/next' || url.pathname.startsWith('/next/')) return;
 
   const isNavigation = req.mode === 'navigate';
   const isAsset = url.pathname.startsWith('/assets/');

@@ -1,4 +1,5 @@
 ## Unreleased — Next channel (web reload, no version spam)
+- Fix: Stable-SW überspringt `/next/*` komplett (kein Cache-Mix) + Shell v9 → Next-PWA nach Deploy nicht mehr schwarz; Next-Navigation überschreibt `/index.html` nicht mehr.
 - Next-PWA: eigenes Manifest (`/next/manifest-next.webmanifest`, start_url `/next/`, Name „Daybook Next") + Icons mit **N**-Badge (`next-icon-*.png`, Script `scripts/make-next-icons.py`); Manifest/Apple-Icon/Favicon werden auf `/next` umgebogen.
 - Fix: `servedBundleName` prüft auf `/next/` jetzt `/next/index.html` (vorher `/` = Stable) → kein Auto-Reload-Loop mehr (Next war „immer neu"); E2E prüft 4 s Stabilität.
 - `/next/` build (Vite `base=/next/` → `dist/next`), NEXT-badge incl. build-hash + tap reload, no SW on `/next/` (kein Cross-Cache mit Stable).
