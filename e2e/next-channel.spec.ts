@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test('next channel under /next/ shows badge + reload', async ({ page }) => {
   await page.goto('/next/');
   await expect(page).toHaveTitle(/^Next · /);
-  const badge = page.getByRole('button', { name: /NEXT/ });
+  const badge = page.getByRole('button', { name: /NEXT|Next v/ });
   await expect(badge).toBeVisible({ timeout: 10_000 });
   await expect(badge).toContainText(/Next v0\.\d+\.\d+(-dev\.\d+)?/, { timeout: 10_000 });
   await expect(page.getByText('One passphrase protects all data')).toBeVisible();
