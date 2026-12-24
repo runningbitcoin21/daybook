@@ -81,36 +81,36 @@ jobs:
       - name: Decode keystore (if secret present)
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SEC_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          SEC_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          set +e
-          {
-            echo "KS_len=${#KS} PASS_len=${#ANDROID_KEYSTORE_PASS} ALIAS=${ANDROID_KEY_ALIAS}"
-            if [ -n "$KS" ]; then
-              python3 -c "import base64,os,re;raw=os.environ['KS'];b=re.sub(r'[^A-Za-z0-9+/=]','',raw).rstrip('=');b+='='*((4-len(b)%4)%4);d=base64.b64decode(b);open('android/app/daybook-release.jks','wb').write(d);print('decoded',len(raw),'->',len(d),'bytes magic',d[:8].hex())"
-              echo "python_exit=$?"
-              ls -l android/app/daybook-release.jks
-              keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" 2>&1 | sed -n '1,8p'
-            else
-              echo "no keystore secret -> debug signing"
-            fi
-          } > diag.txt 2>&1
-          cat diag.txt
-          exit 0
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: diag
-          path: diag.txt
+          set -e
+          if [ -n "$KS" ]; then
+            KS="$KS" SEC_PASS="$SEC_PASS" SEC_ALIAS="$SEC_ALIAS" python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ['KS']
+          chunks = re.findall(r'[A-Za-z0-9+/=]{1000,}', raw)
+          blob = max(chunks, key=len).rstrip('=')
+          blob += '=' * ((4 - len(blob) % 4) % 4)
+          data = base64.b64decode(blob)
+          open('android/app/daybook-release.jks', 'wb').write(data)
+          m = re.search(r'ANDROID_KEYSTORE_PASS[^A-Za-z0-9]*([A-Za-z0-9]{16,})', raw)
+          a = re.search(r'ANDROID_KEY_ALIAS[^A-Za-z0-9]*([A-Za-z0-9_-]+)', raw)
+          pw = os.environ.get('SEC_PASS') or (m.group(1) if m else '')
+          al = os.environ.get('SEC_ALIAS') or (a.group(1) if a else 'daybook')
+          open('/tmp/ks.env', 'w').write(f"ANDROID_KEYSTORE_PASS={pw}\nANDROID_KEY_ALIAS={al}\nANDROID_KEY_PASS={pw}\n")
+          print('resolved: b64', len(blob), 'jks', len(data), 'pass_len', len(pw), 'alias', al)
+          PY
+            cat /tmp/ks.env >> "$GITHUB_ENV"
+            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$(sed -n 's/^ANDROID_KEYSTORE_PASS=//p' /tmp/ks.env)" -alias "$(sed -n 's/^ANDROID_KEY_ALIAS=//p' /tmp/ks.env)" 2>&1 | grep -E 'daybook|SHA|error|Error|password' || true
+          else
+            echo "no keystore secret -> debug signing"
+          fi
       - name: Build APK (release, fallback debug)
         env:
           VERSION_NAME: ${{ steps.v.outputs.name }}
           VERSION_CODE: ${{ steps.v.outputs.code }}
           ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'daybook-release.jks' || '' }}
-          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           cd android
           if ./gradlew assembleRelease --no-daemon > ../gradle.log 2>&1; then
