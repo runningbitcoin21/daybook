@@ -38,7 +38,7 @@ if (location.pathname.startsWith('/next')) {
   badge.textContent = 'NEXT';
   badge.title = 'Next build — tap to reload';
   Object.assign(badge.style, {
-    position: 'fixed', right: '8px', bottom: '8px', zIndex: '9999', padding: '4px 8px', borderRadius: '999px',
+    position: 'fixed', right: '8px', bottom: '72px', zIndex: '9999', padding: '4px 8px', borderRadius: '999px',
     border: '1px solid rgba(139,233,193,0.6)', background: 'rgba(11,15,14,0.85)', color: '#8be9c1',
     font: '600 10px ui-monospace, monospace', letterSpacing: '0.04em', opacity: '0.85',
   } as CSSStyleDeclaration);
@@ -48,9 +48,8 @@ if (location.pathname.startsWith('/next')) {
     const b = (window as unknown as { __daybookBuild?: string }).__daybookBuild;
     if (b) {
       const v = window.__daybookVersion ?? '';
-      const dev = /-dev\.(\d+)/.exec(v)?.[1];
-      badge.textContent = `NEXT ${dev ? `d${dev} · ` : ''}${b.slice(0, 7)} ↑`;
-      badge.title = `Daybook ${v} — tap to reload`;
+      badge.textContent = `Next v${v.split('+')[0]} ↑`;
+      badge.title = `Daybook ${v} · build ${b} — tap to reload`;
     } else window.setTimeout(syncBadge, 300);
   };
   syncBadge();

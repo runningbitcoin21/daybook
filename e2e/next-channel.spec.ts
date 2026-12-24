@@ -5,7 +5,7 @@ test('next channel under /next/ shows badge + reload', async ({ page }) => {
   await expect(page).toHaveTitle(/^Next · /);
   const badge = page.getByRole('button', { name: /NEXT/ });
   await expect(badge).toBeVisible({ timeout: 10_000 });
-  await expect(badge).toContainText(/NEXT (d\d+ · )?[A-Za-z0-9_-]{4,}/, { timeout: 10_000 });
+  await expect(badge).toContainText(/Next v0\.\d+\.\d+(-dev\.\d+)?/, { timeout: 10_000 });
   await expect(page.getByText('One passphrase protects all data')).toBeVisible();
   const manifest = await page.locator('link[rel=manifest]').getAttribute('href');
   expect(manifest).toContain('/next/manifest-next.webmanifest');
