@@ -72,8 +72,15 @@ jobs:
         id: v
         run: |
           V="${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_TYPE" = "tag" ] || V="0.1.0-dev.${GITHUB_RUN_NUMBER}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            IFS=. read -r MA MI PA <<< "$V"
+            CODE=$((10#$MA * 100000 + 10#$MI * 1000 + 10#$PA))
+          else
+            V="0.1.0-dev.${GITHUB_RUN_NUMBER}"
+            CODE="${GITHUB_RUN_NUMBER}"
+          fi
           echo "name=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
       - name: Build web
         run: npm run build
       - name: Sync Capacitor
