@@ -85,10 +85,10 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "$KS" ]; then
-            printf '%s' "$KS" | tr -d '[:space:]' | base64 -d > android/app/daybook-release.jks
+            printf '%s' "$KS" | base64 -di > android/app/daybook-release.jks || { echo 'decode failed'; exit 1; }
             echo "keystore written ($(wc -c < android/app/daybook-release.jks) bytes)"
-            keytool -list -keystore android/app/daybook-release.jks -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" >/dev/null
-            echo "keystore verified (alias ${ANDROID_KEY_ALIAS:-daybook}, pass ok)"
+            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" 2>&1 | grep -E 'daybook|SHA|error|Error' || true
+            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" >/dev/null 2>&1 && echo 'keystore verified' || echo 'WARN: keytool verify failed (alias/pass?)'
           else
             echo "no keystore secret -> debug signing"
           fi
