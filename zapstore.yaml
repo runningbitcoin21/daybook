@@ -15,6 +15,3 @@ images:
   - store-assets/screens/habits-today.png
   - store-assets/screens/habits-dashboard.png
   - store-assets/screens/calendar.png
-blossom_servers:
-  - https://cdn.zapstore.dev
-  - https://blossom.band
