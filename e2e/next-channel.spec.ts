@@ -7,6 +7,11 @@ test('next channel under /next/ shows badge + reload', async ({ page }) => {
   await expect(badge).toBeVisible({ timeout: 10_000 });
   await expect(badge).toContainText(/NEXT [A-Za-z0-9_-]{4,}/, { timeout: 10_000 });
   await expect(page.getByText('One passphrase protects all data')).toBeVisible();
-  await badge.click();
+  const manifest = await page.locator('link[rel=manifest]').getAttribute('href');
+  expect(manifest).toContain('/next/manifest-next.webmanifest');
+  const icon = await page.locator('link[rel=apple-touch-icon]').getAttribute('href');
+  expect(icon).toContain('/next/next-icon-180.png');
+  await page.waitForTimeout(4000); // no auto-reload loop: same bundle stays
   await expect(page).toHaveTitle(/^Next · /);
+  await expect(badge).toBeVisible();
 });

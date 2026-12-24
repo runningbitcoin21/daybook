@@ -6,6 +6,18 @@ import './legacy.css';
 import { startDomI18n } from '@/lib/domI18n';
 import { startTheme } from '@/lib/theme';
 
+if (location.pathname.startsWith('/next')) {
+  // Next channel PWA: own manifest/icons (N badge) + title; badge reload below.
+  document.title = `Next · ${document.title}`;
+  const setLink = (sel: string, href: string) => {
+    const el = document.querySelector<HTMLLinkElement>(sel);
+    if (el) el.href = href;
+  };
+  setLink('link[rel="manifest"]', '/next/manifest-next.webmanifest');
+  setLink('link[rel="apple-touch-icon"]', '/next/next-icon-180.png');
+  setLink('link[rel="icon"]', '/next/next-icon-192.png');
+}
+
 startTheme();
 startDomI18n();
 
@@ -18,7 +30,7 @@ createRoot(document.getElementById('root')!).render(
 
 // Next channel = same app under /next/ (reload to test fixes; badge shows build + tap to reload).
 if (location.pathname.startsWith('/next')) {
-  document.title = `Next · ${document.title}`;
+  window.setTimeout(() => { document.title = document.title.startsWith('Next · ') ? document.title : `Next · ${document.title}`; }, 0);
   const badge = document.createElement('button');
   badge.type = 'button';
   badge.textContent = 'NEXT';

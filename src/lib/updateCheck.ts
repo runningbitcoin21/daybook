@@ -14,9 +14,12 @@ export function loadedBundleName(doc: Document = document): string | null {
 }
 
 /** Der Dateiname des Bundles, das der Server JETZT ausliefert. */
-export async function servedBundleName(): Promise<string | null> {
+export async function servedBundleName(basePath?: string): Promise<string | null> {
   try {
-    const res = await fetch(`/?upcheck=${Date.now()}`, { cache: 'no-store' });
+    // Next channel lives under /next/ -> must compare against /next/index.html, not the stable root
+    // (otherwise loaded=next vs served=stable looked "updated" forever -> auto-reload loop).
+    const base = basePath ?? (typeof location !== 'undefined' && location.pathname.startsWith('/next') ? '/next/' : '/');
+    const res = await fetch(`${base}?upcheck=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) return null;
     const html = await res.text();
     return html.match(/assets\/(index-[^"']+\.js)/)?.[1] ?? null;

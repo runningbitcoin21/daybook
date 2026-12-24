@@ -1,4 +1,6 @@
 ## Unreleased — Next channel (web reload, no version spam)
+- Next-PWA: eigenes Manifest (`/next/manifest-next.webmanifest`, start_url `/next/`, Name „Daybook Next") + Icons mit **N**-Badge (`next-icon-*.png`, Script `scripts/make-next-icons.py`); Manifest/Apple-Icon/Favicon werden auf `/next` umgebogen.
+- Fix: `servedBundleName` prüft auf `/next/` jetzt `/next/index.html` (vorher `/` = Stable) → kein Auto-Reload-Loop mehr (Next war „immer neu"); E2E prüft 4 s Stabilität.
 - `/next/` build (Vite `base=/next/` → `dist/next`), NEXT-badge incl. build-hash + tap reload, no SW on `/next/` (kein Cross-Cache mit Stable).
 - `npm run build` baut Stable **+** Next; `build:next` einzeln. `docs/release-process.md` (Next → Promote, 1× Version/Tag/Zapstore pro Runde).
 - Kein Versionsbump für Fixes mehr (package bleibt 0.10.9 bis Promote).
