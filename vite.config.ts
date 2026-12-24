@@ -1,11 +1,29 @@
 import path from "node:path";
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vitest/config";
 
+function appVersion(): string {
+  const pkg = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf8")) as { version: string };
+  const base = pkg.version;
+  try {
+    const exact = execSync("git describe --tags --exact-match HEAD 2>/dev/null || true", { encoding: "utf8", shell: "/bin/bash" }).trim();
+    if (exact === `v${base}`) return base; // stable build on its tag
+    const latest = execSync("git describe --tags --abbrev=0", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const n = execSync(`git rev-list --count ${latest}..HEAD`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const sha = execSync("git rev-parse --short=7 HEAD", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return `${base}-dev.${n}+${sha}`;
+  } catch {
+    return base;
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(() => ({
+  define: { __DAYBOOK_VERSION__: JSON.stringify(appVersion()) },
   // Alte gehashte Assets NICHT wegräumen: gecachtes index.html (Browser/SW/
   // Proxy) zeigt sonst nach einem Deploy auf eine 404-CSS → ungestylte Seite.
   build: { emptyOutDir: false },

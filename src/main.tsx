@@ -18,6 +18,8 @@ if (location.pathname.startsWith('/next')) {
   setLink('link[rel="icon"]', '/next/next-icon-192.png');
 }
 
+window.__daybookVersion = __DAYBOOK_VERSION__;
+
 startTheme();
 startDomI18n();
 
@@ -44,8 +46,12 @@ if (location.pathname.startsWith('/next')) {
   document.body.appendChild(badge);
   const syncBadge = () => {
     const b = (window as unknown as { __daybookBuild?: string }).__daybookBuild;
-    if (b) badge.textContent = `NEXT ${b.slice(0, 7)} ↑`;
-    else window.setTimeout(syncBadge, 300);
+    if (b) {
+      const v = window.__daybookVersion ?? '';
+      const dev = /-dev\.(\d+)/.exec(v)?.[1];
+      badge.textContent = `NEXT ${dev ? `d${dev} · ` : ''}${b.slice(0, 7)} ↑`;
+      badge.title = `Daybook ${v} — tap to reload`;
+    } else window.setTimeout(syncBadge, 300);
   };
   syncBadge();
 } else if ('serviceWorker' in navigator && location.protocol === 'https:') {

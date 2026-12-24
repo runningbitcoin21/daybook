@@ -8,6 +8,12 @@
   - Phone: Chrome → `/next/` → Add to Home screen (PWA); iPad Safari same. Data is a separate origin path (own localStorage/IDB) → test account/login separately; passphrase/Bunker work, Amber only in APK.
 - **Dev APK** (optional, only for native/Amber changes): `app.daybook.next`, `0.11.0-dev+sha`, code `10009xxx` — not required for JS fixes.
 
+## Version nomenclature
+- Stable: `MAJOR.MINOR.PATCH` (SemVer) = package.json + Git tag (`v0.11.0`), hotfix = PATCH+1. No 4th segment.
+- Next/dev: `0.11.0-dev.N+sha` (N = commits since last tag, sha = HEAD short) — computed at build (vite define `__DAYBOOK_VERSION__`), shown in Settings → Über, debug log `ver=`, badge (`NEXT dN · sha`).
+- APK versionCode: `MAJOR*100000 + MINOR*1000 + PATCH` (0.11.0 → 11000); dev APK if ever: `code*1000 + N`.
+- RC optional: `0.11.0-rc.1` (GitHub prerelease, not Zapstore).
+
 ## Loop
 1. Fix on `next` → push `main`/`next` (same commit) → `npm run build` (host reads dist; Next is live).
 2. User reloads `/next/` (or re-opens PWA) → test; debug log via Settings → Sync & Data → Erweitert & Diagnose.

@@ -680,7 +680,7 @@ export function SettingsPane({
                     const pub = localStorage.getItem('daybook5:activePub') ?? '';
                     const head = [
                       `daybook debug ${new Date().toISOString()}`,
-                      `build=${window.__daybookBuild} v5=${isV5Enabled()}/${isV5Active()} signer=${storedSignerKind()} pub=${pub.slice(0, 8)} keysafe=${!!localStorage.getItem('daybook5:keysafe:' + pub)} lang=${localStorage.getItem('daybook4:lang') ?? 'default'}`,
+                      `ver=${window.__daybookVersion ?? '?'} build=${window.__daybookBuild} v5=${isV5Enabled()}/${isV5Active()} signer=${storedSignerKind()} pub=${pub.slice(0, 8)} keysafe=${!!localStorage.getItem('daybook5:keysafe:' + pub)} lang=${localStorage.getItem('daybook4:lang') ?? 'default'}`,
                       `status=${daybook.status || '—'} relays=${getRelays().join(',')}`,
                       `signerlog: ${signLog.slice(-12).join(' · ') || '—'}`,
                       '--- diag ---',
@@ -837,7 +837,7 @@ export function SettingsPane({
     about: (
       <Card>
         <Row icon={Info} label="Version">
-          <span className="font-mono text-xs">{window.__daybookBuild || '—'}</span>
+          <span className="font-mono text-xs" title={`build ${window.__daybookBuild || '—'}`}>{window.__daybookVersion || '—'} · {window.__daybookBuild || '—'}</span>
         </Row>
         <Row
           label="Gerät oder Person?"
