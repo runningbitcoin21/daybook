@@ -11,7 +11,7 @@ tags:
 metadata_sources:
   - github
 images:
-  - store-assets/screens/habits-week.png
-  - store-assets/screens/habits-today.png
-  - store-assets/screens/habits-dashboard.png
   - store-assets/screens/calendar.png
+  - store-assets/screens/tasks.png
+  - store-assets/screens/notes.png
+  - store-assets/screens/habits.png

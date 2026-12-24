@@ -103,6 +103,7 @@ const en: Record<string, string> = {
   "Tag": "Day",
   "Agenda": "Agenda",
   "Heute": "Today",
+  "gerade eben": "just now",
   "Morgen": "Tomorrow",
   "Irgendwann": "Someday",
   "Neuer Termin": "New event",
