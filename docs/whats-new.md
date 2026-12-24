@@ -1,5 +1,10 @@
 # What's new
 
+## v0.11.0 — Next channel + store-ready
+- **Test channel `/next/`**: same data/login as stable, own N-badge icon, badge `Next v0.11.0-dev.N ↑` (tap = reload); fixes land there first, stable/Zapstore only on promote.
+- Sync/perf & reliability fixes from 0.10.x (default relays daybook+Primal, snapshot cache, 1–2 s rounds, Amber/Bunker login, restore).
+- Zapstore listing with fresh calendar/tasks/notes/habits previews; APK signed with the Daybook release key.
+
 ## v0.10.0 — Sign in with a signer (Amber / Bunker / Extension)
 - Unlock screen: passphrase · **Amber** · **Bunker** (`bunker://` + `nostrconnect` QR) · **NIP-07**.
 - Keysafe NIP-44-to-self, per-calendar **agent key** for snapshot/manifest/ack/delete (1 identity sign per edit), pendingSign queue, Amber ContentResolver+pacing.

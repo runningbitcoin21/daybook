@@ -1,4 +1,8 @@
-## Unreleased — Next channel (web reload, no version spam)
+## v0.11.0 — Next channel, store listing & polish (promote)
+- **Next channel** `/next/` (web reload, no version spam): Vite base `/next/`, badge `Next v0.10.9-dev.N ↑` (build hash), own PWA manifest + N-badge icons, SW bypass for `/next/*` (no cache-mix), no auto-reload loop (`servedBundleName` checks `/next/index.html`).
+- Version nomenclature: SemVer 3-part stable, `-dev.N+sha` Next (computed at build), `versionCode = MAJOR*100000+MINOR*1000+PATCH` — docs/release-process.md.
+- Store listing: 4 synthetic EN preview shots (calendar/tasks/notes/habits, `scripts/make-store-shots.mjs`), Zapstore published (proof MIT/repo), GitHub release APK signed with release key (CN=Daybook).
+- i18n: “gerade eben”→“just now”; README release key fingerprint + verify command.
 - Fix: Stable-SW überspringt `/next/*` komplett (kein Cache-Mix) + Shell v9 → Next-PWA nach Deploy nicht mehr schwarz; Next-Navigation überschreibt `/index.html` nicht mehr.
 - Next-PWA: eigenes Manifest (`/next/manifest-next.webmanifest`, start_url `/next/`, Name „Daybook Next") + Icons mit **N**-Badge (`next-icon-*.png`, Script `scripts/make-next-icons.py`); Manifest/Apple-Icon/Favicon werden auf `/next` umgebogen.
 - Fix: `servedBundleName` prüft auf `/next/` jetzt `/next/index.html` (vorher `/` = Stable) → kein Auto-Reload-Loop mehr (Next war „immer neu"); E2E prüft 4 s Stabilität.
