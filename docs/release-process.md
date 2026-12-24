@@ -21,6 +21,11 @@
 4. **Promote**: bump `package.json` (e.g. `0.11.0`), CHANGELOG/whats-new/release notes EN, tag `v0.11.0` (CI builds release APK, `VERSION_CODE = MAJOR*100000 + MINOR*1000 + PATCH` → 0.11.0 = 11000), push, Zapstore publish once.
 5. Hotfix after release only if needed: `0.11.0.1` style (code +1) — rare.
 
+## Release key
+
+- Keystore: RSA 4096 / PKCS12 / alias `daybook`, 10000 days; stored in Bitwarden (item `Daybook Android Release Keystore`) + GitHub Actions secrets.
+- Cert SHA-256 fingerprint: `26:D6:8F:C1:98:EB:3A:5E:BD:A2:79:2D:E5:95:93:C5:B2:05:A1:7D:89:09:8B:A7:00:BB:D6:8A:39:A8:DF:21` — check every release with `apksigner verify --print-certs`.
+
 ## CI notes
 - `release.yml` only on tags (`v*`), `dev` APK via workflow_dispatch later if needed.
 - Jobs: Node 26, `npm run build` (stable+Next), Gradle with keystore secrets → `daybook-v<ver>.apk`.

@@ -50,3 +50,14 @@ Source: GitHub primary · Codeberg mirror · NIP-34/NGit announcement.
 ## License
 MIT — see [LICENSE](LICENSE). Built on [NIP-52](https://github.com/nostr-protocol/nips/blob/master/52.md),
 [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md), [NIP-59](https://github.com/nostr-protocol/nips/blob/master/59.md), [NIP-65](https://github.com/nostr-protocol/nips/blob/master/65.md).
+
+## Verify APK signature
+Release APKs are signed with the Daybook release key (RSA 4096, alias `daybook`, SHA384withRSA). The SHA-256 certificate fingerprint must always be:
+
+```
+26:D6:8F:C1:98:EB:3A:5E:BD:A2:79:2D:E5:95:93:C5:B2:05:A1:7D:89:09:8B:A7:00:BB:D6:8A:39:A8:DF:21
+```
+
+```bash
+apksigner verify --print-certs daybook-v<version>.apk
+```
