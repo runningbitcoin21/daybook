@@ -1,3 +1,8 @@
+## Unreleased — Next channel (web reload, no version spam)
+- `/next/` build (Vite `base=/next/` → `dist/next`), NEXT-badge incl. build-hash + tap reload, no SW on `/next/` (kein Cross-Cache mit Stable).
+- `npm run build` baut Stable **+** Next; `build:next` einzeln. `docs/release-process.md` (Next → Promote, 1× Version/Tag/Zapstore pro Runde).
+- Kein Versionsbump für Fixes mehr (package bleibt 0.10.9 bis Promote).
+
 ## v0.10.9 — Default-Relays: daybook-Relay + Primal
 - Frisch installierte Geräte (Amber/Bunker) hatten nur `relay.primal.net` → Primal liefert Snapshot-Chunks/Replaceables unzuverlässig → `snap=0`, Walk-Fallback, 5–22 s Runden. `DEFAULT_RELAYS` = **[relay.daybook…, relay.primal.net]**; alte „nur Primal"-Einstellung wird einmalig migriert.
 

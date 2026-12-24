@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "npm i --silent && vite",
-    "build": "npm i --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'Project built successfully!'",
+    "build": "npm i --silent && vite build -l error && cp dist/index.html dist/404.html && vite build --base=/next/ --outDir next-dist -l error && cp next-dist/index.html next-dist/404.html && rm -rf dist/next && cp -r next-dist dist/next && echo 'Project built successfully!'",
+    "build:next": "vite build --base=/next/ --outDir next-dist -l error && cp next-dist/index.html next-dist/404.html",
     "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "cd android && ./gradlew assembleRelease",
