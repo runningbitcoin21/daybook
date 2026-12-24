@@ -113,15 +113,26 @@ jobs:
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           cd android
-          if ./gradlew assembleRelease --no-daemon --stacktrace; then
+          if ./gradlew assembleRelease --no-daemon > ../gradle.log 2>&1; then
             APK=app/build/outputs/apk/release/app-release.apk
           else
             echo "::warning::assembleRelease failed, falling back to debug APK"
-            ./gradlew assembleDebug --no-daemon --stacktrace
-            APK=app/build/outputs/apk/debug/app-debug.apk
+            cp ../gradle.log ../gradle-fail.txt
+            if ./gradlew assembleDebug --no-daemon >> ../gradle.log 2>&1; then
+              APK=app/build/outputs/apk/debug/app-debug.apk
+            else
+              tail -120 ../gradle.log > ../gradle-fail.txt
+              exit 1
+            fi
           fi
           cp "$APK" ../daybook-v${{ steps.v.outputs.name }}.apk
           ls -lh ../daybook-v${{ steps.v.outputs.name }}.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gradle-fail
+          path: gradle-fail.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: apk
