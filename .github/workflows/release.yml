@@ -81,8 +81,17 @@ jobs:
       - name: Decode keystore (if secret present)
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > android/app/daybook-release.jks; echo "keystore written"; else echo "no keystore secret -> debug signing"; fi
+          if [ -n "$KS" ]; then
+            printf '%s' "$KS" | tr -d '[:space:]' | base64 -d > android/app/daybook-release.jks
+            echo "keystore written ($(wc -c < android/app/daybook-release.jks) bytes)"
+            keytool -list -keystore android/app/daybook-release.jks -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" >/dev/null
+            echo "keystore verified (alias ${ANDROID_KEY_ALIAS:-daybook}, pass ok)"
+          else
+            echo "no keystore secret -> debug signing"
+          fi
       - name: Build APK (release, fallback debug)
         env:
           VERSION_NAME: ${{ steps.v.outputs.name }}
