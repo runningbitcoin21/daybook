@@ -85,9 +85,16 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "$KS" ]; then
-            printf '%s' "$KS" | base64 -di > android/app/daybook-release.jks || { echo 'decode failed'; exit 1; }
-            echo "keystore written ($(wc -c < android/app/daybook-release.jks) bytes)"
-            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" 2>&1 | grep -E 'daybook|SHA|error|Error' || true
+            KS="$KS" python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ.get('KS', '')
+          b = re.sub(r'[^A-Za-z0-9+/=]', '', raw).rstrip('=')
+          b += '=' * ((4 - len(b) % 4) % 4)
+          data = base64.b64decode(b)
+          open('android/app/daybook-release.jks', 'wb').write(data)
+          print('keystore written:', len(raw), 'chars ->', len(data), 'bytes, magic', data[:4].hex())
+          PY
+            keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" 2>&1 | grep -E 'daybook|SHA|error|Error|password' || true
             keytool -list -keystore android/app/daybook-release.jks -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASS" -alias "${ANDROID_KEY_ALIAS:-daybook}" >/dev/null 2>&1 && echo 'keystore verified' || echo 'WARN: keytool verify failed (alias/pass?)'
           else
             echo "no keystore secret -> debug signing"
