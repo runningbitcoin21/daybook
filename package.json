@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "npm i --silent && vite",
     "build": "npm i --silent && vite build -l error && cp dist/index.html dist/404.html && vite build --base=/next/ --outDir next-dist -l error && cp next-dist/index.html next-dist/404.html && rm -rf dist/next && cp -r next-dist dist/next && echo 'Project built successfully!'",
-    "build:next": "vite build --base=/next/ --outDir next-dist -l error && cp next-dist/index.html next-dist/404.html",
+    "build:next": "vite build --base=/next/ --outDir next-dist -l error && cp next-dist/index.html next-dist/404.html && cp next-dist/index.html next-dist/404.html",
     "test": "npm i --silent && tsc --noEmit && eslint --cache && vitest run --reporter=dot --silent && vite build -l error && cp dist/index.html dist/404.html && echo 'All tests passed!'",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "cd android && ./gradlew assembleRelease",
     "audit:prod": "npm audit --omit=dev --audit-level=high",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:stable": "vite build -l error && cp dist/index.html dist/404.html",
+    "deploy:next": "npm run build:next && rm -rf dist/next && cp -r next-dist dist/next && cp dist-stable/index.html dist/index.html && cp dist-stable/404.html dist/404.html && echo 'Next deployed, stable restored'"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.1",
