@@ -117,8 +117,13 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
 
 let roundGeneration = 0;
 
-function membersCalOf(rt: Rt, cal: string, calMapNow: Record<string, string[]>, legacyMembersNow: string[]): string[] {
-  return [...new Set([...getDevicePubkeys(), ...(calMapNow[cal] ?? []), ...(/·\s*geteilt/i.test((rt.cfg.keyring.label(cal).name ?? '')) ? legacyMembersNow : [])])];
+/** Recipients for a calendar: my devices + explicitly added members of THIS calendar only. */
+export function calRecipients(calMap: Record<string, string[]>, cal: string, devices: string[] = getDevicePubkeys()): string[] {
+  return [...new Set([...devices, ...(calMap[cal] ?? [])])];
+}
+
+function membersCalOf(rt: Rt, cal: string, calMapNow: Record<string, string[]>): string[] {
+  return calRecipients(calMapNow, cal);
 }
 
 async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
@@ -507,7 +512,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const left: string[] = [];
     const health = { ...((await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {}) };
     const calMapNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
-    const legacyMembersNow = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
     const manifestClients = [{ client, relays }];
     const tHeads = Date.now();
     const headSinceKey = `v6:headSince:${pub}`;
@@ -640,7 +644,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (client) {
           const tP = Date.now();
           const pubRes = await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
-          await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCalOf(rt, cal, calMapNow, legacyMembersNow));
+          await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCalOf(rt, cal, calMapNow));
           await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
           if (Date.now() - tP > 500) dlog('step', `publish cal=${short(cal)} ms=${Date.now() - tP} snapSent=${pubRes?.sent ?? -1}`);
           meta.peer = acksByCal ? (acksByCal[cal] ?? []) : health[cal]?.peer;
@@ -790,6 +794,9 @@ async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: str
   } else if (sender) {
     const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
     if (!members.includes(sender)) await rt.store.setMeta(membersKey(pub), [...members, sender]);
+    const cm = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
+    const list = cm[payload.cal] ?? [];
+    if (!list.includes(sender)) await rt.store.setMeta(calMembersKey(pub), { ...cm, [payload.cal]: [...list, sender] });
   }
   if (isNew) {
     const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
@@ -852,12 +859,10 @@ async function ensureSelfWraps(rt: Rt, pub: string, relays: string[]): Promise<n
   const done = new Set((await rt.store.getMeta<string[]>(selfWrappedKey(pub))) ?? []);
   const devices = getDevicePubkeys();
   const calMap = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
-  const legacyMembers = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
   let added = 0;
   for (const p of rt.cfg.keyring.all()) {
-    // legacy fallback: calendars already marked shared distribute to known members once
-    const sharedLabel = /·\s*geteilt/i.test(p.name ?? '');
-    const members = [...(calMap[p.cal] ?? []), ...(sharedLabel || calMap[p.cal]?.length ? legacyMembers : [])];
+    // privacy: only explicitly shared calendars (per-calendar member list) leave the device
+    const members = calMap[p.cal] ?? [];
     const recipients = [...new Set([pub, ...devices, ...members])];
     const fp = p.key.slice(0, 10) + ':' + (p.alts ?? []).map((a) => a.slice(0, 6)).join(',');
     const rid = recipients.map((x) => x.slice(0, 4)).sort().join('');
@@ -1086,14 +1091,18 @@ export async function revokeV5Member(calendarId: string, removePubkey: string, n
   const cur = rt.cfg.keyring.current(calendarId);
   if (!cur) throw new Error('kein Kalender-Key');
   const members = (await rt.store.getMeta<string[]>(membersKey(pub))) ?? [];
-  const remaining = members.filter((m) => m !== removePubkey && m !== pub);
+  const calMap = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
+  const calList = calMap[calendarId] ?? [];
+  const remaining = calList.filter((m) => m !== removePubkey && m !== pub);
   const rot = await rotateCalendar({
     sender: rt.cfg.signer, cal: calendarId, epoch: cur.epoch, remaining, name, role: 'write',
     now: Math.floor(Date.now() / 1000),
   });
   rt.cfg.keyring.add(rot.payload);
   saveKeyring(rt.cfg.keyring);
-  await rt.store.setMeta(membersKey(pub), remaining);
+  const remainingLegacy = members.filter((m) => m !== removePubkey && m !== pub);
+  await rt.store.setMeta(membersKey(pub), remainingLegacy);
+  await rt.store.setMeta(calMembersKey(pub), { ...calMap, [calendarId]: remaining });
   const relays = rt.cfg.relays ?? [];
   for (const ev of rot.wraps) if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${calendarId}:${rot.epoch}:${ev.id.slice(0, 10)}`);
   if (relays.length > 0) await clientFor(relays).flush(rt.outbox, relays);

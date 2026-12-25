@@ -10,7 +10,7 @@ import {
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
-import { v5Stats } from './syncv5';
+import { calRecipients, v5Stats } from './syncv5';
 
 const memStore = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -510,3 +510,12 @@ async function fetchEvents(client: RelayClient): Promise<NostrEvent[]> {
   return client.query({ kinds: [30300, 30301, 30302, 30303, 30304, 30305, 30306] 
 });
 }
+
+describe('privacy: calendar recipients', () => {
+  it('never adds legacy/global members, only devices + per-calendar list', () => {
+    const calMap = { c1: ['alice'], c2: [] as string[] };
+    expect(calRecipients(calMap, 'c1', ['dev1'])).toEqual(['dev1', 'alice']);
+    expect(calRecipients(calMap, 'c2', ['dev1'])).toEqual(['dev1']);
+    expect(calRecipients(calMap, 'unknown', [])).toEqual([]);
+  });
+});
