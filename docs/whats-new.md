@@ -1,5 +1,9 @@
 # What's new
 
+## v0.11.3 — Notes + restore fixes
+- **New note (+)**: respects active filters (calendar/tag), clears search/pin/archive filters, and the editor waits for the next refresh instead of auto-closing after 1.2 s.
+- **Calendar rows self-heal**: if keys exist (fresh device / cache cleared) but the calendar label row is missing, it is rebuilt from the keyring so the calendar list and events show again.
+
 ## v0.11.2 — Sharing privacy fix, new icon
 - **Sharing privacy fix**: invitations/key wraps/manifests/rotation now use only the **per-calendar member list** (`calMap[cal]`); the legacy global member list no longer fans out to other shared calendars. Existing devices stop auto-inviting; decline unneeded pending invites.
 - **Bold Mint app icon** (PWA/Next/favicon, maskable safe-zone), SW v10, icon cache-bust v3.
