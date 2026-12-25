@@ -7,7 +7,7 @@ import type { Row } from '@/lib/db';
 import {
   openPayload, sealPayload, trimEntries, type BackupEntry, type BackupPayload,
 } from './container';
-import { DEFAULT_BLOSSOM, deleteBlob, downloadBlob, uploadBlob } from './blossom';
+import { DEFAULT_BLOSSOM, FALLBACK_BLOSSOM, LEGACY_BLOSSOM, deleteBlob, downloadBlob, uploadBlob } from './blossom';
 
 export const BACKUP_KIND = 30314;
 export const LS = {
@@ -29,7 +29,10 @@ export function setBackupAuto(on: boolean): void {
   localStorage.setItem(LS.auto, on ? '1' : '0');
 }
 export function blossomServer(): string {
-  try { return localStorage.getItem(LS.blossom)?.trim() || DEFAULT_BLOSSOM; } catch { return DEFAULT_BLOSSOM; }
+  try {
+    const v = localStorage.getItem(LS.blossom)?.trim();
+    return !v || v.replace(/\/+$/, '') === LEGACY_BLOSSOM ? DEFAULT_BLOSSOM : v;
+  } catch { return DEFAULT_BLOSSOM; }
 }
 export function setBlossomServer(url: string): void {
   if (url.trim()) localStorage.setItem(LS.blossom, url.trim()); else localStorage.removeItem(LS.blossom);
@@ -142,7 +145,15 @@ export async function createBackup(reason: 'auto' | 'manual'): Promise<BackupRes
     ls: captureLs(),
   };
   const bytes = await sealPayload(payload, (k) => signer.nip44Encrypt(pub, k));
-  const up = await uploadBlob(blossomServer(), bytes, signer);
+  const primary = blossomServer();
+  let up;
+  try {
+    up = await uploadBlob(primary, bytes, signer);
+  } catch (e) {
+    if (primary === FALLBACK_BLOSSOM) throw e;
+    dlog('backup', `primary ${primary} FAIL ${e instanceof Error ? e.message : String(e)} — trying ${FALLBACK_BLOSSOM}`);
+    up = await uploadBlob(FALLBACK_BLOSSOM, bytes, signer);
+  }
   const entry: BackupEntry = {
     hash: up.sha256,
     url: up.url,

@@ -1,6 +1,6 @@
 # Backup format v1 (AES-GCM + NIP-44 wrap)
 
-Binary container `DBB1` (single blob on Blossom):
+Binary container `DBB1` (single blob on Blossom (default https://blossom.primal.net, fallback blossom.data.haus; cdn.zapstore.dev lehnt octet-stream mit 415 ab)):
 
 ```
 0..3   "DBB1"

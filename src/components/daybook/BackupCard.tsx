@@ -159,7 +159,7 @@ export function BackupCard() {
           <div className="mt-1.5 flex gap-1.5">
             <input
               className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
-              placeholder="https://cdn.zapstore.dev"
+              placeholder="https://blossom.primal.net"
               value={server}
               onChange={(e) => setServer(e.target.value)}
               spellCheck={false}

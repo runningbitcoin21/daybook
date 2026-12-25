@@ -2,7 +2,10 @@ import type { EventTemplate } from 'nostr-tools';
 import type { NostrSigner } from '@/lib/nostr/signer';
 import { toB64 } from './container';
 
-export const DEFAULT_BLOSSOM = 'https://cdn.zapstore.dev';
+export const DEFAULT_BLOSSOM = 'https://blossom.primal.net';
+export const FALLBACK_BLOSSOM = 'https://blossom.data.haus';
+/** zapstore CDN only allows images/APK (415 on backup blobs) — keep people off it. */
+export const LEGACY_BLOSSOM = 'https://cdn.zapstore.dev';
 
 export function sha256Hex(bytes: Uint8Array): Promise<string> {
   return crypto.subtle.digest('SHA-256', bytes as unknown as BufferSource).then((d) =>

@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test('backup: create encrypted backup, preview, restore replaces state', async ({ page }) => {
   const pass = `e2e-backup-${Date.now()}`;
   const blobs = new Map<string, Uint8Array>();
-  await page.route('https://cdn.zapstore.dev/**', async (route) => {
+  await page.route('https://blossom.primal.net/**', async (route) => {
     const req = route.request();
     const u = new URL(req.url());
     if (req.method() === 'PUT' && u.pathname === '/upload') {
@@ -14,7 +14,7 @@ test('backup: create encrypted backup, preview, restore replaces state', async (
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ url: `https://cdn.zapstore.dev/${sha}`, sha256: sha, size: body.length }),
+        body: JSON.stringify({ url: `https://blossom.primal.net/${sha}`, sha256: sha, size: body.length }),
       });
       return;
     }
