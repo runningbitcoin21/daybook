@@ -60,7 +60,7 @@ test('backup: create encrypted backup, preview, restore replaces state', async (
   expect(new TextDecoder().decode(first)).not.toContain('After backup');
 
   // restore dialog preview + replace
-  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  await page.getByLabel('Backup list').locator('li').first().getByRole('button').click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText(/Notes/);

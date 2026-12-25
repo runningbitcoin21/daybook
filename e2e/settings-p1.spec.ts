@@ -19,7 +19,7 @@ test('settings P1: status header, sync master, relay list, identity card', async
   await page.getByRole('button', { name: 'Settings' }).click();
   const status = page.getByTestId('settings-status');
   await expect(status).toBeVisible();
-  await expect(status).toContainText(/Servers|Relays/);
+  await expect(status).toContainText(/Sync|Synchronisiert|Servers|Relays/);
 
   // root: sync switch + server drill
   const syncSwitch = page.getByRole('switch', { name: /^(Sync|Synchronisation)$/ });
@@ -46,7 +46,7 @@ test('settings P1: status header, sync master, relay list, identity card', async
 
   // back -> identity page
   await page.getByTestId('settings-back').click();
-  await page.getByRole('button', { name: /Konto & Schlüssel|Account & keys/ }).click();
+  await page.getByTestId('settings-status').click();
   await expect(page.getByText(/Identity|Identität/).first()).toBeVisible();
   await expect(page.getByTestId('signer-chip')).toHaveText(/Passphrase/);
 });

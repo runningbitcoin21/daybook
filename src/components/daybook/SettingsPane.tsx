@@ -8,6 +8,7 @@ import {
   LockKeyhole,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Smartphone,
   Trash2,
   Users,
@@ -27,8 +28,8 @@ import { isTimeFuzz } from '@/lib/nostr/codec';
 import { addDeviceAddress, getDevicePubkeys, setDevicePubkeys } from '@/lib/nostr/sharing';
 import { publishMyProfile } from '@/lib/nostr/contactNostr';
 import { DonateCard } from '@/components/daybook/DonateCard';
-import { BackupCard } from '@/components/daybook/BackupCard';
-import { lastBackupAt, lastBackupError } from '@/lib/backup/service';
+import { backupAutoEnabled, backupNow, blossomServer, lastBackupAt, lastBackupError, listBackups, previewBackup, restoreBackup, setBackupAuto as persistBackupAuto, setBlossomServer, type BackupPreview } from '@/lib/backup/service';
+import type { BackupEntry } from '@/lib/backup/container';
 import { acceptV5Invite, createV5Invite, rebuildSnapshots, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
@@ -48,7 +49,7 @@ interface SettingsPaneProps {
   eventCounts: Record<string, number>;
 }
 
-type Page = 'root' | 'appearance' | 'calendar' | 'reminders' | 'servers' | 'backups' | 'sharing' | 'devices' | 'security' | 'diagnose';
+type Page = 'root' | 'appearance' | 'calendar' | 'reminders' | 'servers' | 'backups' | 'sharing' | 'devices' | 'security' | 'privacy' | 'diagnose';
 
 /* ---------- inset-grouped primitives ---------- */
 
@@ -183,6 +184,15 @@ export function SettingsPane({
   const [v5Diag, setV5Diag] = useState<V5Stats | null>(null);
   const [backupAt, setBackupAt] = useState(() => lastBackupAt());
   const [backupErr, setBackupErr] = useState(() => lastBackupError());
+  const [backups, setBackups] = useState<BackupEntry[]>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupAuto, setBackupAuto] = useState(() => backupAutoEnabled());
+  const [blossomServerUrl, setBlossomServerUrl] = useState(() => blossomServer());
+  const [blossomSheet, setBlossomSheet] = useState(false);
+  const [previewEntry, setPreviewEntry] = useState<BackupEntry | null>(null);
+  const [preview, setPreview] = useState<BackupPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
 
   // sheets
   const [serverSheet, setServerSheet] = useState(false);
@@ -231,6 +241,10 @@ export function SettingsPane({
     document.querySelector('main')?.scrollTo({ top: 0 });
   }, [page]);
 
+  useEffect(() => {
+    if (page === 'backups') void refreshBackups();
+  }, [page]);
+
   const perm = permission();
   const connected = /^(Stand|läuft|v5:)/.test(daybook.status);
   const v5Status = daybook.status.startsWith('v5:')
@@ -255,7 +269,46 @@ export function SettingsPane({
   const keysafeStatus = signerKind === 'local' ? 'Passphrase-Schlüssel' : hasKeysafe ? 'Keysafe ✓ (NIP-44)' : 'Keysafe: Passphrase-Fallback';
   const lastDone = [...dlogLines(150)].reverse().find((l) => l.includes('round: done'));
   const lastRoundMs = lastDone?.match(/ms=(\d+)/)?.[1];
-  const backupLabel = backupAt ? fmtAgo(backupAt) : '—';
+  const lastB = backups[0];
+  const backupLabel = lastB ? `${fmtAgo(lastB.createdAt)} · ${fmtBytes(lastB.size)}` : backupAt ? fmtAgo(backupAt) : '—';
+  const previewTotal = preview ? preview.total : 0;
+  function fmtBytes(size: number): string {
+    if (size > 1048576) return `${(size / 1048576).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(size / 1024))} KB`;
+  }
+  async function refreshBackups() {
+    try { setBackups(await listBackups()); setBackupErr(lastBackupError()); } catch (e) { setBackupErr(e instanceof Error ? e.message : String(e)); }
+  }
+  async function runBackupNow() {
+    setBackupBusy(true); setBackupErr('');
+    try {
+      const res = await backupNow();
+      toast({ title: 'Backup erstellt', description: `${fmtBytes(res.bytes)} · ${res.rows} Einträge` });
+      await refreshBackups();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBackupErr(msg); toast({ title: 'Backup fehlgeschlagen', description: msg });
+    } finally { setBackupBusy(false); }
+  }
+  async function openBackup(entry: BackupEntry) {
+    setPreviewEntry(entry); setPreview(null); setPreviewBusy(true);
+    try { setPreview(await previewBackup(entry)); }
+    catch (e) { toast({ title: 'Backup nicht lesbar', description: e instanceof Error ? e.message : String(e) }); setPreviewEntry(null); }
+    finally { setPreviewBusy(false); }
+  }
+  async function doRestore(mode: 'replace' | 'merge') {
+    if (!previewEntry) return;
+    setRestoreBusy(true);
+    try {
+      const res = await restoreBackup(previewEntry, mode);
+      setPreviewEntry(null); setPreview(null);
+      toast({ title: mode === 'replace' ? 'Backup ersetzt' : 'Backup zusammengeführt', description: `${res.added} neu · ${res.updated} aktualisiert · ${res.kept} behalten` });
+      scheduleV5Round({}, 400);
+      if (mode === 'replace') setTimeout(() => window.location.reload(), 500);
+      else await refreshBackups();
+    } catch (e) { toast({ title: 'Restore fehlgeschlagen', description: e instanceof Error ? e.message : String(e) }); }
+    finally { setRestoreBusy(false); }
+  }
 
   function fmtAgo(ts: number): string {
     const diff = Date.now() - ts;
@@ -394,15 +447,15 @@ export function SettingsPane({
       title: 'Server',
       node: (
         <>
-          <Group title="Verbindung">
+          <Group>
             <RowShell
-              label="Synchronisation"
-              sub={connected ? `Verbunden · ${lastRoundMs ? `${lastRoundMs} ms` : statusText}` : statusText}
-              right={<span aria-hidden className={cn('size-2.5 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />}
+              onClick={() => { toast({ title: 'Sync gestartet' }); void daybook.syncNow(); }}
+              label={<span className="flex items-center gap-2"><span aria-hidden className={cn('inline-block size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />{connected ? 'Verbunden' : 'Offline'}</span>}
+              sub={connected ? `Letzte Runde ${lastRoundMs ? `${lastRoundMs} ms · ` : ''}tippen für Sync` : `${statusText} · tippen für Sync`}
+              right={<RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />}
             />
-            <ActionRow label="Jetzt synchronisieren" icon={RefreshCw} onClick={() => void daybook.syncNow()} />
           </Group>
-          <Group title="Server" footer="Mindestens einer bleibt. Tippen = einzeln testen. Neue Server gelten lokal.">
+          <Group title={`Server · ${relayList.length}`} footer="Tippen = testen · mindestens einer bleibt.">
             <ul aria-label="Relay-Liste" className="divide-y divide-border/50">
               {relayList.map((url) => {
                 const st = relayState[url];
@@ -416,7 +469,7 @@ export function SettingsPane({
                     </button>
                     <button
                       type="button" aria-label={`Server entfernen: ${url}`} disabled={relayList.length <= 1}
-                      className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                      className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground/80 hover:bg-muted hover:text-foreground disabled:opacity-30"
                       onClick={() => saveRelayList(relayList.filter((u) => u !== url))}
                     >
                       <Trash2 className="size-4" aria-hidden="true" />
@@ -425,26 +478,65 @@ export function SettingsPane({
                 );
               })}
             </ul>
+            <ActionRow label="Server hinzufügen" testid="server-add" onClick={() => setServerSheet(true)} />
           </Group>
           <Group>
             <ActionRow label={relayPinging ? 'Teste …' : 'Alle testen'} disabled={relayPinging} onClick={() => testRelays(relayList)} />
-            <ActionRow label="Standard-Relays" onClick={() => { saveRelayList(DEFAULT_RELAYS); setRelayState({}); toast({ title: 'Standard-Server gesetzt' }); }} />
-            <ActionRow label="Server hinzufügen" testid="server-add" onClick={() => setServerSheet(true)} />
           </Group>
           {relayPing ? <p className="px-3.5 text-[11px] text-muted-foreground" data-testid="relay-ping">{relayPing}</p> : null}
-          <Group title="Lokal">
-            <RowShell label="Kalender" right={`${daybook.calendars.length}`} />
-            <RowShell label="Speicher" right={<span className="tabular-nums">{quotaText}</span>} />
-          </Group>
+          <div className="px-3.5 pt-1">
+            <button
+              type="button"
+              className="rounded-lg py-1.5 text-xs text-muted-foreground underline decoration-dotted underline-offset-4 hover:text-foreground"
+              onClick={() => { saveRelayList(DEFAULT_RELAYS); setRelayState({}); toast({ title: 'Standard-Server gesetzt' }); }}
+            >
+              Standard-Relays wiederherstellen
+            </button>
+          </div>
         </>
       ),
     },
     backups: {
       title: 'Backups',
       node: (
-        <Group footer={backupErr ? <span className="text-amber-400" data-testid="backup-error">{backupErr}</span> : 'Verschlüsselt (AES-GCM), Schlüssel per NIP-44 nur für dich. 7 Tage + 4 Wochen.'}>
-          <BackupCard />
-        </Group>
+        <>
+          <Group title="Status" footer={backupErr ? <span className="text-amber-400" data-testid="backup-error">{backupErr}</span> : 'Verschlüsselt (AES-GCM), Schlüssel nur für dich (NIP-44). 7 Tage + 4 Wochen.'}>
+            <RowShell
+              label="Letzte Sicherung"
+              sub={!lastB ? 'Noch keine Sicherung — „Jetzt sichern" unten.' : undefined}
+              right={lastB ? <span className="tabular-nums">{backupLabel}</span> : null}
+            />
+            <SwitchRow
+              label="Auto-Backup" ariaLabel="Auto-Backup"
+              checked={backupAuto}
+              onChange={(on) => { setBackupAuto(on); persistBackupAuto(on); toast({ title: on ? 'Auto-Backup an' : 'Auto-Backup aus' }); }}
+            />
+          </Group>
+          <Group title={`Stände${backups.length ? ` · ${backups.length}` : ''}`}>
+            {backups.length === 0 ? (
+              <RowShell label="Noch kein Backup" sub={'„Jetzt sichern“ erstellt das erste (≈1 Sek.).'} />
+            ) : (
+              <ul aria-label="Backup-Liste" className="divide-y divide-border/50">
+                {backups.slice(0, 8).map((e) => (
+                  <li key={e.hash}>
+                    <button type="button" className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/30" onClick={() => void openBackup(e)}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[15px] font-medium leading-tight">{new Date(e.createdAt).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">{e.hash.slice(0, 8)}…{e.version ? ` · v${e.version}` : ''}</span>
+                      </span>
+                      <span className="shrink-0 text-[12px] text-muted-foreground">{e.reason === 'manual' ? 'manuell' : 'auto'} · {fmtBytes(e.size)}</span>
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Group>
+          <Group title="Aktionen">
+            <ActionRow label={backupBusy ? 'Sichere …' : 'Jetzt sichern'} icon={backupBusy ? undefined : RotateCcw} disabled={backupBusy} onClick={() => void runBackupNow()} testid="backup-now" />
+            <ActionRow label="Speicherziel" value={<span className="font-mono text-[11px]">{blossomServerUrl.replace(/^https?:\/\//, '')}</span>} onClick={() => { setBlossomServerUrl(blossomServer()); setBlossomSheet(true); }} />
+          </Group>
+        </>
       ),
     },
     sharing: {
@@ -539,6 +631,25 @@ export function SettingsPane({
         </>
       ),
     },
+    privacy: {
+      title: 'Datenschutz',
+      node: (
+        <>
+          <Group footer="Neue/geänderte Einträge bekommen ein zufälliges Rückdatum (±15 Min) — der Server sieht nicht, wann genau du etwas angelegt hast.">
+            <SwitchRow label="Zeitstempel verwischen" checked={fuzzOn} onChange={toggleFuzz} />
+          </Group>
+          <Group title="Was Server sehen">
+            <div className="space-y-1 px-3.5 py-3 text-[12px] leading-snug text-muted-foreground">
+              <p>Art des Eintrags, Kalender-Kennung, ungefähre Zeit, Größe.</p>
+              <p className="text-foreground/80">Inhalte sind Ende-zu-Ende verschlüsselt. Keine Analytics, kein Tracking, kein Google.</p>
+            </div>
+          </Group>
+          <Group title="Daten">
+            <ActionRow label="Sicherung laden (JSON, unverschlüsselt)" onClick={() => void daybook.exportBackup()} />
+          </Group>
+        </>
+      ),
+    },
     diagnose: {
       title: 'Diagnose',
       node: (
@@ -604,6 +715,10 @@ export function SettingsPane({
             <ActionRow label="Diagnose-Verlauf löschen" onClick={() => { try { localStorage.removeItem('daybook4:debuglog'); } catch { /* ignore */ } toast({ title: 'Diagnose-Verlauf gelöscht' }); }} />
             <ActionRow label={v5On ? 'v5 aus (Dev)' : 'v5 an (Dev)'} onClick={() => { setV5Enabled(!v5On); setV5On(!v5On); window.setTimeout(() => window.location.reload(), 200); }} />
           </Group>
+          <Group title="Lokal">
+            <RowShell label="Kalender" right={`${daybook.calendars.length}`} />
+            <RowShell label="Speicher" right={<span className="tabular-nums">{quotaText}</span>} />
+          </Group>
           <Group title="Über Daybook" footer="Lokal zuerst, Sync optional. Kein Google, keine Analytics.">
             <RowShell label="Version" right={<span className="font-mono text-xs" title={`build ${window.__daybookBuild || '—'}`}>{window.__daybookVersion || '—'}</span>} />
             <RowShell label="Build" right={<span className="font-mono text-xs">{window.__daybookBuild || '—'}</span>} />
@@ -627,7 +742,7 @@ export function SettingsPane({
           <span className="block truncate text-[15px] font-semibold leading-tight">{profileName || 'Daybook'}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <span aria-hidden className={cn('inline-block size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />
-            {connected ? 'Synchronisiert' : statusText} · {relayList.length} Relays
+            {connected ? `Synchronisiert${daybook.lastSync ? ` · ${fmtAgo(daybook.lastSync)}` : ''}` : statusText}
           </span>
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
@@ -635,28 +750,24 @@ export function SettingsPane({
 
       <Group title="Allgemein">
         <NavRow label="Darstellung" value={`${themeLabel} · ${langLabel}`} onClick={() => setPage('appearance')} />
-        <NavRow label="Kalender & Aufgaben" value={`${weekStartsOn === 1 ? 'Mo' : 'So'} · ${showCompleted ? 'offen' : 'erledigte aus'}`} onClick={() => setPage('calendar')} />
+        <NavRow label="Kalender & Aufgaben" value={`${weekStartsOn === 1 ? 'Mo' : 'So'} · ${showCompleted ? 'mit erledigten' : 'offen'}`} onClick={() => setPage('calendar')} />
         <SwitchRow label="Erinnerungen" checked={notifyOn} onChange={toggleNotify} />
       </Group>
 
-      <Group title="Synchronisation" footer={offlineOnly ? 'Aus — nur dieses Gerät. Nichts verlässt das Gerät.' : 'An — verschlüsselt auf deine Relays, Geräte gleichen sich ab.'}>
+      <Group title="Synchronisation & Teilen" footer={offlineOnly ? 'Aus — nur dieses Gerät. Nichts verlässt das Gerät.' : 'An — verschlüsselt auf deine Relays.'}>
         <SwitchRow label="Synchronisation" checked={!offlineOnly} onChange={toggleSync} />
-        <NavRow label="Server" value={`${relayList.length} · ${connected ? 'verbunden' : 'offline'}`} onClick={() => setPage('servers')} />
+        <NavRow label="Server" value={`${relayList.length}`} onClick={() => setPage('servers')} />
         <NavRow label="Backups" value={backupLabel} onClick={() => setPage('backups')} sub={backupErr ? <span className="text-amber-400">Fehler — tippen</span> : undefined} />
-      </Group>
-
-      <Group title="Teilen">
         <NavRow label="Familie & Freunde" value={`${daybook.calendars.length} Kalender`} onClick={() => setPage('sharing')} />
       </Group>
 
-      <Group title="Sicherheit" footer="Zeitstempel verwischen: neue/geänderte Einträge bekommen ein zufälliges Rückdatum (±15 Min).">
-        <NavRow label="Konto & Schlüssel" value={`${signerLabel}${hasKeysafe || signerKind === 'local' ? ' · ✓' : ''}`} onClick={() => setPage('security')} />
+      <Group title="Sicherheit & Datenschutz">
         <NavRow label="Geräte" value={`${devices.length + keyDevices.length}`} onClick={() => setPage('devices')} />
-        <SwitchRow label="Zeitstempel verwischen" checked={fuzzOn} onChange={toggleFuzz} />
+        <NavRow label="Datenschutz" onClick={() => setPage('privacy')} />
       </Group>
 
       <Group>
-        <RowShell icon={LockKeyhole} destructive label="Sofort sperren" sub="Sitzung beenden — Daten bleiben." onClick={() => setLockAsk(true)} testid="lock-row" />
+        <RowShell destructive label="Sofort sperren" sub="Sitzung beenden — Daten bleiben." onClick={() => setLockAsk(true)} testid="lock-row" />
       </Group>
 
       <div className="flex justify-center pt-1">
@@ -802,6 +913,67 @@ export function SettingsPane({
       <Sheet open={qrSheet} onOpenChange={setQrSheet} title="Meine Sync-Adresse" desc={v5Npub}>
         {v5SelfQr ? <img src={v5SelfQr} alt="QR-Code meiner Sync-Adresse" className="mx-auto size-56 rounded-lg bg-white p-2" /> : <p className="py-8 text-center text-sm text-muted-foreground">QR wird erzeugt …</p>}
       </Sheet>
+
+      <Sheet open={blossomSheet} onOpenChange={setBlossomSheet} title="Speicherziel" desc="Blossom-Server für die verschlüsselten Backups.">
+        <input
+          className="h-11 w-full rounded-lg border border-input bg-background px-3 font-mono text-[12px]" placeholder="https://blossom.primal.net"
+          value={blossomServerUrl} onChange={(e) => setBlossomServerUrl(e.target.value)} spellCheck={false} aria-label="Blossom-Server" autoFocus
+        />
+        <p className="text-[11px] leading-snug text-muted-foreground">Standard: blossom.primal.net, Fallback: blossom.data.haus (automatisch bei Fehler).</p>
+        <div className="flex gap-2">
+          <Button
+            variant="outline" className="h-11 flex-1"
+            onClick={() => { setBlossomServerUrl('https://blossom.primal.net'); setBlossomServer(''); }}
+          >
+            Standard
+          </Button>
+          <Button
+            className="h-11 flex-1"
+            onClick={() => {
+              const v = blossomServerUrl.trim();
+              if (v && !/^https?:\/\/[^\s]+$/i.test(v)) { toast({ title: 'URL muss mit https:// beginnen' }); return; }
+              setBlossomServer(v);
+              setBlossomSheet(false);
+              toast({ title: 'Speicherziel gespeichert' });
+            }}
+          >
+            Speichern
+          </Button>
+        </div>
+      </Sheet>
+
+      <Dialog open={previewEntry !== null} onOpenChange={(o) => { if (!o && !restoreBusy) { setPreviewEntry(null); setPreview(null); } }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Backup wiederherstellen</DialogTitle>
+            <DialogDescription>
+              {preview ? `Stand: ${new Date(preview.exportedAt).toLocaleString(dateLocale)} · ${previewTotal} Einträge` : 'Backup wird geladen und geprüft …'}
+            </DialogDescription>
+          </DialogHeader>
+          {previewBusy ? (
+            <p className="py-4 text-sm text-muted-foreground">Entschlüssele …</p>
+          ) : preview ? (
+            <div className="mt-2 space-y-3 text-xs">
+              <ul className="space-y-1 rounded-lg bg-muted/30 p-2.5">
+                {Object.entries(preview.counts).map(([k, n]) => (
+                  <li key={k} className="flex justify-between">
+                    <span className="text-muted-foreground">{{ notes: 'Notizen', events: 'Termine', tasks: 'Aufgaben', calendars: 'Kalender', habits: 'Habits', habitLogs: 'Habit-Logs', goals: 'Ziele', contacts: 'Kontakte', keys: 'Schlüssel' }[k] ?? k}</span>
+                    <span className="tabular-nums">{n}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                <b>Zusammenführen</b>: nur Neuere überschreiben. <b>Ersetzen</b>: auf diesen Stand zurücksetzen (Safety-Backup vorher).
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+                <Button variant="ghost" disabled={restoreBusy} onClick={() => { setPreviewEntry(null); setPreview(null); }}>Abbrechen</Button>
+                <Button variant="outline" disabled={restoreBusy} onClick={() => void doRestore('merge')}>Zusammenführen</Button>
+                <Button disabled={restoreBusy} onClick={() => void doRestore('replace')}>Ersetzen</Button>
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={lockAsk} onOpenChange={setLockAsk}>
         <DialogContent className="sm:max-w-sm">

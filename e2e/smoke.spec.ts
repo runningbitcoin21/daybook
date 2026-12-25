@@ -29,6 +29,6 @@ test('fresh EN user: unlock -> onboarding -> first calendar -> settings', async 
   await page.getByRole('button', { name: /^Server/ }).click();
   await expect(page.getByLabel('Relay list')).toBeVisible();
   await page.getByTestId('settings-back').click();
-  await page.getByRole('button', { name: /Account & keys|Konto & Schlüssel/ }).click();
+  await page.getByTestId('settings-status').click();
   await expect(page.getByTestId('signer-chip')).toBeVisible();
 });
