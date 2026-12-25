@@ -10,6 +10,7 @@ tags:
   - privacy
 metadata_sources:
   - github
+icon: store-assets/icon-1024.png
 images:
   - store-assets/screens/calendar.png
   - store-assets/screens/tasks.png
