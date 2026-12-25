@@ -23,10 +23,12 @@ test('fresh EN user: unlock -> onboarding -> first calendar -> settings', async 
   expect(sw).toBeLessThanOrEqual(412);
 
   await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Sync & data/ }).click();
-  await expect(page.getByText('Your sync address')).toBeVisible({ timeout: 10_000 });
-  await page.getByText(/Advanced/).click();
-  await expect(page.getByRole('button', { name: 'Test servers' })).toBeVisible();
+  await expect(page.getByTestId('settings-status')).toBeVisible({ timeout: 10_000 });
   const body = await page.locator('body').innerText();
-  expect(body).not.toMatch(/Einstellungen|Erweitert|Teilen|Speichern/);
+  expect(body).not.toMatch(/Einstellungen|Erweitert|Teilen|Speichern|Darstellung|Synchronisation/);
+  await page.getByRole('button', { name: /^Server/ }).click();
+  await expect(page.getByLabel('Relay list')).toBeVisible();
+  await page.getByTestId('settings-back').click();
+  await page.getByRole('button', { name: /Account & keys|Konto & Schlüssel/ }).click();
+  await expect(page.getByTestId('signer-chip')).toBeVisible();
 });

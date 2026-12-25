@@ -19,26 +19,34 @@ test('settings P1: status header, sync master, relay list, identity card', async
   await page.getByRole('button', { name: 'Settings' }).click();
   const status = page.getByTestId('settings-status');
   await expect(status).toBeVisible();
-  await expect(status).toContainText(/Relays/);
+  await expect(status).toContainText(/Servers|Relays/);
 
-  // sync section: master + relay list
-  await page.getByRole('button', { name: /Sync & data/ }).click();
-  await expect(page.getByRole('checkbox', { name: 'Sync', exact: true })).toBeVisible();
+  // root: sync switch + server drill
+  const syncSwitch = page.getByRole('switch', { name: /^(Sync|Synchronisation)$/ });
+  await expect(syncSwitch).toBeVisible();
+  const beforeState = await syncSwitch.getAttribute('aria-checked');
+  await syncSwitch.click();
+  await expect(syncSwitch).toHaveAttribute('aria-checked', beforeState === 'true' ? 'false' : 'true');
+  await syncSwitch.click();
+  await expect(syncSwitch).toHaveAttribute('aria-checked', beforeState ?? 'true');
+
+  await page.getByRole('button', { name: /^Server/ }).click();
   const list = page.getByLabel('Relay list');
   await expect(list).toBeVisible();
   const before = await list.locator('li').count();
 
+  await page.getByTestId('server-add').click();
   await page.getByLabel('New server').fill('wss://relay.example.test');
-  await page.getByRole('button', { name: 'Add server', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^(Add|Hinzufügen)$/ }).click();
   await expect(list.locator('li')).toHaveCount(before + 1);
   await expect(list).toContainText('relay.example.test');
 
-  await page.getByRole('button', { name: /Server entfernen: wss:\/\/relay\.example\.test/ }).click();
+  await page.getByRole('button', { name: /(Remove server|Server entfernen): wss:\/\/relay\.example\.test/ }).click();
   await expect(list.locator('li')).toHaveCount(before);
 
-  // identity card
-  await page.locator('#settings-root').getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await page.getByRole('button', { name: /Security|Sicherheit/ }).click();
-  await expect(page.getByText('Identity & keys')).toBeVisible();
+  // back -> identity page
+  await page.getByTestId('settings-back').click();
+  await page.getByRole('button', { name: /Konto & Schlüssel|Account & keys/ }).click();
+  await expect(page.getByText(/Identity|Identität/).first()).toBeVisible();
   await expect(page.getByTestId('signer-chip')).toHaveText(/Passphrase/);
 });
