@@ -1,3 +1,4 @@
+import { autoBackupMaybe } from '@/lib/backup/service';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
@@ -19,6 +20,11 @@ if (location.pathname.startsWith('/next')) {
 }
 
 window.__daybookVersion = __DAYBOOK_VERSION__;
+
+// Auto encrypted backup: on open (after settle), every 5 min while open, and when hidden.
+window.setTimeout(() => { void autoBackupMaybe(); }, 45_000);
+window.setInterval(() => { void autoBackupMaybe(); }, 5 * 60_000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void autoBackupMaybe(); });
 
 startTheme();
 startDomI18n();

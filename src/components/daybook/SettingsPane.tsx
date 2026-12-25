@@ -34,6 +34,7 @@ import { isTimeFuzz } from '@/lib/nostr/codec';
 import { addDeviceAddress, getDevicePubkeys, setDevicePubkeys } from '@/lib/nostr/sharing';
 import { publishMyProfile } from '@/lib/nostr/contactNostr';
 import { DonateCard } from '@/components/daybook/DonateCard';
+import { BackupCard } from '@/components/daybook/BackupCard';
 import { acceptV5Invite, createV5Invite, rebuildSnapshots, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
 import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
@@ -719,6 +720,10 @@ export function SettingsPane({
               Server sehen nur: Art, Kalender-Kennung, Zeit (bei Sync), Größe. Inhalte sind Ende-zu-Ende verschlüsselt; keine Analytics, kein CDN.
             </p>
           </div>
+        </Card>
+
+        <Card>
+          <BackupCard />
         </Card>
 
         <details className="rounded-2xl border border-border/60 bg-card/50 px-4 py-3">
