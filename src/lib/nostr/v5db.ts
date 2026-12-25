@@ -41,6 +41,21 @@ export function isV5Enabled(): boolean {
   try { return localStorage.getItem(V5_FLAG) !== '0'; } catch { return true; }
 }
 
+
+/** Calendars known from the keyring (keys present) — UI fallback if a label row is missing/locked. */
+export function v5KeyringCalendars(): { id: string; name: string; color?: string }[] {
+  if (!isV5Active() || !cfg) return [];
+  const seen = new Set<string>();
+  const out: { id: string; name: string; color?: string }[] = [];
+  for (const p of cfg.keyring.all()) {
+    if (!p.cal || seen.has(p.cal)) continue;
+    seen.add(p.cal);
+    const l = cfg.keyring.label(p.cal);
+    out.push({ id: p.cal, name: l.name || p.name || 'Kalender', color: l.color || p.color });
+  }
+  return out;
+}
+
 export function isV5Active(): boolean {
   return isV5Enabled() && cfg !== null;
 }

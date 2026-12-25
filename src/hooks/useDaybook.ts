@@ -2,7 +2,7 @@
 // v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
-import { isV5Active, isV5Enabled } from '@/lib/nostr/v5db';
+import { isV5Active, isV5Enabled, v5KeyringCalendars } from '@/lib/nostr/v5db';
 import { describeV5Round, isSyncPaused, markDeletedCalendar, resetV5RelayClient, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
@@ -251,23 +251,36 @@ export function useDaybookState(identity: Identity | null) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const visible = useMemo(() => JSON.parse(localStorage.getItem(VISIBLE) ?? '{}') as Record<string, boolean>, [rows]);
 
-  const calendars: Calendar[] = useMemo(
-    () =>
-      rows
-        .filter((r) => r.kind === 'calendars')
-        .map((r) => ({
-          id: r.id,
-          name: String(r.data.name ?? 'Kalender'),
-          color: String(r.data.color ?? 'gruen'),
-          shared: Boolean(r.data.sharedFrom),
-          sharedWith: [],
-          visible: visible[r.id] !== false,
-          createdAt: r.updatedAt,
-          updatedAt: r.updatedAt,
-          sharedFrom: r.data.sharedFrom ? String(r.data.sharedFrom) : undefined,
-        })),
-    [rows, visible],
-  );
+  const calendars: Calendar[] = useMemo(() => {
+    const fromRows: Calendar[] = rows
+      .filter((r) => r.kind === 'calendars')
+      .map((r) => ({
+        id: r.id,
+        name: String(r.data.name ?? 'Kalender'),
+        color: String(r.data.color ?? 'gruen'),
+        shared: Boolean(r.data.sharedFrom),
+        sharedWith: [],
+        visible: visible[r.id] !== false,
+        createdAt: r.updatedAt,
+        updatedAt: r.updatedAt,
+        sharedFrom: r.data.sharedFrom ? String(r.data.sharedFrom) : undefined,
+      }));
+    // UI safety net: keys exist in the keyring but the label row is missing/locked -> still list it.
+    const known = new Set(fromRows.map((c) => c.id));
+    const extra: Calendar[] = v5KeyringCalendars()
+      .filter((c) => !known.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        name: c.name || 'Kalender',
+        color: 'gruen',
+        shared: false,
+        sharedWith: [],
+        visible: visible[c.id] !== false,
+        createdAt: 0,
+        updatedAt: 0,
+      }));
+    return [...fromRows, ...extra];
+  }, [rows, visible]);
 
   const manualEvents: ManualEvent[] = useMemo(
     () =>
