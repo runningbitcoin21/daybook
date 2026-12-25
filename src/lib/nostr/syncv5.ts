@@ -319,9 +319,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   for (const p of rt.cfg.keyring.all()) {
     if (!liveCals.has(p.cal)) {
       const row = await rt.store.get('calendar', p.cal);
-      if (!row) {
-        // Key exists (restored from self-backup/manifest) but its calendar row is gone
-        // (fresh device / cleared cache) -> rebuild the label row from the keyring.
+      const liveItems = (await rt.store.list(undefined, p.cal)).some((r) => !r.deleted && r.type !== 'calendar');
+      if (!row || (row.deleted && liveItems)) {
+        // Key exists (self-backup/manifest) but its label row is missing or tombstoned while
+        // items are still live (fresh device / cache cleared / bad tombstone) -> rebuild from keyring.
         const label = rt.cfg.keyring.label(p.cal);
         const name = label.name || p.name || 'Kalender';
         const color = label.color || p.color || '#8be9c1';
