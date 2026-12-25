@@ -313,7 +313,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
 
   // 1b) self-heal: deleted-by-peer shared calendar -> resurrect from keyring (name in payload);
   //     calendars we have keys for but no row yet -> full backfill
-  const liveCals = new Set((await rt.store.live('calendar')).map((r) => r.id));
+  // Only calendar rows we can actually read count as live (locked rows must be rebuilt)
+  const liveCals = new Set((await rt.store.live('calendar')).filter((r) => r.body ?? rt.repo.read(r)).map((r) => r.id));
   const bfNow = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
   let bfChanged = false;
   for (const p of rt.cfg.keyring.all()) {
