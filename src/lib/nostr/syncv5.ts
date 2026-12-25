@@ -5,6 +5,7 @@ import type { Row } from '@/lib/db';
 import { KINDS, addressFor } from './kinds';
 import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
+import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
@@ -53,11 +54,10 @@ const ackPullKey = (pub: string) => `v6:ackPullAt:${pub}`;
 const tombCalsKey = (pub: string) => `v6:tombCals:${pub}`;
 /** Remember that this device deleted a calendar (prevents peer-tombstone self-heal from resurrecting it). */
 export async function markDeletedCalendar(cal: string): Promise<void> {
+  markCalendarDeleted(cal);
   const rt = getV5Runtime();
   if (!rt) return;
-  dlog('step', '0:getpub');
   const pub = await rt.cfg.signer.getPublicKey();
-  dlog('step', '0:pub-ok');
   const cur = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
   if (!cur.includes(cal)) await rt.store.setMeta(tombCalsKey(pub), [...cur, cal].slice(-100));
 }
@@ -135,7 +135,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (!rt) throw new Error('v5 inactive');
   const relays = opts.relays ?? rt.cfg.relays ?? [];
   const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
+  dlog('step', '0:getpub');
   const pub = await rt.cfg.signer.getPublicKey();
+  dlog('step', '0:pub-ok');
   const nowMs = () => opts.now ?? rt.cfg.now?.() ?? Date.now();
   const sctx = { store: rt.store, keyring: rt.cfg.keyring, signer: rt.cfg.signer, now: nowMs };
   const result: V5RoundResult = { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
@@ -345,6 +347,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const bfNow = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
   let bfChanged = false;
   for (const p of rt.cfg.keyring.all()) {
+    if (isCalendarDeleted(p.cal)) continue;
     if (!liveCals.has(p.cal)) {
       const row = await rt.store.get('calendar', p.cal);
       const rowBody = row && !row.deleted ? (row.body ?? rt.repo.read(row)) : null;
@@ -394,6 +397,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (client) {
     let labelsDirty = false;
     for (const p of rt.cfg.keyring.all()) {
+      if (isCalendarDeleted(p.cal)) continue;
       const calRow = await rt.store.get('calendar', p.cal);
       if (calRow && !calRow.deleted) {
         const body = calRow.body ?? rt.repo.read(calRow);
@@ -828,6 +832,12 @@ async function oldCalendarLabel(rt: Rt, cal: string, client: RelayClient | null,
 }
 
 async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string): Promise<void> {
+  if (isCalendarDeleted(payload.cal)) {
+    // old self-backup / manifest of a calendar this device deleted must not bring it back;
+    // only a fresh invite from someone else counts as a deliberate re-share.
+    if (!sender || sender === pub) return;
+    unmarkCalendarDeleted(payload.cal);
+  }
   const isNew = !rt.cfg.keyring.keyFor(payload.cal, payload.epoch);
   rt.cfg.keyring.add(payload);
   saveKeyring(rt.cfg.keyring);

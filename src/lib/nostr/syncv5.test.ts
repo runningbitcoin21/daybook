@@ -10,7 +10,8 @@ import {
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
-import { calRecipients, v5Stats } from './syncv5';
+import { calRecipients, markDeletedCalendar, v5Stats } from './syncv5';
+import { isCalendarDeleted } from './deletedCals';
 
 const memStore = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -517,5 +518,40 @@ describe('privacy: calendar recipients', () => {
     expect(calRecipients(calMap, 'c1', ['dev1'])).toEqual(['dev1', 'alice']);
     expect(calRecipients(calMap, 'c2', ['dev1'])).toEqual(['dev1']);
     expect(calRecipients(calMap, 'unknown', [])).toEqual([]);
+  });
+});
+
+
+describe('deleted calendars + recovery', () => {
+  it('deleting a calendar drops its key and never resurrects it after reload/round', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    await v5Round({ legacyRows: legacy, client, now: clock });
+    expect(keyring.current('c1')).not.toBeNull();
+
+    const rt = v5db.getV5Runtime()!;
+    await rt.repo.remove('calendar', 'c1', { cal: 'c1' });
+    await markDeletedCalendar('c1');
+    keyring.remove('c1', keyring.current('c1')!.epoch);
+    expect(keyring.current('c1')).toBeNull();
+    expect(isCalendarDeleted('c1')).toBe(true);
+    expect(v5db.v5KeyringCalendars().some((c) => c.id === 'c1')).toBe(false);
+
+    await v5Round({ legacyRows: [], client, now: clock + 5000 });
+    const raw = new NostrDB(dbName);
+    const cals = (await raw.items.toArray()).filter((i) => i.type === 'calendar' && i.cal === 'c1');
+    expect(cals.every((c) => c.deleted)).toBe(true);
+    await raw.close();
+
+    // second round (simulates reload): still gone
+    await v5Round({ legacyRows: [], client, now: clock + 10_000 });
+    expect(keyring.current('c1')).toBeNull();
+    expect(v5db.v5KeyringCalendars().some((c) => c.id === 'c1')).toBe(false);
+  });
+
+  it('keeps keyring color/name in the UI fallback list', async () => {
+    keyring.add(buildSharePayload({ cal: 'c9', epoch: 0, key: createCalendarKey(), role: 'write', name: 'Familie', color: 'orange' }));
+    const list = v5db.v5KeyringCalendars();
+    expect(list).toEqual([{ id: 'c9', name: 'Familie', color: 'orange' }]);
   });
 });

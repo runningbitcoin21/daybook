@@ -7,6 +7,7 @@ import type { CalendarKeyring } from './sharing';
 import type { NostrSigner } from './signer';
 import type { ItemType } from './kinds';
 import { buildSharePayload, createCalendarKey } from './sharing';
+import { isCalendarDeleted } from './deletedCals';
 
 export const MEMORY = v4.MEMORY;
 export const V5_FLAG = 'daybook5:useV5';
@@ -60,7 +61,7 @@ export function v5KeyringCalendars(): { id: string; name: string; color?: string
   const seen = new Set<string>();
   const out: { id: string; name: string; color?: string }[] = [];
   for (const p of cfg.keyring.all()) {
-    if (!p.cal || seen.has(p.cal)) continue;
+    if (!p.cal || seen.has(p.cal) || isCalendarDeleted(p.cal)) continue;
     seen.add(p.cal);
     const l = cfg.keyring.label(p.cal);
     out.push({ id: p.cal, name: l.name || p.name || 'Kalender', color: l.color || p.color });
