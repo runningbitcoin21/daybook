@@ -760,13 +760,10 @@ export function SettingsPane({
         <SwitchRow label="Erinnerungen" checked={notifyOn} onChange={toggleNotify} />
       </Group>
 
-      <Group title="Sync & Backup" footer={offlineOnly ? 'Aus — nur dieses Gerät. Nichts verlässt das Gerät.' : 'An — verschlüsselt auf deine Relays.'}>
+      <Group title="Sync & Backup">
         <SwitchRow label="Synchronisation" checked={!offlineOnly} onChange={toggleSync} />
         <NavRow label="Server" value={`${relayList.length}`} onClick={() => setPage('servers')} />
         <NavRow label="Backups" value={backupLabel} onClick={() => setPage('backups')} sub={backupErr ? <span className="text-amber-400">{tr('Fehler — tippen')}</span> : undefined} />
-      </Group>
-
-      <Group>
         <NavRow label="Teilen" value={lang === 'en' ? `${daybook.calendars.length} ${daybook.calendars.length === 1 ? 'calendar' : 'calendars'}` : `${daybook.calendars.length} Kalender`} onClick={() => setPage('sharing')} />
       </Group>
 
