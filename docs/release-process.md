@@ -1,7 +1,7 @@
 # Release process (Next channel → Promote)
 
 ## Channels
-- **Stable** = `/` (and Zapstore/GitHub release APK): only promoted versions. `package.json` version is bumped **once per iteration/promote**, never per fix.
+- **Stable** = `/` (and GitHub release APK): only promoted versions. Zapstore is **off** (see bottom). `package.json` version is bumped **once per iteration/promote**, never per fix.
 - **Next** = `/next/` on the same host (Basic-Auth same creds). Every fix goes here immediately; no version bump, no tag, no APK, no Zapstore.
   - Build: `npm run build` (builds stable + Next into `dist/next`, base `/next/`).
   - Test URL: `https://daybook.srv1804058.hstgr.cloud/next/` — badge bottom-right shows `NEXT <build>`; tap = reload. Title starts `Next ·`.
@@ -12,13 +12,13 @@
 - Stable: `MAJOR.MINOR.PATCH` (SemVer) = package.json + Git tag (`v0.11.0`), hotfix = PATCH+1. No 4th segment.
 - Next/dev: `0.11.0-dev.N+sha` (N = commits since last tag, sha = HEAD short) — computed at build (vite define `__DAYBOOK_VERSION__`), shown in Settings → Über, debug log `ver=`, badge (`NEXT dN · sha`).
 - APK versionCode: `MAJOR*100000 + MINOR*1000 + PATCH` (0.11.0 → 11000); dev APK if ever: `code*1000 + N`.
-- RC optional: `0.11.0-rc.1` (GitHub prerelease, not Zapstore).
+- RC optional: `0.11.0-rc.1` (GitHub prerelease).
 
 ## Loop
 1. Fix on `next` → push `main`/`next` (same commit) → `npm run build` (host reads dist; Next is live).
 2. User reloads `/next/` (or re-opens PWA) → test; debug log via Settings → Sync & Data → Erweitert & Diagnose.
 3. Repeat. No version numbers, no APK installs, no tags.
-4. **Promote**: bump `package.json` (e.g. `0.11.0`), CHANGELOG/whats-new/release notes EN, tag `v0.11.0` (CI builds release APK, `VERSION_CODE = MAJOR*100000 + MINOR*1000 + PATCH` → 0.11.0 = 11000), push, Zapstore publish once.
+4. **Promote**: bump `package.json` (e.g. `0.11.0`), CHANGELOG/whats-new/release notes EN, tag `v0.11.0` (CI builds release APK, `VERSION_CODE = MAJOR*100000 + MINOR*1000 + PATCH` → 0.11.0 = 11000), push → GitHub Release (web zip + APK) is the release. Zapstore publish is optional/manual, not part of promote.
 5. Hotfix after release only if needed: `0.11.0.1` style (code +1) — rare.
 
 ## Release key
@@ -29,3 +29,9 @@
 ## CI notes
 - `release.yml` only on tags (`v*`), `dev` APK via workflow_dispatch later if needed.
 - Jobs: Node 26, `npm run build` (stable+Next), Gradle with keystore secrets → `daybook-v<ver>.apk`.
+
+
+## Zapstore (optional, currently delisted)
+- App pubkey: `e3ab7123…c3d1` (`npub1uw4hzgm…`). Listing = kind 32267 `d=app.daybook` + 30063 releases + 30509 claim on `wss://relay.zapstore.dev`.
+- Delisted 2026-12-25 with two NIP-09 kind 5 events (`7a2f6ddac855…` app+releases, `de51a6b71114…` claim); `zsp check` → `listed:false, published_version_code:0`, web page 404.
+- Re-enable: `set -a; . /opt/data/secrets/zsp.env; set +a; /opt/data/tools/bin/zsp publish -q -s /tmp/daybook-vX.Y.Z.apk` (wizard re-creates claim). Then `zsp check`.
