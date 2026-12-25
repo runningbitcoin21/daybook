@@ -1,19 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101c19"/><stop offset="1" stop-color="#090e10"/></linearGradient>
-    <radialGradient id="glow" cx="0.72" cy="0.05" r="0.7"><stop offset="0" stop-color="#24be88" stop-opacity=".45"/><stop offset="1" stop-color="#24be88" stop-opacity="0"/></radialGradient>
-  </defs>
-  <rect width="1024" height="1024" fill="url(#bg)"/>
-  <rect width="1024" height="1024" fill="url(#glow)"/>
-  <rect x="190" y="206" width="644" height="616" rx="118" fill="none" stroke="#2fd08c" stroke-width="48"/>
-  <rect x="326" y="126" width="64" height="144" rx="32" fill="#2fd08c"/>
-  <rect x="630" y="126" width="64" height="144" rx="32" fill="#2fd08c"/>
-  <g fill="none" stroke="#65877a" stroke-width="22">
-    <rect x="439" y="384" width="146" height="146" rx="40"/>
-    <rect x="620" y="384" width="146" height="146" rx="40"/>
-    <rect x="258" y="568" width="146" height="146" rx="40"/>
-    <rect x="439" y="568" width="146" height="146" rx="40"/>
-  </g>
-  <rect x="258" y="384" width="146" height="146" rx="40" fill="#2fd08c"/>
-  <rect x="620" y="568" width="146" height="146" rx="40" fill="#2fd08c"/>
-</svg>
+    <linearGradient id="m2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c6ffda"/><stop offset=".5" stop-color="#8ef5b4"/><stop offset="1" stop-color="#45cb7f"/></linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a4fbc0"/><stop offset=".45" stop-color="#82efaa"/><stop offset="1" stop-color="#3fbf76"/></linearGradient>
+    <radialGradient id="gl" cx=".3" cy=".22" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".6" stop-color="#0a3"/><stop offset="1" stop-color="#000" stop-opacity=".25"/></radialGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#06331b" flood-opacity=".42"/></filter>
+  </defs><filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="70"/></filter><rect width="1024" height="1024" fill="url(#bg)"/><circle cx="330" cy="250" r="430" fill="#fff" opacity=".2" filter="url(#blur)"/><rect width="1024" height="1024" fill="url(#bg)"/><circle cx="330" cy="250" r="430" fill="#fff" opacity=".2" filter="url(#blur)"/>
+  <g transform="translate(120 120) scale(0.765625)">
+  <g filter="url(#sh)">
+    <rect x="238" y="252" width="548" height="520" rx="132" fill="#07130d"/>
+    <rect x="238" y="252" width="548" height="520" rx="132" fill="url(#gl)"/>
+    <rect x="368" y="200" width="78" height="128" rx="39" fill="#07130d"/>
+    <rect x="578" y="200" width="78" height="128" rx="39" fill="#07130d"/>
+    <rect x="316" y="382" width="104" height="104" rx="32" fill="url(#m2)"/>
+    <rect x="460" y="382" width="104" height="104" rx="32" fill="#fff" opacity=".16"/>
+    <rect x="604" y="382" width="104" height="104" rx="32" fill="#fff" opacity=".16"/>
+    <rect x="316" y="534" width="104" height="104" rx="32" fill="#fff" opacity=".16"/>
+    <rect x="460" y="534" width="104" height="104" rx="32" fill="#fff" opacity=".16"/>
+    <rect x="604" y="534" width="104" height="104" rx="32" fill="url(#m2)"/>
+  </g></g></svg>

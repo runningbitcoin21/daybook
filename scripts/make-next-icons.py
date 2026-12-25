@@ -27,8 +27,8 @@ for src, dst, size in JOBS:
     im = Image.open(os.path.join(ROOT, src)).convert('RGBA')
     W, H = im.size
     d = ImageDraw.Draw(im)
-    bw = int(W * 0.36)
-    pad = int(W * 0.055)
+    bw = int(W * 0.30)
+    pad = int(W * 0.06)
     # N badge on the LEFT side (bottom-left) so it is distinct from the stable icon
     x0 = pad
     x1 = x0 + bw

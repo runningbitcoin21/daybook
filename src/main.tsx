@@ -15,8 +15,8 @@ if (location.pathname.startsWith('/next')) {
     if (el) el.href = href;
   };
   setLink('link[rel="manifest"]', '/next/manifest-next.webmanifest');
-  setLink('link[rel="apple-touch-icon"]', '/next/next-icon-180.png?v=2');
-  setLink('link[rel="icon"]', '/next/next-icon-192.png?v=2');
+  setLink('link[rel="apple-touch-icon"]', '/next/next-icon-180.png?v=3');
+  setLink('link[rel="icon"]', '/next/next-icon-192.png?v=3');
 }
 
 window.__daybookVersion = __DAYBOOK_VERSION__;
