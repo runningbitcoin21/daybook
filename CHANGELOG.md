@@ -1,3 +1,9 @@
+## v0.11.5 — Calendars back, deletions stay deleted, IDB recovery
+- Calendar list = DB rows ∪ keyring keys (colour preserved); locked label rows are rebuilt and bump `applied` so UI refreshes in the same round.
+- `removeCalendar` drops keyring keys + local graveyard; self-heal/manifest/self-backup/fallback ignore graveyard cals; new invite unmarks.
+- Dexie ops guarded with 4 s `DbTimeoutError`; round catch switches to fresh `daybook5-nostr.r…` DB + auto-reload once; Diagnose “Rebuild local DB” button.
+- Zapstore listing deleted via NIP-09 (app, releases, assets, claim); release = tag → GitHub APK/web.
+
 ## v0.11.0 — Next channel, store listing & polish (promote)
 - **Next channel** `/next/` (web reload, no version spam): Vite base `/next/`, badge `Next v0.10.9-dev.N ↑` (build hash), own PWA manifest + N-badge icons, SW bypass for `/next/*` (no cache-mix), no auto-reload loop (`servedBundleName` checks `/next/index.html`).
 - Version nomenclature: SemVer 3-part stable, `-dev.N+sha` Next (computed at build), `versionCode = MAJOR*100000+MINOR*1000+PATCH` — docs/release-process.md.

@@ -1,5 +1,12 @@
 # What's new
 
+## v0.11.5 — Calendars back, deletions stay deleted, IDB recovery
+- **Calendar list can't vanish**: UI merges label rows with keyring keys (name/colour from keyring) — locked/tombstoned/missing rows no longer hide a calendar; self-heal rebuilds locked rows and marks the round changed so the list refreshes immediately.
+- **Deleted means deleted**: deleting a calendar drops its keys and writes a local graveyard (`daybook5:deletedCals`); self-heal/manifest/self-backup/UI fallback skip it, only a fresh invite from someone else resurrects it.
+- **IndexedDB hang recovery**: every v5 item/meta op has a 4 s deadline → `DbTimeoutError` → fresh DB name (`daybook5-nostr.r…`) + one auto-reload, relay rebuilds; Diagnose has “Rebuild local DB”.
+- **Zapstore delisted** (optional again later); releases = Git tag → GitHub APK + web.
+- Tests: graveyard unit, delete→reload E2E, DB-guard timeout, locked-row heal, keyring colour fallback.
+
 ## v0.11.4 — Calendar self-heal even after bad tombstone
 - Rebuilds the calendar label row from keyring when the row is missing **or tombstoned while live items exist** (e.g. after cache clear / device switch).
 
