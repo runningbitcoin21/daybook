@@ -1,5 +1,11 @@
 # What's new
 
+## v0.11.1 — Calm settings, encrypted backups
+- **Settings rebuilt Apple-style**: inset groups, switches on the root (Sync, Reminders, Lock toggle), drill-in pages for Appearance, Calendar, Servers, Backup, Sharing, Devices, Account & keys, Privacy, Diagnostics and About; forms moved to sheets.
+- **Encrypted auto-backup**: gzip → AES-256-GCM with key wrapped via NIP-44 → Blossom (`blossom.primal.net`, fallback `blossom.data.haus`); manifest kind 30314, 7 daily + 4 weekly + manual; Restore preview with Merge or Replace (safety backup first).
+- **Server picker**: status row taps to sync, per-relay ping, add via sheet, restore defaults, local stats in Diagnostics; Sharing lives in Sync & Backup.
+- **Startup/misc**: language coverage for settings strings, store previews redesigned (mockup slides), `deploy:next` keeps `/` on the last release.
+
 ## v0.11.0 — Next channel + store-ready
 - **Test channel `/next/`**: same data/login as stable, own N-badge icon, badge `Next v0.11.0-dev.N ↑` (tap = reload); fixes land there first, stable/Zapstore only on promote.
 - Sync/perf & reliability fixes from 0.10.x (default relays daybook+Primal, snapshot cache, 1–2 s rounds, Amber/Bunker login, restore).
