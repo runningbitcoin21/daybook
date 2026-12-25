@@ -5,6 +5,7 @@ import type { Row } from '@/lib/db';
 import { KINDS, addressFor } from './kinds';
 import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
+import { isDbTimeout } from './dexie';
 import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
@@ -119,6 +120,20 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
 
 let roundGeneration = 0;
 
+/** IndexedDB wedged mid-round -> fresh DB name, reload once, relay rebuilds. */
+function recoverFromDbHang(where: string): void {
+  dlog('db', `idb timeout (${where}) -> fresh db`);
+  switchV5Db(where);
+  try {
+    const n = Number(sessionStorage.getItem('daybook5:idbReload') ?? '0');
+    if (n < 2) {
+      sessionStorage.setItem('daybook5:idbReload', String(n + 1));
+      setTimeout(() => { try { location.reload(); } catch { /* ignore */ } }, 800);
+    }
+  } catch { /* ignore */ }
+}
+
+
 /** Recipients for a calendar: my devices + explicitly added members of THIS calendar only. */
 export function calRecipients(calMap: Record<string, string[]>, cal: string, devices: string[] = getDevicePubkeys()): string[] {
   return [...new Set([...devices, ...(calMap[cal] ?? [])])];
@@ -158,17 +173,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     new Promise<{ ok: false; v: undefined }>((res) => setTimeout(() => res({ ok: false, v: undefined }), 2500)),
   ]);
   if (!seenRaw.ok) {
-    // IndexedDB is wedged (old connection from another tab / crashed PWA): switch to a fresh DB and
-    // let the next round rebuild everything from the relay + localStorage keyring.
-    dlog('db', 'idb timeout -> fresh db');
-    switchV5Db('getMeta timeout');
-    try {
-      const n = Number(sessionStorage.getItem('daybook5:idbReload') ?? '0');
-      if (n < 2) {
-        sessionStorage.setItem('daybook5:idbReload', String(n + 1));
-        setTimeout(() => { try { location.reload(); } catch { /* ignore */ } }, 800);
-      }
-    } catch { /* ignore */ }
+    recoverFromDbHang('getMeta seen');
     result.changed = true;
     return result;
   }
@@ -702,6 +707,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         fresh = result.applied - appBefore;
         health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, ...meta };
       } catch (err) {
+        if (isDbTimeout(err)) throw err;
         health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, error: err instanceof Error ? err.message : 'pull failed', ...meta };
         if (backfill.has(cal)) left.push(cal);
       }
@@ -753,7 +759,14 @@ export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       dlog('round', `done ms=${Date.now() - t0} mig=${r.migrated} push=${r.pushed} pull=${r.pulled} app=${r.applied} wraps=${r.wraps} keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
       return r;
     })
-    .catch((e) => { dlog('round', `ERR ms=${Date.now() - t0} ${e instanceof Error ? e.message : String(e)}`); throw e; })
+    .catch((e) => {
+      dlog('round', `ERR ms=${Date.now() - t0} ${e instanceof Error ? e.message : String(e)}`);
+      if (isDbTimeout(e)) {
+        recoverFromDbHang('round');
+        return { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: true, reports: [] } as V5RoundResult;
+      }
+      throw e;
+    })
     .finally(() => { roundInFlight = null; });
   return roundInFlight;
 }

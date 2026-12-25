@@ -958,6 +958,8 @@ const en: Record<string, string> = {
   "Fehler ": "Error ",
   "Über": "About",
   "App-Version": "Version",
+  "Lokale DB neu aufbauen": "Rebuild local DB",
+  "Lokale DB frisch — lade neu …": "Local DB fresh — reloading …",
 };
 
 export default en;

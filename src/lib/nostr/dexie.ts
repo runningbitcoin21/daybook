@@ -54,6 +54,22 @@ export class NostrDB extends Dexie {
   }
 }
 
+export class DbTimeoutError extends Error {
+  constructor(label: string, ms: number) { super(`idb timeout ${label} (${ms}ms)`); this.name = 'DbTimeoutError'; }
+}
+
+export function isDbTimeout(e: unknown): boolean {
+  return e instanceof DbTimeoutError || (e instanceof Error && e.name === 'DbTimeoutError');
+}
+
+/** Every local IDB op gets a deadline; a wedged connection must never freeze a sync round. */
+function guard<T>(p: Promise<T>, label: string, ms = 4000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new DbTimeoutError(label, ms)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
 const rowKey = (item: ParsedItem) => `${item.type}:${item.d}`;
 
 export class DexieItemStore {
@@ -85,12 +101,12 @@ export class DexieItemStore {
   async ingest(ev: NostrEvent, opts: ParseItemOptions = {}): Promise<boolean> {
     const next = this.rowFromEvent(ev, opts);
     if (!next) return false;
-    const cur = await this.db.items.get(next.key);
+    const cur = await guard(this.db.items.get(next.key), 'items.get');
     if (cur && !newerItem({ rev: next.rev, created_at: next.createdAt, id: next.eventId }, { rev: cur.rev, created_at: cur.createdAt, id: cur.eventId })) {
       // same event re-delivered with a key we now have -> upgrade a locked row
       if (!(next.body != null && cur.body == null && !cur.deleted)) return false;
     }
-    await this.db.items.put(next);
+    await guard(this.db.items.put(next), 'items.put');
     return true;
   }
 
@@ -107,7 +123,7 @@ export class DexieItemStore {
       if (row) next.push(row);
     }
     if (next.length === 0) return 0;
-    const cur = await this.db.items.bulkGet(next.map((r) => r.key));
+    const cur = await guard(this.db.items.bulkGet(next.map((r) => r.key)), 'items.bulkGet');
     const out: ItemRow[] = [];
     for (let i = 0; i < next.length; i += 1) {
       const c = cur[i];
@@ -117,16 +133,16 @@ export class DexieItemStore {
       }
       out.push(n);
     }
-    if (out.length > 0) await this.db.items.bulkPut(out);
+    if (out.length > 0) await guard(this.db.items.bulkPut(out), 'items.bulkPut');
     return out.length;
   }
 
   async get(type: ItemType, id: string, iso?: string): Promise<ItemRow | null> {
-    return (await this.db.items.get(`${type}:${addressFor(type, id, iso)}`)) ?? null;
+    return (await guard(this.db.items.get(`${type}:${addressFor(type, id, iso)}`), 'items.get')) ?? null;
   }
 
   async list(type?: ItemType, cal?: string): Promise<ItemRow[]> {
-    let rows = type ? await this.db.items.where('type').equals(type).toArray() : await this.db.items.toArray();
+    let rows = type ? await guard(this.db.items.where('type').equals(type).toArray(), 'items.list') : await guard(this.db.items.toArray(), 'items.list');
     if (cal !== undefined) rows = rows.filter((r) => r.cal === cal);
     return rows.sort((a, b) => a.createdAt - b.createdAt || a.d.localeCompare(b.d));
   }
@@ -136,19 +152,19 @@ export class DexieItemStore {
   }
 
   async remove(type: ItemType, id: string, iso?: string): Promise<void> {
-    await this.db.items.delete(`${type}:${addressFor(type, id, iso)}`);
+    await guard(this.db.items.delete(`${type}:${addressFor(type, id, iso)}`), 'items.delete');
   }
 
   async count(): Promise<number> {
-    return this.db.items.count();
+    return guard(this.db.items.count(), 'items.count');
   }
 
   async getMeta<T>(key: string): Promise<T | undefined> {
-    return (await this.db.meta.get(key))?.value as T | undefined;
+    return (await guard(this.db.meta.get(key), 'meta.get'))?.value as T | undefined;
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
-    await this.db.meta.put({ key, value });
+    await guard(this.db.meta.put({ key, value }), 'meta.put');
   }
 }
 

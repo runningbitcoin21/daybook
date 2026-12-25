@@ -31,7 +31,7 @@ import { DonateCard } from '@/components/daybook/DonateCard';
 import { backupAutoEnabled, backupNow, blossomServer, lastBackupAt, lastBackupError, listBackups, previewBackup, restoreBackup, setBackupAuto as persistBackupAuto, setBlossomServer, type BackupPreview } from '@/lib/backup/service';
 import type { BackupEntry } from '@/lib/backup/container';
 import { acceptV5Invite, createV5Invite, rebuildSnapshots, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
-import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
+import { isV5Active, isV5Enabled, setV5Enabled, switchV5Db } from '@/lib/nostr/v5db';
 import { LANGS, setLang, translateText, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -711,6 +711,7 @@ export function SettingsPane({
               setRelayList(clean);
               toast({ title: 'Nur erster Server aktiv', description: first.replace(/^wss?:\/\//, '') });
             }} />
+            <ActionRow label="Lokale DB neu aufbauen" onClick={() => { switchV5Db('manual'); toast({ title: 'Lokale DB frisch — lade neu …' }); window.setTimeout(() => window.location.reload(), 300); }} />
             <ActionRow label="Diagnose-Verlauf löschen" onClick={() => { try { localStorage.removeItem('daybook4:debuglog'); } catch { /* ignore */ } toast({ title: 'Diagnose-Verlauf gelöscht' }); }} />
             <ActionRow label={v5On ? 'v5 aus (Dev)' : 'v5 an (Dev)'} onClick={() => { setV5Enabled(!v5On); setV5On(!v5On); window.setTimeout(() => window.location.reload(), 200); }} />
           </Group>

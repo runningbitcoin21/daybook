@@ -182,7 +182,7 @@ describe('v5 sync round (mini relay)', () => {
     expect(keyring.current('c2')!.key).toBe(c2key);
     expect(await listV5Invites()).toHaveLength(0);
     const r2b = await v5Round({ legacyRows: [], client, now: clock + 2500 });
-    expect(r2b.applied).toBe(1);
+    expect(r2b.applied).toBe(2); // shared task + rebuilt calendar label row
     const store2 = new NostrDB(dbName);
     expect((await store2.items.get('task:task:s1'))!.body).toEqual({ title: 'geteilt' });
     await store2.close();
