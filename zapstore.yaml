@@ -1,5 +1,5 @@
 repository: https://github.com/runningbitcoin21/daybook
-description: "Private by default: data stays on your device and syncs end-to-end encrypted to relays you pick. Sign in with Amber/Bunker or a passphrase, share calendars with family via keys. Calendar, tasks, notes and habits — no Google, no ads, MIT, works offline."
+description: "Private calendar, tasks, notes & habits — encrypted sync over Nostr, works offline. Your data stays on your device and syncs end-to-end encrypted to relays you pick. Sign in with Amber, Bunker or a passphrase; share calendars with family via keys. No Google, no ads, MIT."
 summary: Private calendar, tasks, notes & habits — encrypted sync over Nostr, works offline.
 tags:
   - calendar
