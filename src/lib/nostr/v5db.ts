@@ -10,6 +10,18 @@ import { buildSharePayload, createCalendarKey } from './sharing';
 
 export const MEMORY = v4.MEMORY;
 export const V5_FLAG = 'daybook5:useV5';
+const V5_DB_KEY = 'daybook5:db';
+
+/** Active DB name; switches to a fresh IndexedDB if the old one is wedged (relay has all data). */
+export function v5DbName(): string {
+  try { return localStorage.getItem(V5_DB_KEY) ?? 'daybook5-nostr'; } catch { return 'daybook5-nostr'; }
+}
+
+export function switchV5Db(reason: string): void {
+  try { localStorage.setItem(V5_DB_KEY, `daybook5-nostr.r${Date.now().toString(36)}`); } catch { /* ignore */ }
+  if (handle) { try { handle.db.close(); } catch { /* ignore */ } handle = null; }
+  try { console.warn('[daybook] v5 db switched:', reason); } catch { /* ignore */ }
+}
 
 export interface V5Config {
   signer: NostrSigner;
@@ -63,7 +75,7 @@ export function isV5Active(): boolean {
 function getHandle() {
   if (!cfg) throw new Error('v5 not configured');
   if (!handle) {
-    const db = new NostrDB(cfg.dbName ?? 'daybook5-nostr');
+    const db = new NostrDB(cfg.dbName ?? v5DbName());
     const store = new DexieItemStore(db);
     const outbox = new DexieOutbox(db);
     const repo = new ItemRepo({

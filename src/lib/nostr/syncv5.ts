@@ -4,7 +4,7 @@ import * as v4 from '@/lib/db';
 import type { Row } from '@/lib/db';
 import { KINDS, addressFor } from './kinds';
 import { buildItemDraft, parseItemEvent } from './codec';
-import { getV5Runtime } from './v5db';
+import { getV5Runtime, switchV5Db } from './v5db';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
@@ -151,7 +151,26 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
 
   // 0) wraps first: a self-backup wrap means this npub already has v5 data -> restore, don't re-import v4
   dlog('step', '0:seen');
-  const seen = new Set((await Promise.race([rt.store.getMeta<string[]>(seenWrapsKey(pub)), new Promise<undefined>((res) => setTimeout(() => res(undefined), 3000))])) ?? []);
+  const seenRaw = await Promise.race([
+    rt.store.getMeta<string[]>(seenWrapsKey(pub)).then((v) => ({ ok: true as const, v })).catch(() => ({ ok: false as const, v: undefined })),
+    new Promise<{ ok: false; v: undefined }>((res) => setTimeout(() => res({ ok: false, v: undefined }), 2500)),
+  ]);
+  if (!seenRaw.ok) {
+    // IndexedDB is wedged (old connection from another tab / crashed PWA): switch to a fresh DB and
+    // let the next round rebuild everything from the relay + localStorage keyring.
+    dlog('db', 'idb timeout -> fresh db');
+    switchV5Db('getMeta timeout');
+    try {
+      const n = Number(sessionStorage.getItem('daybook5:idbReload') ?? '0');
+      if (n < 2) {
+        sessionStorage.setItem('daybook5:idbReload', String(n + 1));
+        setTimeout(() => { try { location.reload(); } catch { /* ignore */ } }, 800);
+      }
+    } catch { /* ignore */ }
+    result.changed = true;
+    return result;
+  }
+  const seen = new Set(seenRaw.v ?? []);
   dlog('step', `0:seen-ok n=${seen.size}`);
   let restored = false;
   let newSeen = 0;
