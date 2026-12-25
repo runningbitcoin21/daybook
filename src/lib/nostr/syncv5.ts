@@ -329,6 +329,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         rt.cfg.keyring.setLabel(p.cal, name, color);
         await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color } });
         liveCals.add(p.cal);
+        result.applied += 1; // mark round as changed so the UI refreshes
         if (!bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
         opts.onProgress?.(`v5: „${name}“ wiederhergestellt`);
         continue;
