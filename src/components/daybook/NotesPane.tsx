@@ -311,18 +311,23 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
 
   // Notiz verschwindet (Löschung vom anderen Gerät): Editor schließen.
   const notesRef = useRef(notes);
+  const seenIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     notesRef.current = notes;
+    for (const n of notes) seenIdsRef.current.add(n.id);
   }, [notes]);
   useEffect(() => {
     if (!openId || notes.some((n) => n.id === openId)) return;
+    // A brand-new note may arrive from the next refresh after the editor opened:
+    // never close an id we have not seen in the list yet, and wait longer for slow rounds.
+    if (!seenIdsRef.current.has(openId)) return;
     const t = window.setTimeout(() => {
       if (!notesRef.current.some((n) => n.id === openId)) {
         openIdRef.current = null;
         setOpenId(null);
         rememberNote(null);
       }
-    }, 1200);
+    }, 4000);
     return () => window.clearTimeout(t);
   }, [openId, notes]);
 
@@ -360,9 +365,17 @@ export function NotesPanel({ notes, calendars = [], accountId = '', trash = [], 
 
   async function createNote() {
     setBusy(true);
+    setMessage('');
     try {
-      const id = await onAdd({ title: '', body: '', tags: activeTags.length ? [...activeTags] : [] });
+      // make sure the fresh (empty) note passes the active filters
+      const calId = calFilter !== 'all' ? calFilter : null;
+      const id = await onAdd({ title: '', body: '', tags: activeTags.length ? [...activeTags] : [], calendarId: calId });
+      setQuery('');
+      setPinnedOnly(false);
+      setShowArchived(false);
       openNote(id);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Notiz konnte nicht angelegt werden.');
     } finally {
       setBusy(false);
     }

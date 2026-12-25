@@ -319,6 +319,19 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   for (const p of rt.cfg.keyring.all()) {
     if (!liveCals.has(p.cal)) {
       const row = await rt.store.get('calendar', p.cal);
+      if (!row) {
+        // Key exists (restored from self-backup/manifest) but its calendar row is gone
+        // (fresh device / cleared cache) -> rebuild the label row from the keyring.
+        const label = rt.cfg.keyring.label(p.cal);
+        const name = label.name || p.name || 'Kalender';
+        const color = label.color || p.color || '#8be9c1';
+        rt.cfg.keyring.setLabel(p.cal, name, color);
+        await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color } });
+        liveCals.add(p.cal);
+        if (!bfNow.includes(p.cal)) { bfNow.push(p.cal); bfChanged = true; }
+        opts.onProgress?.(`v5: „${name}“ wiederhergestellt`);
+        continue;
+      }
       // Deleted on both sides = deleted. Only resurrect peer tombstones if *we* never deleted this cal.
       const mine = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
       if (row?.deleted && row.author !== pub && !mine.includes(p.cal)) {
