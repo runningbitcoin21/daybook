@@ -32,7 +32,7 @@ import { backupAutoEnabled, backupNow, blossomServer, lastBackupAt, lastBackupEr
 import type { BackupEntry } from '@/lib/backup/container';
 import { acceptV5Invite, createV5Invite, rebuildSnapshots, republishAllV5, resetV5Local, rewrapAllKeys, scheduleV5Round, v5Stats, type V5Stats } from '@/lib/nostr/syncv5';
 import { isV5Active, isV5Enabled, setV5Enabled } from '@/lib/nostr/v5db';
-import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
+import { LANGS, setLang, translateText, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import QRCode from 'qrcode';
@@ -49,7 +49,7 @@ interface SettingsPaneProps {
   eventCounts: Record<string, number>;
 }
 
-type Page = 'root' | 'appearance' | 'calendar' | 'reminders' | 'servers' | 'backups' | 'sharing' | 'devices' | 'security' | 'privacy' | 'diagnose';
+type Page = 'root' | 'appearance' | 'calendar' | 'reminders' | 'servers' | 'backups' | 'sharing' | 'devices' | 'security' | 'privacy' | 'diagnose' | 'about';
 
 /* ---------- inset-grouped primitives ---------- */
 
@@ -157,6 +157,7 @@ export function SettingsPane({
   const { toast } = useToast();
   const lang = useLang();
   const theme = useThemeSetting();
+  const tr = (x: string) => translateText(x, lang);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [showAllDevices, setShowAllDevices] = useState(false);
   const [notifyOn, setNotifyOn] = useState(false);
@@ -248,25 +249,25 @@ export function SettingsPane({
   const perm = permission();
   const connected = /^(Stand|läuft|v5:)/.test(daybook.status);
   const v5Status = daybook.status.startsWith('v5:')
-    ? (/alles aktuell/i.test(daybook.status) ? 'Alles aktuell' : 'Synchronisiert …')
+    ? (/alles aktuell/i.test(daybook.status) ? tr('Alles aktuell') : tr('Synchronisiert …'))
     : null;
   const statusText = v5Status ?? (
     /^Stand/.test(daybook.status) && daybook.lastSync
       ? (() => {
           const min = Math.floor((nowTs - daybook.lastSync) / 60000);
-          return min < 1 ? 'gerade abgeglichen' : `vor ${min} Min abgeglichen`;
+          return min < 1 ? tr('gerade abgeglichen') : (lang === 'en' ? `synced ${min} min ago` : `vor ${min} Min abgeglichen`);
         })()
-      : daybook.status || 'noch nicht gelaufen');
+      : daybook.status || tr('noch nicht gelaufen'));
   const dateLocale = lang === 'de' ? 'de-DE' : 'en-GB';
-  const themeLabel = theme === 'dark' ? 'Dunkel' : theme === 'light' ? 'Hell' : 'System';
+  const themeLabel = tr(theme === 'dark' ? 'Dunkel' : theme === 'light' ? 'Hell' : 'System');
   const langLabel = LANGS.find((l) => l.id === lang)?.label ?? 'Deutsch';
   const pubHex = (() => {
     try { return v5Npub ? (nip19.decode(v5Npub).data as string) : ''; } catch { return ''; }
   })();
   const signerKind = storedSignerKind();
-  const signerLabel = signerKind === 'amber' ? 'Amber' : signerKind === 'bunker' ? 'Bunker' : signerKind === 'nip07' ? 'Browser-Extension' : 'Passphrase (lokal)';
+  const signerLabel = tr(signerKind === 'amber' ? 'Amber' : signerKind === 'bunker' ? 'Bunker' : signerKind === 'nip07' ? 'Browser-Extension' : 'Passphrase (lokal)');
   const hasKeysafe = Boolean(pubHex && localStorage.getItem(keysafeKey(pubHex)));
-  const keysafeStatus = signerKind === 'local' ? 'Passphrase-Schlüssel' : hasKeysafe ? 'Keysafe ✓ (NIP-44)' : 'Keysafe: Passphrase-Fallback';
+  const keysafeStatus = tr(signerKind === 'local' ? 'Passphrase-Schlüssel' : hasKeysafe ? 'Keysafe ✓ (NIP-44)' : 'Keysafe: Passphrase-Fallback');
   const lastDone = [...dlogLines(150)].reverse().find((l) => l.includes('round: done'));
   const lastRoundMs = lastDone?.match(/ms=(\d+)/)?.[1];
   const lastB = backups[0];
@@ -283,7 +284,7 @@ export function SettingsPane({
     setBackupBusy(true); setBackupErr('');
     try {
       const res = await backupNow();
-      toast({ title: 'Backup erstellt', description: `${fmtBytes(res.bytes)} · ${res.rows} Einträge` });
+      toast({ title: tr('Backup erstellt'), description: `${fmtBytes(res.bytes)} · ${res.rows} ${lang === 'en' ? 'entries' : 'Einträge'}` });
       await refreshBackups();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -302,7 +303,7 @@ export function SettingsPane({
     try {
       const res = await restoreBackup(previewEntry, mode);
       setPreviewEntry(null); setPreview(null);
-      toast({ title: mode === 'replace' ? 'Backup ersetzt' : 'Backup zusammengeführt', description: `${res.added} neu · ${res.updated} aktualisiert · ${res.kept} behalten` });
+      toast({ title: tr(mode === 'replace' ? 'Backup ersetzt' : 'Backup zusammengeführt'), description: lang === 'en' ? `${res.added} new · ${res.updated} updated · ${res.kept} kept` : `${res.added} neu · ${res.updated} aktualisiert · ${res.kept} behalten` });
       scheduleV5Round({}, 400);
       if (mode === 'replace') setTimeout(() => window.location.reload(), 500);
       else await refreshBackups();
@@ -312,8 +313,8 @@ export function SettingsPane({
 
   function fmtAgo(ts: number): string {
     const diff = Date.now() - ts;
-    if (diff < 3600_000) return `vor ${Math.max(1, Math.floor(diff / 60000))} Min`;
-    if (diff < 24 * 3600_000) return `vor ${Math.floor(diff / 3600_000)} h`;
+    if (diff < 3600_000) return lang === 'en' ? `${Math.max(1, Math.floor(diff / 60000))} min ago` : `vor ${Math.max(1, Math.floor(diff / 60000))} Min`;
+    if (diff < 24 * 3600_000) return lang === 'en' ? `${Math.floor(diff / 3600_000)} h ago` : `vor ${Math.floor(diff / 3600_000)} h`;
     return new Date(ts).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit' });
   }
 
@@ -450,12 +451,12 @@ export function SettingsPane({
           <Group>
             <RowShell
               onClick={() => { toast({ title: 'Sync gestartet' }); void daybook.syncNow(); }}
-              label={<span className="flex items-center gap-2"><span aria-hidden className={cn('inline-block size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />{connected ? 'Verbunden' : 'Offline'}</span>}
-              sub={connected ? `Letzte Runde ${lastRoundMs ? `${lastRoundMs} ms · ` : ''}tippen für Sync` : `${statusText} · tippen für Sync`}
+              label={<span className="flex items-center gap-2"><span aria-hidden className={cn('inline-block size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />{connected ? tr('Verbunden') : tr('Offline')}</span>}
+              sub={connected ? (lang === 'en' ? `Last round ${lastRoundMs ? `${lastRoundMs} ms · ` : ''}tap to sync` : `Letzte Runde ${lastRoundMs ? `${lastRoundMs} ms · ` : ''}tippen für Sync`) : `${statusText} · ${lang === 'en' ? 'tap to sync' : 'tippen für Sync'}`}
               right={<RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />}
             />
           </Group>
-          <Group title={`Server · ${relayList.length}`} footer="Tippen = testen · mindestens einer bleibt.">
+          <Group title={lang === 'en' ? `Servers · ${relayList.length}` : `Server · ${relayList.length}`} footer="Tippen = testen · mindestens einer bleibt.">
             <ul aria-label="Relay-Liste" className="divide-y divide-border/50">
               {relayList.map((url) => {
                 const st = relayState[url];
@@ -500,7 +501,7 @@ export function SettingsPane({
       title: 'Backups',
       node: (
         <>
-          <Group title="Status" footer={backupErr ? <span className="text-amber-400" data-testid="backup-error">{backupErr}</span> : 'Verschlüsselt (AES-GCM), Schlüssel nur für dich (NIP-44). 7 Tage + 4 Wochen.'}>
+          <Group title="Überblick" footer={backupErr ? <span className="text-amber-400" data-testid="backup-error">{backupErr}</span> : 'Verschlüsselt (AES-GCM), Schlüssel nur für dich (NIP-44). 7 Tage + 4 Wochen.'}>
             <RowShell
               label="Letzte Sicherung"
               sub={!lastB ? 'Noch keine Sicherung — „Jetzt sichern" unten.' : undefined}
@@ -512,7 +513,7 @@ export function SettingsPane({
               onChange={(on) => { setBackupAuto(on); persistBackupAuto(on); toast({ title: on ? 'Auto-Backup an' : 'Auto-Backup aus' }); }}
             />
           </Group>
-          <Group title={`Stände${backups.length ? ` · ${backups.length}` : ''}`}>
+          <Group title={lang === 'en' ? `Snapshots${backups.length ? ` · ${backups.length}` : ''}` : `Stände${backups.length ? ` · ${backups.length}` : ''}`}>
             {backups.length === 0 ? (
               <RowShell label="Noch kein Backup" sub={'„Jetzt sichern“ erstellt das erste (≈1 Sek.).'} />
             ) : (
@@ -524,7 +525,7 @@ export function SettingsPane({
                         <span className="block text-[15px] font-medium leading-tight">{new Date(e.createdAt).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
                         <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">{e.hash.slice(0, 8)}…{e.version ? ` · v${e.version}` : ''}</span>
                       </span>
-                      <span className="shrink-0 text-[12px] text-muted-foreground">{e.reason === 'manual' ? 'manuell' : 'auto'} · {fmtBytes(e.size)}</span>
+                      <span className="shrink-0 text-[12px] text-muted-foreground">{e.reason === 'manual' ? tr('manuell') : tr('auto')} · {fmtBytes(e.size)}</span>
                       <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
                     </button>
                   </li>
@@ -535,12 +536,13 @@ export function SettingsPane({
           <Group title="Aktionen">
             <ActionRow label={backupBusy ? 'Sichere …' : 'Jetzt sichern'} icon={backupBusy ? undefined : RotateCcw} disabled={backupBusy} onClick={() => void runBackupNow()} testid="backup-now" />
             <ActionRow label="Speicherziel" value={<span className="font-mono text-[11px]">{blossomServerUrl.replace(/^https?:\/\//, '')}</span>} onClick={() => { setBlossomServerUrl(blossomServer()); setBlossomSheet(true); }} />
+            <ActionRow label="Sicherung laden (JSON, unverschlüsselt)" onClick={() => void daybook.exportBackup()} />
           </Group>
         </>
       ),
     },
     sharing: {
-      title: 'Familie & Freunde',
+      title: 'Teilen',
       node: (
         <>
           <Group title="Teilen" footer="Geteilte Kalender heißen „… · geteilt“. Partner braucht Daybook + deine Einladung.">
@@ -644,9 +646,6 @@ export function SettingsPane({
               <p className="text-foreground/80">Inhalte sind Ende-zu-Ende verschlüsselt. Keine Analytics, kein Tracking, kein Google.</p>
             </div>
           </Group>
-          <Group title="Daten">
-            <ActionRow label="Sicherung laden (JSON, unverschlüsselt)" onClick={() => void daybook.exportBackup()} />
-          </Group>
         </>
       ),
     },
@@ -654,7 +653,7 @@ export function SettingsPane({
       title: 'Diagnose',
       node: (
         <>
-          <Group title="Verbindung">
+          <Group title="Zustand">
             {v5Diag ? (
               <div className="space-y-1 px-3.5 py-3 font-mono text-[10px] leading-relaxed">
                 <div>keys {v5Diag.keys.length}: {v5Diag.keys.map((k) => `${k.cal.slice(0, 6)}:${k.epoch}:${k.role[0]}`).join(' · ') || '—'}</div>
@@ -719,8 +718,15 @@ export function SettingsPane({
             <RowShell label="Kalender" right={`${daybook.calendars.length}`} />
             <RowShell label="Speicher" right={<span className="tabular-nums">{quotaText}</span>} />
           </Group>
-          <Group title="Über Daybook" footer="Lokal zuerst, Sync optional. Kein Google, keine Analytics.">
-            <RowShell label="Version" right={<span className="font-mono text-xs" title={`build ${window.__daybookBuild || '—'}`}>{window.__daybookVersion || '—'}</span>} />
+        </>
+      ),
+    },
+    about: {
+      title: 'Über Daybook',
+      node: (
+        <>
+          <Group title="Über" footer="Lokal zuerst, Sync optional. Kein Google, keine Analytics.">
+            <RowShell label="App-Version" right={<span className="font-mono text-xs" title={`build ${window.__daybookBuild || '—'}`}>{window.__daybookVersion || '—'}</span>} />
             <RowShell label="Build" right={<span className="font-mono text-xs">{window.__daybookBuild || '—'}</span>} />
           </Group>
           <DonateCard />
@@ -742,7 +748,7 @@ export function SettingsPane({
           <span className="block truncate text-[15px] font-semibold leading-tight">{profileName || 'Daybook'}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <span aria-hidden className={cn('inline-block size-2 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />
-            {connected ? `Synchronisiert${daybook.lastSync ? ` · ${fmtAgo(daybook.lastSync)}` : ''}` : statusText}
+            {connected ? `${tr('Synchronisiert')}${daybook.lastSync ? ` · ${fmtAgo(daybook.lastSync)}` : ''}` : statusText}
           </span>
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
@@ -750,15 +756,18 @@ export function SettingsPane({
 
       <Group title="Allgemein">
         <NavRow label="Darstellung" value={`${themeLabel} · ${langLabel}`} onClick={() => setPage('appearance')} />
-        <NavRow label="Kalender & Aufgaben" value={`${weekStartsOn === 1 ? 'Mo' : 'So'} · ${showCompleted ? 'mit erledigten' : 'offen'}`} onClick={() => setPage('calendar')} />
+        <NavRow label="Kalender & Aufgaben" value={`${weekStartsOn === 1 ? tr('Mo') : tr('So')} · ${showCompleted ? tr('mit erledigten') : tr('offen')}`} onClick={() => setPage('calendar')} />
         <SwitchRow label="Erinnerungen" checked={notifyOn} onChange={toggleNotify} />
       </Group>
 
-      <Group title="Synchronisation & Teilen" footer={offlineOnly ? 'Aus — nur dieses Gerät. Nichts verlässt das Gerät.' : 'An — verschlüsselt auf deine Relays.'}>
+      <Group title="Sync & Backup" footer={offlineOnly ? 'Aus — nur dieses Gerät. Nichts verlässt das Gerät.' : 'An — verschlüsselt auf deine Relays.'}>
         <SwitchRow label="Synchronisation" checked={!offlineOnly} onChange={toggleSync} />
         <NavRow label="Server" value={`${relayList.length}`} onClick={() => setPage('servers')} />
-        <NavRow label="Backups" value={backupLabel} onClick={() => setPage('backups')} sub={backupErr ? <span className="text-amber-400">Fehler — tippen</span> : undefined} />
-        <NavRow label="Familie & Freunde" value={`${daybook.calendars.length} Kalender`} onClick={() => setPage('sharing')} />
+        <NavRow label="Backups" value={backupLabel} onClick={() => setPage('backups')} sub={backupErr ? <span className="text-amber-400">{tr('Fehler — tippen')}</span> : undefined} />
+      </Group>
+
+      <Group>
+        <NavRow label="Teilen" value={lang === 'en' ? `${daybook.calendars.length} ${daybook.calendars.length === 1 ? 'calendar' : 'calendars'}` : `${daybook.calendars.length} Kalender`} onClick={() => setPage('sharing')} />
       </Group>
 
       <Group title="Sicherheit & Datenschutz">
@@ -766,15 +775,26 @@ export function SettingsPane({
         <NavRow label="Datenschutz" onClick={() => setPage('privacy')} />
       </Group>
 
-      <Group>
-        <RowShell destructive label="Sofort sperren" sub="Sitzung beenden — Daten bleiben." onClick={() => setLockAsk(true)} testid="lock-row" />
+      <Group title="Mehr">
+        <NavRow label="Über Daybook" value={window.__daybookVersion || '—'} onClick={() => setPage('about')} />
+        <NavRow label="Diagnose" onClick={() => setPage('diagnose')} />
       </Group>
 
-      <div className="flex justify-center pt-1">
-        <button type="button" onClick={() => setPage('diagnose')} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground">
-          Version {window.__daybookVersion || ''} · Diagnose <ChevronRight className="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
+      <Group>
+        <div className="flex min-h-[52px] items-center gap-3 px-3.5 py-2.5" data-testid="lock-row">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-medium leading-tight">{tr('Sperren')}</span>
+            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{tr('Sitzung beenden — Daten bleiben.')}</span>
+          </span>
+          <button
+            type="button" role="switch" aria-checked="false" aria-label={tr('Sperren')}
+            onClick={() => setLockAsk(true)}
+            className="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full bg-muted-foreground/35 transition-colors active:bg-muted-foreground/50"
+          >
+            <span aria-hidden="true" className="inline-block size-5 translate-x-[3px] rounded-full bg-white shadow" />
+          </button>
+        </div>
+      </Group>
     </>
   );
 
@@ -947,7 +967,7 @@ export function SettingsPane({
           <DialogHeader>
             <DialogTitle>Backup wiederherstellen</DialogTitle>
             <DialogDescription>
-              {preview ? `Stand: ${new Date(preview.exportedAt).toLocaleString(dateLocale)} · ${previewTotal} Einträge` : 'Backup wird geladen und geprüft …'}
+              {preview ? `${tr('Stand:')} ${new Date(preview.exportedAt).toLocaleString(dateLocale)} · ${previewTotal} ${lang === 'en' ? 'entries' : 'Einträge'}` : tr('Backup wird geladen und geprüft …')}
             </DialogDescription>
           </DialogHeader>
           {previewBusy ? (
@@ -957,7 +977,7 @@ export function SettingsPane({
               <ul className="space-y-1 rounded-lg bg-muted/30 p-2.5">
                 {Object.entries(preview.counts).map(([k, n]) => (
                   <li key={k} className="flex justify-between">
-                    <span className="text-muted-foreground">{{ notes: 'Notizen', events: 'Termine', tasks: 'Aufgaben', calendars: 'Kalender', habits: 'Habits', habitLogs: 'Habit-Logs', goals: 'Ziele', contacts: 'Kontakte', keys: 'Schlüssel' }[k] ?? k}</span>
+                    <span className="text-muted-foreground">{tr(({ notes: 'Notizen', events: 'Termine', tasks: 'Aufgaben', calendars: 'Kalender', habits: 'Habits', habitLogs: 'Habit-Logs', goals: 'Ziele', contacts: 'Kontakte', keys: 'Schlüssel' } as Record<string,string>)[k] ?? k)}</span>
                     <span className="tabular-nums">{n}</span>
                   </li>
                 ))}

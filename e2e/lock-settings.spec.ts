@@ -20,16 +20,16 @@ test('lock moved to Settings bottom with confirm dialog', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Lock', exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: /Settings|Einstellungen/ }).click();
-  const lockRow = page.getByRole('button', { name: /^Lock|^Sperren/ }).last();
+  const lockRow = page.getByTestId('lock-row');
   await lockRow.scrollIntoViewIfNeeded();
-  await lockRow.click();
+  await lockRow.getByRole('switch').click();
   const dlg = page.locator('[role=dialog]');
   await expect(dlg).toBeVisible();
   await expect(dlg).toContainText(/Lock now|Jetzt sperren/);
   await dlg.getByRole('button', { name: /Cancel|Abbrechen/ }).click();
   await expect(dlg).toBeHidden();
 
-  await lockRow.click();
+  await lockRow.getByRole('switch').click();
   await page.locator('[role=dialog]').getByRole('button', { name: /^Lock$|^Sperren$/ }).click();
   await expect(page.locator('input[type=password]')).toBeVisible({ timeout: 5000 });
 });

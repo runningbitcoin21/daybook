@@ -51,7 +51,7 @@ test('backup: create encrypted backup, preview, restore replaces state', async (
   // backup now
   await page.getByRole('button', { name: /^Settings$/ }).click();
   await page.getByRole('button', { name: /^Backup/ }).click();
-  await expect(page.getByText('Backup history', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Backup', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Back up now' }).click();
   await expect(page.getByLabel('Backup list').locator('li')).toHaveCount(1, { timeout: 15_000 });
   expect(blobs.size).toBeGreaterThanOrEqual(1);
