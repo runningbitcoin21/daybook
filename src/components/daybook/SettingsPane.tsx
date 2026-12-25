@@ -26,7 +26,7 @@ import type { DaybookState } from '@/hooks/useDaybook';
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
 import { active, permission, resync, subscribe, testNotification, unsubscribe } from '@/lib/reminders';
 import * as sync from '@/lib/sync';
-import { DEFAULT_RELAYS, getRelays, setRelays, storedSignerKind, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
+import { DEFAULT_RELAYS, getRelays, keysafeKey, setRelays, storedSignerKind, v5Npub as currentV5Npub } from '@/lib/nostr/bootstrap';
 import { clearDlog, dlogLines } from '@/lib/nostr/debugLog';
 import { pingRelay } from '@/lib/nostr/relay';
 import { isSyncPaused, setSyncPaused } from '@/lib/nostr/syncv5';
@@ -40,6 +40,7 @@ import { LANGS, setLang, useLang, type Lang } from '@/lib/i18n';
 import { setThemeSetting, useThemeSetting, type ThemeSetting } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import QRCode from 'qrcode';
+import { nip19 } from 'nostr-tools';
 
 interface SettingsPaneProps {
   daybook: DaybookState;
@@ -166,6 +167,9 @@ export function SettingsPane({
   const [v5On, setV5On] = useState(() => isV5Enabled());
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
   const [relayPing, setRelayPing] = useState<string>('');
+  const [relayList, setRelayList] = useState<string[]>(() => getRelays());
+  const [relayState, setRelayState] = useState<Record<string, { ok: boolean; ms: number }>>({});
+  const [relayInput, setRelayInput] = useState('');
   const [relayPinging, setRelayPinging] = useState(false);
   const [offlineOnly, setOfflineOnly] = useState(() => isSyncPaused());
   const [fuzzOn, setFuzzOn] = useState(() => isTimeFuzz());
@@ -236,6 +240,34 @@ export function SettingsPane({
   const dateLocale = lang === 'de' ? 'de-DE' : 'en-GB';
   const themeLabel = theme === 'dark' ? 'Dunkel' : theme === 'light' ? 'Hell' : 'System';
   const langLabel = LANGS.find((l) => l.id === lang)?.label ?? 'Deutsch';
+
+  const pubHex = (() => {
+    try { return v5Npub ? (nip19.decode(v5Npub).data as string) : ''; } catch { return ''; }
+  })();
+  const signerKind = storedSignerKind();
+  const signerLabel = signerKind === 'amber' ? 'Amber' : signerKind === 'bunker' ? 'Bunker' : signerKind === 'nip07' ? 'Browser-Extension' : 'Passphrase (lokal)';
+  const hasKeysafe = Boolean(pubHex && localStorage.getItem(keysafeKey(pubHex)));
+  const keysafeStatus = signerKind === 'local' ? 'Passphrase-Schlüssel' : hasKeysafe ? 'Keysafe ✓ (NIP-44)' : 'Keysafe: Passphrase-Fallback';
+  const lastDone = [...dlogLines(150)].reverse().find((l) => l.includes('round: done'));
+  const lastRoundMs = lastDone?.match(/ms=(\d+)/)?.[1];
+  function saveRelayList(next: string[]) {
+    const clean = setRelays(next.join('\n'));
+    setRelayList(clean);
+    setV5RelaysText(clean.join('\n'));
+    scheduleV5Round({}, 300);
+  }
+  function testRelays(urls: string[]) {
+    if (urls.length === 0) return;
+    setRelayPinging(true);
+    void Promise.all(urls.map(async (u) => {
+      const r = await pingRelay(u);
+      setRelayState((prev) => ({ ...prev, [u]: { ok: r.ok, ms: r.ms } }));
+      return `${u.replace(/^wss?:\/\//, '')} ${r.ok ? `✓ ${r.ms} ms` : '✗'}`;
+    }))
+      .then((lines) => setRelayPing(lines.join(' · ')))
+      .catch(() => setRelayPing('✗'))
+      .finally(() => setRelayPinging(false));
+  }
 
   const CATS: { id: CatId; label: string; desc: string; icon: typeof Palette; summary: string }[] = [
     {
@@ -359,6 +391,96 @@ export function SettingsPane({
     ),
     sync: (
       <>
+        <Card>
+          <div className="space-y-1 px-4 py-3">
+            <label className="flex cursor-pointer items-start justify-between gap-3">
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">Synchronisation</span>
+                <span className="block text-[11px] text-muted-foreground">
+                  {offlineOnly ? 'Aus — nur dieses Gerät. Nichts verlässt das Gerät.' : 'An — verschlüsselt auf deine Relays, Geräte gleichen sich ab.'}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                aria-label="Synchronisation"
+                className="mt-0.5 size-5 accent-[hsl(var(--primary))]"
+                checked={!offlineOnly}
+                onChange={(e) => {
+                  const on = !e.target.checked;
+                  setOfflineOnly(on);
+                  setSyncPaused(on);
+                  toast({ title: on ? 'Sync pausiert — nur dieses Gerät' : 'Sync wieder an' });
+                  if (!on) scheduleV5Round({}, 300);
+                }}
+              />
+            </label>
+          </div>
+        </Card>
+        <Card>
+          <div className="space-y-2 px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">Server (Relays)</p>
+              <div className="flex gap-1.5">
+                <Button variant="ghost" size="sm" className="h-8 text-xs" disabled={relayPinging} onClick={() => testRelays(relayList)}>
+                  {relayPinging ? '…' : 'Testen'}
+                </Button>
+                <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { saveRelayList(DEFAULT_RELAYS); setRelayState({}); toast({ title: 'Standard-Server gesetzt' }); }}>
+                  Standard
+                </Button>
+              </div>
+            </div>
+            <ul className="space-y-1" aria-label="Relay-Liste">
+              {relayList.map((url) => {
+                const st = relayState[url];
+                return (
+                  <li key={url} className="flex items-center gap-2 rounded-lg bg-muted/30 px-2.5 py-1.5 text-xs">
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={url}>{url.replace(/^wss?:\/\//, '')}</span>
+                    <span className={cn('shrink-0 tabular-nums', st ? (st.ok ? 'text-emerald-400' : 'text-red-400') : 'text-muted-foreground')}>
+                      {st ? (st.ok ? `✓ ${st.ms} ms` : '✗') : '–'}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Server entfernen: ${url}`}
+                      disabled={relayList.length <= 1}
+                      className="shrink-0 rounded px-1 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                      onClick={() => saveRelayList(relayList.filter((u) => u !== url))}
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex gap-1.5">
+              <input
+                className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px]"
+                placeholder="wss://relay.example.com"
+                value={relayInput}
+                onChange={(e) => setRelayInput(e.target.value)}
+                spellCheck={false}
+                aria-label="Neuer Server"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="Server hinzufügen"
+                className="h-9 text-xs"
+                disabled={!relayInput.trim()}
+                onClick={() => {
+                  const url = relayInput.trim();
+                  if (!/^wss?:\/\/[^\s]+$/i.test(url)) { toast({ title: 'Server-URL muss mit wss:// beginnen' }); return; }
+                  if (relayList.includes(url)) { toast({ title: 'Server ist schon drin' }); return; }
+                  saveRelayList([...relayList, url]);
+                  setRelayInput('');
+                  toast({ title: 'Server hinzugefügt' });
+                }}
+              >
+                Hinzufügen
+              </Button>
+            </div>
+            {relayPing ? <p className="text-[11px] text-muted-foreground" data-testid="relay-ping">{relayPing}</p> : null}
+          </div>
+        </Card>
         <Card>
           <Row label="Status">
             <span className="flex items-center gap-2 text-xs">
@@ -499,22 +621,6 @@ export function SettingsPane({
                 <Card>
           <div className="space-y-2.5 px-4 py-3">
             <p className="text-sm font-medium">Privatsphäre</p>
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox" className="mt-0.5 size-4 accent-[hsl(var(--primary))]"
-                checked={offlineOnly}
-                onChange={(e) => {
-                  const on = e.target.checked;
-                  setOfflineOnly(on);
-                  setSyncPaused(on);
-                  toast({ title: on ? 'Sync pausiert — nur dieses Gerät' : 'Sync wieder an' });
-                }}
-              />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium">Nur dieses Gerät (kein Sync)</span>
-                <span className="block text-[11px] text-muted-foreground">Nichts verlässt das Gerät; Änderungen bleiben lokal, bis du wieder einschaltest.</span>
-              </span>
-            </label>
             <label className="flex cursor-pointer items-start gap-2.5">
               <input
                 type="checkbox" className="mt-0.5 size-4 accent-[hsl(var(--primary))]"
@@ -775,6 +881,43 @@ export function SettingsPane({
       <>
         <Card>
           <Row
+            icon={ShieldCheck}
+            label="Identität & Schlüssel"
+            hint="Dein Nostr-Konto: npub teilen, Signer und Schlüsselablage prüfen."
+          />
+          <div className="space-y-2 px-4 py-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Öffentlicher Schlüssel</span>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-mono text-[11px]" title={v5Npub || '—'}>{v5Npub ? `${v5Npub.slice(0, 18)}…${v5Npub.slice(-6)}` : '—'}</span>
+                <Button variant="ghost" size="sm" className="h-7 px-1.5 text-[11px]" disabled={!v5Npub} onClick={() => { void navigator.clipboard?.writeText(v5Npub); toast({ title: 'npub kopiert' }); }}>
+                  <Copy className="size-3" aria-hidden="true" /> Kopieren
+                </Button>
+              </span>
+            </div>
+            {pubHex ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Roher Schlüssel</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-mono text-[11px]" title={pubHex}>{`${pubHex.slice(0, 16)}…${pubHex.slice(-6)}`}</span>
+                  <Button variant="ghost" size="sm" className="h-7 px-1.5 text-[11px]" onClick={() => { void navigator.clipboard?.writeText(pubHex); toast({ title: 'hex kopiert' }); }}>
+                    <Copy className="size-3" aria-hidden="true" /> Kopieren
+                  </Button>
+                </span>
+              </div>
+            ) : null}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Anmelde-Art</span>
+              <span className="rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] font-medium" data-testid="signer-chip">{signerLabel}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Schlüssel</span>
+              <span className={cn('text-[11px]', signerKind === 'local' || hasKeysafe ? 'text-emerald-400' : 'text-amber-400')}>{keysafeStatus}</span>
+            </div>
+          </div>
+        </Card>
+        <Card>
+          <Row
             icon={Smartphone}
             label="Vertrauenswürdige Geräte"
             hint="Geräte in dieser Liste entsperren ohne Passphrase. Ein verlorenes Gerät hier entfernen."
@@ -856,6 +999,24 @@ export function SettingsPane({
 
   return (
     <div className="mx-auto w-full max-w-4xl pb-6" id="settings-root">
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-border/60 bg-card/70 px-3.5 py-2.5 text-xs shadow-sm" data-testid="settings-status">
+        <span aria-hidden className={cn('size-2 shrink-0 rounded-full', connected ? 'bg-emerald-500' : 'bg-red-500')} />
+        <span className="font-medium">{statusText}</span>
+        {lastRoundMs ? <span className="text-muted-foreground">· {lastRoundMs} ms</span> : null}
+        <span className="text-muted-foreground">· {relayList.length} {relayList.length === 1 ? 'Relay' : 'Relays'}</span>
+        <span className="ml-auto flex items-center gap-1">
+          {v5Npub ? (
+            <button
+              type="button"
+              className="font-mono text-[11px] text-muted-foreground hover:text-foreground"
+              title={v5Npub}
+              onClick={() => { void navigator.clipboard?.writeText(v5Npub); toast({ title: 'npub kopiert' }); }}
+            >
+              {v5Npub.slice(0, 12)}…{v5Npub.slice(-4)}
+            </button>
+          ) : null}
+        </span>
+      </div>
       <div className="md:grid md:grid-cols-[240px_1fr] md:items-start md:gap-6">
         {/* Kategorien: auf dem Handy die Liste, auf Desktop die Seitenleiste */}
         <div className={cn('space-y-3', cat !== null && 'hidden md:block')}>
