@@ -1,5 +1,9 @@
 # What's new
 
+## v0.11.2 — Sharing privacy fix, new icon
+- **Sharing privacy fix**: invitations/key wraps/manifests/rotation now use only the **per-calendar member list** (`calMap[cal]`); the legacy global member list no longer fans out to other shared calendars. Existing devices stop auto-inviting; decline unneeded pending invites.
+- **Bold Mint app icon** (PWA/Next/favicon, maskable safe-zone), SW v10, icon cache-bust v3.
+
 ## v0.11.1 — Calm settings, encrypted backups
 - **Settings rebuilt Apple-style**: inset groups, switches on the root (Sync, Reminders, Lock toggle), drill-in pages for Appearance, Calendar, Servers, Backup, Sharing, Devices, Account & keys, Privacy, Diagnostics and About; forms moved to sheets.
 - **Encrypted auto-backup**: gzip → AES-256-GCM with key wrapped via NIP-44 → Blossom (`blossom.primal.net`, fallback `blossom.data.haus`); manifest kind 30314, 7 daily + 4 weekly + manual; Restore preview with Merge or Replace (safety backup first).
