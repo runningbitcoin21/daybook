@@ -55,7 +55,9 @@ const tombCalsKey = (pub: string) => `v6:tombCals:${pub}`;
 export async function markDeletedCalendar(cal: string): Promise<void> {
   const rt = getV5Runtime();
   if (!rt) return;
+  dlog('step', '0:getpub');
   const pub = await rt.cfg.signer.getPublicKey();
+  dlog('step', '0:pub-ok');
   const cur = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
   if (!cur.includes(cal)) await rt.store.setMeta(tombCalsKey(pub), [...cur, cal].slice(-100));
 }
@@ -140,13 +142,17 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const pulledIds = new Set<string>();
 
   // 0a) pending remote-sign drafts: sign + publish now that the signer may be back
+  dlog('step', '0:flush');
   try {
-    const flushed = await rt.repo.flushPending();
+    const flushed = await Promise.race([rt.repo.flushPending(), new Promise<number>((res) => setTimeout(() => res(0), 3000))]);
     if (flushed > 0) { result.changed = true; result.applied += flushed; }
   } catch { /* signer still offline */ }
+  dlog('step', '0:flushed');
 
   // 0) wraps first: a self-backup wrap means this npub already has v5 data -> restore, don't re-import v4
-  const seen = new Set((await rt.store.getMeta<string[]>(seenWrapsKey(pub))) ?? []);
+  dlog('step', '0:seen');
+  const seen = new Set((await Promise.race([rt.store.getMeta<string[]>(seenWrapsKey(pub)), new Promise<undefined>((res) => setTimeout(() => res(undefined), 3000))])) ?? []);
+  dlog('step', `0:seen-ok n=${seen.size}`);
   let restored = false;
   let newSeen = 0;
   if (client) {
@@ -185,9 +191,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     };
     const wrapSinceKey = `v5:wrapSince:${pub}`;
     const wrapSince = (await rt.store.getMeta<number>(wrapSinceKey)) ?? 0;
+    dlog('step', '0:query-wraps');
+    const qfHard = <T,>(p: Promise<T[]>, ms: number) => Promise.race([p.catch(() => [] as T[]), new Promise<T[]>((res) => setTimeout(() => res([]), ms + 700))]);
     const [preWraps, preOpen] = await Promise.all([
-      client.queryFast({ kinds: [1059], '#p': [pub], ...(wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, 2000).catch(() => [] as NostrEvent[]),
-      client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000).catch(() => [] as NostrEvent[]),
+      qfHard(client.queryFast({ kinds: [1059], '#p': [pub], ...(wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, 2000), 2000),
+      qfHard(client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000), 3000),
     ]);
     dlog('wrap', `pull pub=${short(pub)} 1059=${preWraps.length} env=${preOpen.length} seen=${seen.size} keys=${rt.cfg.keyring.all().length}`);
     // Envelopes first (1 decrypt, cal in clear tags); only fall back to 1059 giftwraps (2 decrypts)
