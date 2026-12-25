@@ -10,6 +10,7 @@ import {
   Database,
   Info,
   Languages,
+  LockKeyhole,
   Monitor,
   Moon,
   Palette,
@@ -19,6 +20,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/useToast';
 import type { DaybookState } from '@/hooks/useDaybook';
 import { listDevices, removeDevice, type DeviceInfo } from '@/lib/devices';
@@ -160,6 +162,7 @@ export function SettingsPane({
   const [quotaText, setQuotaText] = useState('—');
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [cat, setCat] = useState<CatId | null>(null);
+  const [lockAsk, setLockAsk] = useState(false);
   const [v5On, setV5On] = useState(() => isV5Enabled());
   const [v5Relays, setV5RelaysText] = useState(() => getRelays().join('\n'));
   const [relayPing, setRelayPing] = useState<string>('');
@@ -894,6 +897,19 @@ export function SettingsPane({
               );
             })}
           </nav>
+          <button
+            type="button"
+            onClick={() => setLockAsk(true)}
+            className="flex w-full items-center gap-3 rounded-2xl border border-border/60 bg-card/70 px-3.5 py-3 text-left shadow-sm transition-colors hover:bg-muted/40"
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
+              <LockKeyhole className="size-4" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium leading-tight">Sperren</span>
+              <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">Sitzung beenden — Daten bleiben</span>
+            </span>
+          </button>
         </div>
 
         {/* Inhalt des gewählten Untermenüs */}
@@ -912,6 +928,31 @@ export function SettingsPane({
           {bodies[current]}
         </div>
       </div>
+      <Dialog open={lockAsk} onOpenChange={setLockAsk}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LockKeyhole className="size-4" aria-hidden="true" /> Jetzt sperren?
+            </DialogTitle>
+            <DialogDescription>
+              {'Die Sitzung endet und die App ist zu. Zum Entsperren brauchst du wieder deine Passphrase oder deinen Signer (Amber/Bunker). Deine Daten bleiben auf dem Gerät.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setLockAsk(false)}>
+              Abbrechen
+            </Button>
+            <Button
+              onClick={() => {
+                setLockAsk(false);
+                onLogout();
+              }}
+            >
+              <LockKeyhole className="size-4" aria-hidden="true" /> Sperren
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -31,6 +31,10 @@ const en: Record<string, string> = {
   "Hauptnavigation": "Main navigation",
   "Lokal, verschlüsselt auf Nostr": "Local, encrypted on Nostr",
   "Sperren": "Lock",
+  "Jetzt sperren?": "Lock now?",
+  "Die Sitzung endet und die App ist zu. Zum Entsperren brauchst du wieder deine Passphrase oder deinen Signer (Amber/Bunker). Deine Daten bleiben auf dem Gerät.": "Ends the session and closes the app. To unlock again you need your passphrase or signer (Amber/Bunker). Your data stays on this device.",
+  "Sitzung beenden — Daten bleiben": "End session — data stays",
+
   "Offline — Änderungen bleiben lokal und gehen nach, sobald wieder Netz da ist.": "Offline — changes stay local and will sync once the network is back.",
   "Neu laden": "Reload",
   "Neue Version verfügbar": "New version available",

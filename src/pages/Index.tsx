@@ -601,16 +601,6 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-10 w-10"
-                  onClick={onLogout}
-                  aria-label="Sperren"
-                  title="Sperren"
-                >
-                  <Lock className="size-4" aria-hidden="true" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
                   className={cn(
                     'h-10 w-10',
                     activePane === 'settings' && 'bg-primary/10 text-primary',
