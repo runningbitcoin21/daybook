@@ -9,7 +9,7 @@ import htmlEslint from "@html-eslint/eslint-plugin";
 import customRules from "./eslint-rules/index.js";
 
 export default defineConfig(
-  globalIgnores(["dist", "next-dist", "dist-stable", "store-assets/screens-preview", "store-assets/icon-drafts", ".agents", "android"]),
+  globalIgnores(["dist", "next-dist", "dist-stable", "store-assets/screens-preview", "store-assets/icon-drafts", "store-assets/icon-final", ".agents", "android"]),
   {
     name: "app/ts",
     files: ["**/*.{ts,tsx}"],
