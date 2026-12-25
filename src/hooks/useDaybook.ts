@@ -2,7 +2,8 @@
 // v4-Speicher und bietet dieselben Formen, die die alten Ansichten erwarten.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
-import { isV5Active, isV5Enabled, v5KeyringCalendars } from '@/lib/nostr/v5db';
+import { getV5Runtime, isV5Active, isV5Enabled, v5KeyringCalendars } from '@/lib/nostr/v5db';
+import { saveKeyring } from '@/lib/nostr/bootstrap';
 import { describeV5Round, isSyncPaused, markDeletedCalendar, resetV5RelayClient, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
@@ -15,6 +16,8 @@ import type { Identity } from '@/lib/crypto';
 import { importIcs as importRows } from '@/lib/icsImport';
 import { todayISO } from '@/lib/date';
 import { nextDue } from '@/lib/recurrence';
+import { CALENDAR_COLORS } from '@/lib/calendar-color';
+const COLOR_KEYS = new Set(CALENDAR_COLORS.map((c) => c.key));
 import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
 import { allTags, cleanTags, inlineTags, toggleCheckbox, type Note, type NoteDraft, repairListLines } from '@/lib/notes';
@@ -272,7 +275,7 @@ export function useDaybookState(identity: Identity | null) {
       .map((c) => ({
         id: c.id,
         name: c.name || 'Kalender',
-        color: 'gruen',
+        color: c.color && COLOR_KEYS.has(c.color) ? c.color : 'gruen',
         shared: false,
         sharedWith: [],
         visible: visible[c.id] !== false,
@@ -593,6 +596,14 @@ export function useDaybookState(identity: Identity | null) {
     await markDeletedCalendar(id);
     await sync.queueTombstone('calendars', id, id);
     await db.deleteRow('calendars', id);
+    // drop the calendar's keys so self-heal/UI fallback never resurrect it
+    try {
+      const rt = getV5Runtime();
+      if (rt) {
+        for (const p of rt.cfg.keyring.all()) if (p.cal === id) rt.cfg.keyring.remove(id, p.epoch);
+        saveKeyring(rt.cfg.keyring);
+      }
+    } catch { /* ignore */ }
     await refresh();
     kickSync();
   }
