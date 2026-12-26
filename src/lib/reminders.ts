@@ -89,6 +89,11 @@ export async function testNotification(): Promise<boolean> {
   }
 }
 
+/** A row without a real id used to reach the server as reminder id "undefined". */
+export function validReminderId(id: unknown): id is string {
+  return typeof id === 'string' && id.trim().length > 0 && id !== 'undefined' && id !== 'null';
+}
+
 /**
  * Erinnerungen für alle kommenden Aufgaben (mit Uhrzeit) neu hinterlegen —
  * nötig, wenn das Abo erst nach dem Anlegen entstanden ist.
@@ -96,7 +101,7 @@ export async function testNotification(): Promise<boolean> {
 export async function resync(tasks: { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean }[]): Promise<void> {
   if (!(await active())) return;
   const due = tasks
-    .filter((t) => !t.done)
+    .filter((t) => !t.done && validReminderId(t.id))
     .map((t) => ({ id: t.id, title: t.title, at: dueStamp(t.due, t.dueTime) }))
     .filter((t): t is { id: string; title: string; at: number } => Boolean(t.at) && (t.at as number) > Date.now());
   const signature = due.map((t) => `${t.id}@${t.at}`).join('|');
@@ -107,7 +112,7 @@ export async function resync(tasks: { id: string; title: string; due: string | n
 
 /** Erinnerung für eine Aufgabe setzen oder löschen (at = null). */
 export async function scheduleReminder(id: string, at: number | null, title: string) {
-  if (!pushSupported() || permission() !== 'granted') return;
+  if (!validReminderId(id) || !pushSupported() || permission() !== 'granted') return;
   try {
     await call('POST', '/reminders', { id, at, title });
   } catch {
