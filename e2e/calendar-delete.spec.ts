@@ -29,14 +29,18 @@ test('deleted calendar stays gone after reload (graveyard, no keyring resurrect)
   const graveyard = await page.evaluate(() => localStorage.getItem('daybook5:deletedCals'));
   expect(Object.keys(JSON.parse(graveyard as string)).length).toBe(1);
 
-  // reload: passphrase auto-unlock screen again, calendar must not come back
-  await page.reload();
-  const pw = page.locator('input[type=password]');
-  if (await pw.isVisible().catch(() => false)) {
-    await pw.fill('e2e-pass-2026!');
-    await page.getByRole('button', { name: /Unlock|Entsperren/ }).click();
+  // reload 3x: passphrase screen again each time, calendar must stay gone every time
+  for (let round = 1; round <= 3; round += 1) {
+    await page.reload();
+    const pw = page.locator('input[type=password]');
+    if (await pw.isVisible().catch(() => false)) {
+      await pw.fill('e2e-pass-2026!');
+      await page.getByRole('button', { name: /Unlock|Entsperren/ }).click();
+    }
+    await page.getByRole('button', { name: /Kalender, Import und Export|Calendars?, import and export/ }).click();
+    await expect(page.getByTestId('calendar-row')).toHaveCount(0);
+    expect(await page.getByLabel(/Kalender E2E bearbeiten|Edit Kalender E2E/).count(), `reload ${round}`).toBe(0);
+    // close the calendar sheet again before the next reload
+    await page.keyboard.press('Escape');
   }
-  await page.getByRole('button', { name: /Kalender, Import und Export|Calendars?, import and export/ }).click();
-  await expect(page.getByTestId('calendar-row')).toHaveCount(0);
-  expect(await page.getByLabel(/Kalender E2E bearbeiten|Edit Kalender E2E/).count()).toBe(0);
 });
