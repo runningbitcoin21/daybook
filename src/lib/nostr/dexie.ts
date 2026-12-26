@@ -63,7 +63,7 @@ export function isDbTimeout(e: unknown): boolean {
 }
 
 /** Every local IDB op gets a deadline; a wedged connection must never freeze a sync round. */
-function guard<T>(p: Promise<T>, label: string, ms = 4000): Promise<T> {
+function guard<T>(p: Promise<T>, label: string, ms = 20000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const t = setTimeout(() => reject(new DbTimeoutError(label, ms)), ms);
     p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
@@ -133,7 +133,7 @@ export class DexieItemStore {
       }
       out.push(n);
     }
-    if (out.length > 0) await guard(this.db.items.bulkPut(out), 'items.bulkPut');
+    if (out.length > 0) await guard(this.db.items.bulkPut(out), 'items.bulkPut', 35000);
     return out.length;
   }
 

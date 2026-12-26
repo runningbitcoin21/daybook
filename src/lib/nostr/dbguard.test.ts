@@ -12,12 +12,12 @@ describe('IndexedDB guard', () => {
     const store = new DexieItemStore(wedged);
     const p = store.getMeta('anything');
     const expectation = expect(p).rejects.toBeInstanceOf(DbTimeoutError);
-    await vi.advanceTimersByTimeAsync(4100);
+    await vi.advanceTimersByTimeAsync(20100);
     await expectation;
   });
 
   it('classifies timeouts', () => {
-    expect(isDbTimeout(new DbTimeoutError('meta.get', 4000))).toBe(true);
+    expect(isDbTimeout(new DbTimeoutError('meta.get', 20000))).toBe(true);
     expect(isDbTimeout(new Error('nope'))).toBe(false);
   });
 });

@@ -122,15 +122,19 @@ let roundGeneration = 0;
 
 /** IndexedDB wedged mid-round -> fresh DB name, reload once, relay rebuilds. */
 function recoverFromDbHang(where: string): void {
-  dlog('db', `idb timeout (${where}) -> fresh db`);
-  switchV5Db(where);
   try {
     const n = Number(sessionStorage.getItem('daybook5:idbReload') ?? '0');
-    if (n < 2) {
-      sessionStorage.setItem('daybook5:idbReload', String(n + 1));
-      setTimeout(() => { try { location.reload(); } catch { /* ignore */ } }, 800);
+    if (n >= 2) {
+      // already recovered twice this session: keep the (slow) DB and let the next round retry
+      dlog('db', `idb timeout (${where}) — keeping db, retry next round`);
+      scheduleV5Round({}, 1500);
+      return;
     }
+    sessionStorage.setItem('daybook5:idbReload', String(n + 1));
   } catch { /* ignore */ }
+  dlog('db', `idb timeout (${where}) -> fresh db`);
+  switchV5Db(where);
+  setTimeout(() => { try { location.reload(); } catch { /* ignore */ } }, 800);
 }
 
 
@@ -170,7 +174,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   dlog('step', '0:seen');
   const seenRaw = await Promise.race([
     rt.store.getMeta<string[]>(seenWrapsKey(pub)).then((v) => ({ ok: true as const, v })).catch(() => ({ ok: false as const, v: undefined })),
-    new Promise<{ ok: false; v: undefined }>((res) => setTimeout(() => res({ ok: false, v: undefined }), 2500)),
+    new Promise<{ ok: false; v: undefined }>((res) => setTimeout(() => res({ ok: false, v: undefined }), 12000)),
   ]);
   if (!seenRaw.ok) {
     recoverFromDbHang('getMeta seen');
