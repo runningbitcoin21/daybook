@@ -224,10 +224,13 @@ export function createStore(path, { now = () => Date.now() } = {}) {
       return { used: acc.used, limit: QUOTA };
     },
 
-    /** Alte Löschmarken wegräumen (Standard 30 Tage). */
+    /** Alte Löschmarken, abgelaufene Tokens und längst gesendete Erinnerungen wegräumen. */
     prune(days = 30) {
       const before = now() - days * 86_400_000;
       const info = db.prepare('DELETE FROM records WHERE deleted=1 AND updated_at < ?').run(before);
+      // tokens (30 d TTL) and sent reminders otherwise grow forever: live DB had 1307 tokens / 2 expired.
+      db.prepare('DELETE FROM tokens WHERE expires < ?').run(now());
+      db.prepare('DELETE FROM reminders WHERE sent=1 AND at < ?').run(before);
       return Number(info.changes ?? 0);
     },
 

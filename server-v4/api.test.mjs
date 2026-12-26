@@ -202,6 +202,25 @@ describe('Erinnerungen', () => {
     await req('POST', '/api/v1/reminders', { id: 'r1', at: null, title: 'Müll' }, a.token);
     expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).not.toContain('r1');
   });
+
+  it('Erinnerung ohne echte id wird abgelehnt (kein Row "undefined")', async () => {
+    const a = await account();
+    const at = Date.now() + 60_000;
+    expect((await req('POST', '/api/v1/reminders', { at, title: 'Müll' }, a.token)).status).toBe(400);
+    expect((await req('POST', '/api/v1/reminders', { id: 'undefined', at, title: 'Müll' }, a.token)).status).toBe(400);
+    expect((await req('POST', '/api/v1/reminders', { id: 'r2', at: 'bald', title: 'Müll' }, a.token)).status).toBe(400);
+    expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).not.toContain('undefined');
+    expect((await req('POST', '/api/v1/reminders', { id: 'r2', at, title: 'Müll' }, a.token)).status).toBe(200);
+  });
+
+  it('prune räumt abgelaufene Tokens weg', async () => {
+    const a = await account();
+    // 40 Tage später: der 30-Tage-Token ist abgelaufen, der 6-h-Janitor ruft prune()
+    const later = createStore(join(dir, 'test.sqlite'), { now: () => Date.now() + 40 * 86_400_000 });
+    expect(later.prune(30)).toBe(0);
+    later.close();
+    expect((await req('GET', '/api/v1/quota', null, a.token)).status).toBe(401);
+  });
 });
 
 describe('Schlüssel-Nachschlag', () => {

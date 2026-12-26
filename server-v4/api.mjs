@@ -189,8 +189,16 @@ export async function handle(req, res, pathname, query, store) {
     if (req.method === 'POST' && pathname === '/api/v1/reminders') {
       const account = store.accountOf(bearer(req));
       const data = await body();
-      if (data.at === null) store.clearReminder(String(data.id), account);
-      else store.setReminder(String(data.id), account, Number(data.at), String(data.title || 'Aufgabe'));
+      // A task without an id used to land as the literal row id "undefined" (PK is id alone,
+      // shared across accounts) — reject instead of storing garbage.
+      const id = typeof data.id === 'string' ? data.id.trim() : '';
+      if (!id || id.length > 128 || id === 'undefined' || id === 'null') throw new ApiError(400, 'invalid reminder id');
+      if (data.at === null) store.clearReminder(id, account);
+      else {
+        const at = Number(data.at);
+        if (!Number.isFinite(at)) throw new ApiError(400, 'invalid reminder time');
+        store.setReminder(id, account, at, String(data.title || 'Aufgabe').slice(0, 200));
+      }
       json(res, 200, { ok: true });
       return true;
     }
