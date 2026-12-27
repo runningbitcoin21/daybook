@@ -8,6 +8,7 @@ import { getV5Runtime, switchV5Db } from './v5db';
 import { markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
 import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
+import { resolveCalRevoked } from './revokedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
@@ -142,10 +143,6 @@ function recoverFromDbHang(where: string): void {
 /** Recipients for a calendar: my devices + explicitly added members of THIS calendar only. */
 export function calRecipients(calMap: Record<string, string[]>, cal: string, devices: string[] = getDevicePubkeys()): string[] {
   return [...new Set([...devices, ...(calMap[cal] ?? [])])];
-}
-
-function membersCalOf(rt: Rt, cal: string, calMapNow: Record<string, string[]>): string[] {
-  return calRecipients(calMapNow, cal);
 }
 
 async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
@@ -703,7 +700,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (client) {
           const tP = Date.now();
           const pubRes = await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
-          await publishManifestIfChanged(sctx, pub, cal, manifestClients, membersCalOf(rt, cal, calMapNow));
+          await publishManifestIfChanged(sctx, pub, cal, manifestClients);
           await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
           if (Date.now() - tP > 500) dlog('step', `publish cal=${short(cal)} ms=${Date.now() - tP} snapSent=${pubRes?.sent ?? -1}`);
           meta.peer = acksByCal ? (acksByCal[cal] ?? []) : health[cal]?.peer;
@@ -858,6 +855,7 @@ async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: str
   }
   const isNew = !rt.cfg.keyring.keyFor(payload.cal, payload.epoch);
   rt.cfg.keyring.add(payload);
+  resolveCalRevoked(payload.cal, payload.epoch);
   saveKeyring(rt.cfg.keyring);
   if (sender === pub) {
     // own key restored from self-backup — mark as wrapped, never a member

@@ -361,6 +361,8 @@ export interface Calendar {
    * Absent on the user's own calendars.
    */
   sharedFrom?: string;
+  /** Access revoked: newer epoch exists that we cannot decrypt. */
+  revoked?: boolean;
   /** Own role in a received calendar (absent on own calendars). */
   role?: ShareRole;
   /**

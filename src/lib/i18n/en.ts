@@ -960,6 +960,7 @@ const en: Record<string, string> = {
   "App-Version": "Version",
   "Lokale DB neu aufbauen": "Rebuild local DB",
   "Lokale DB frisch — lade neu …": "Local DB fresh — reloading …",
+  "Zugriff entzogen · neuen Code anfragen": "Access revoked · ask for a new code",
 };
 
 export default en;

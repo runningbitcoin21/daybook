@@ -17,6 +17,7 @@ import { importIcs as importRows } from '@/lib/icsImport';
 import { todayISO } from '@/lib/date';
 import { nextDue } from '@/lib/recurrence';
 import { CALENDAR_COLORS } from '@/lib/calendar-color';
+import { isRevokedCal } from '@/lib/nostr/revokedCals';
 const COLOR_KEYS = new Set(CALENDAR_COLORS.map((c) => c.key));
 import { haptic } from '@/lib/haptic';
 import { nextCalendarColor } from '@/lib/calendars';
@@ -267,6 +268,7 @@ export function useDaybookState(identity: Identity | null) {
         createdAt: r.updatedAt,
         updatedAt: r.updatedAt,
         sharedFrom: r.data.sharedFrom ? String(r.data.sharedFrom) : undefined,
+        revoked: isRevokedCal(r.id),
       }));
     // UI safety net: keys exist in the keyring but the label row is missing/locked -> still list it.
     const known = new Set(fromRows.map((c) => c.id));
@@ -281,6 +283,7 @@ export function useDaybookState(identity: Identity | null) {
         visible: visible[c.id] !== false,
         createdAt: 0,
         updatedAt: 0,
+        revoked: isRevokedCal(c.id),
       }));
     return [...fromRows, ...extra];
   }, [rows, visible]);

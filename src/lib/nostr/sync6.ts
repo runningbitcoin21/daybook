@@ -1,6 +1,7 @@
-// Sync v6 helpers: snapshot index (d->rev), cal manifest (epoch/keys/members), device ack.
+// Sync v6 helpers: snapshot index (d->rev), cal manifest (epoch/keys), device ack.
 // All events encrypted with the calendar key (calendar root row = cal itself).
 import type { Event as NostrEvent } from 'nostr-tools';
+import { markCalRevoked, resolveCalRevoked } from './revokedCals';
 import { KINDS, type ItemType } from './kinds';
 import type { DexieItemStore, ItemRow } from './dexie';
 import type { CalendarKeyring, SharePayload } from './sharing';
@@ -225,23 +226,23 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   return { sent, hash, count: entries.length };
 }
 
-// ---------- calendar manifest (epoch/keys/members) ----------
+// ---------- calendar manifest (epoch/keys) ----------
 
-export interface ManifestBody { v: 6; cal: string; epoch: number; key: string; alts?: string[]; role: string; name?: string; keyhash: string; members: string[]; ts: number }
+export interface ManifestBody { v: 6; cal: string; epoch: number; key: string; alts?: string[]; role: string; name?: string; keyhash: string; ts: number }
 
 export function manifestD(cal: string): string { return `cal:${cal}`; }
 
-export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: string, clients: { client: RelayClient; relays: string[] }[], extraMembers: string[] = []): Promise<boolean> {
+export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: string, clients: { client: RelayClient; relays: string[] }[]): Promise<boolean> {
   const cur = calKey(ctx, cal);
   if (!cur) return false;
   const all = ctx.keyring.all().find((p) => p.cal === cal && p.epoch === cur.epoch);
   const body: ManifestBody = {
     v: 6, cal, epoch: cur.epoch, key: cur.key, alts: all?.alts ?? [], role: all?.role ?? ctx.keyring.current(cal)?.role ?? 'write',
-    name: all?.name ?? ctx.keyring.label(cal).name, keyhash: keyhashOf(cur.key, all?.alts), members: [...new Set([pub, ...extraMembers])], ts: Math.floor(ctx.now() / 1000),
+    name: all?.name ?? ctx.keyring.label(cal).name, keyhash: keyhashOf(cur.key, all?.alts), ts: Math.floor(ctx.now() / 1000),
   };
   const key = `v6:manPub:${pub}`;
   const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
-  const stamp = `${body.epoch}:${body.keyhash}:${body.members.length}:${(body.alts ?? []).length}`;
+  const stamp = `${body.epoch}:${body.keyhash}:${(body.alts ?? []).length}`;
   // Check BEFORE signing: remote signers (Amber/Bunker) must never see a manifest prompt for an unchanged calendar.
   if (prev[cal] === stamp) return false;
   const e = await enc(ctx, cal, body);
@@ -282,9 +283,15 @@ export async function pullManifests(ctx: Ctx, pub: string, cals: string[], clien
   }
   const changed: string[] = [];
   for (const [cal, ev] of newest) {
-    const body = dec(ctx, cal, ev.content) as unknown as ManifestBody | null;
-    if (!body || body.v !== 6 || body.cal !== cal || Number(body.epoch) !== epOf(ev)) continue;
     const cur = ctx.keyring.current(cal);
+    const body = dec(ctx, cal, ev.content) as unknown as ManifestBody | null;
+    if (!body) {
+      // Higher epoch we cannot decrypt -> owner rotated the key without wrapping it for us.
+      if (cur && epOf(ev) > cur.epoch && markCalRevoked(cal, epOf(ev))) changed.push(cal);
+      continue;
+    }
+    if (body.v !== 6 || body.cal !== cal || Number(body.epoch) !== epOf(ev)) continue;
+    resolveCalRevoked(cal, body.epoch);
     const all = cur ? ctx.keyring.keysFor(cal, cur.epoch) : [];
     const incoming = [body.key, ...(body.alts ?? [])];
     const diff = !cur || cur.key !== body.key || cur.epoch !== body.epoch || incoming.some((k) => !all.includes(k));

@@ -5,7 +5,19 @@ import { LocalSigner, type NostrSigner } from './signer';
 import { CalendarKeyring, buildSharePayload, createCalendarKey } from './sharing';
 import { publishManifestIfChanged, pullManifests, type Ctx } from './sync6';
 import { encryptWithKey } from './sharing';
+import { clearCalRevoked, isRevokedCal, resolveCalRevoked } from './revokedCals';
 import type { Event as NostrEvent } from 'nostr-tools';
+
+const mem = new Map<string, string>();
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)); },
+    removeItem: (k: string) => { mem.delete(k); },
+    clear: () => { mem.clear(); },
+  },
+});
 
 describe('manifest: unchanged cal never asks the (remote) signer', () => {
   it('second call same stamp -> 0 extra signEvent', async () => {
@@ -43,7 +55,7 @@ describe('manifest pull: highest epoch wins, tag and body must agree', () => {
   const mk = (cal: string, epTag: number, epBody: number, key: string, alt: string | undefined, ts: number, encKey: string): NostrEvent => ({
     id: `id-${epTag}-${epBody}-${ts}-${key.slice(0, 4)}`, pubkey: 'a'.repeat(64), kind: 30310, created_at: ts, sig: '',
     tags: [['d', `cal:${cal}`], ['c', cal], ['v', 'v6'], ['epoch', String(epTag)], ['kh', 'x']],
-    content: encryptWithKey(encKey, JSON.stringify({ v: 6, cal, epoch: epBody, key, alts: alt ? [alt] : [], role: 'write', keyhash: 'x', members: [], ts })),
+    content: encryptWithKey(encKey, JSON.stringify({ v: 6, cal, epoch: epBody, key, alts: alt ? [alt] : [], role: 'write', keyhash: 'x', ts })),
   });
 
   it('a member manifest on an old epoch with a faster clock never shadows the current one', async () => {
@@ -63,6 +75,23 @@ describe('manifest pull: highest epoch wins, tag and body must agree', () => {
     expect(cur.epoch).toBe(1);
     expect(cur.key).toBe(k1b);
     expect(keyringBefore.keysFor('cM', 1)).toContain(alt);
+  });
+
+  it('locked higher-epoch manifest marks the calendar as revoked; a readable key clears it', async () => {
+    localStorage.clear();
+    const k0 = createCalendarKey();
+    const k1 = createCalendarKey();
+    const kr = new CalendarKeyring();
+    kr.add(buildSharePayload({ cal: 'cR', epoch: 0, key: k0 }));
+    const client = { queryFast: async () => [mk('cR', 1, 1, k1, undefined, 2_000, k1)] } as unknown as import('./relay').RelayClient;
+    const ctx: Ctx = { store: {} as Ctx['store'], keyring: kr, signer: new LocalSigner(generateSecretKey()), now: () => Date.now() };
+    const changed = await pullManifests(ctx, 'a'.repeat(64), ['cR'], client, ['ws://x']);
+    expect(changed).toEqual(['cR']);
+    expect(isRevokedCal('cR')).toBe(true);
+    expect(kr.current('cR')!.epoch).toBe(0);
+    resolveCalRevoked('cR', 1);
+    expect(isRevokedCal('cR')).toBe(false);
+    clearCalRevoked('cR');
   });
 
   it('ignores a manifest whose epoch tag contradicts its body epoch', async () => {

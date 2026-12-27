@@ -180,6 +180,11 @@ export function CalendarList({
                     {calendar.role === 'write' ? 'lesen + schreiben' : 'nur lesen'}
                   </span>
                 ) : null}
+                {calendar.revoked ? (
+                  <span data-testid="revoked-note" className="block truncate text-[11px] text-amber-400">
+                    {'Zugriff entzogen · neuen Code anfragen'}
+                  </span>
+                ) : null}
                 <BackfillLine report={backfillReports[calendar.id]} />
               </span>
               {calendar.shared ? (
