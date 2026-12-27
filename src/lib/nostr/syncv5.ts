@@ -230,8 +230,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     // when no unseen envelope is available -> fresh Amber restore stays at 1 request per calendar.
     const openNew = preOpen.filter((w) => !seen.has(w.id));
     const wrapsNew = preWraps.filter((w) => !seen.has(w.id));
-    // If the relay has plain envelopes at all, never spend 2 decrypts on the legacy 1059 copies.
-    for (const w of [...openNew, ...(preOpen.length === 0 ? wrapsNew : [])]) {
+    // Always scan unseen 1059 giftwraps too: calendars created before plain envelopes only exist
+    // as self-giftwraps, and a single fresh plain envelope (the newest cal) must not mask them.
+    dlog('step', `0:wraps-open env=${openNew.length} wraps=${wrapsNew.length}`);
+    for (const w of [...openNew, ...wrapsNew.slice(0, 160)]) {
       if (seen.has(w.id)) continue;
       try {
         let opened: Opened;
