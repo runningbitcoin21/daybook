@@ -700,25 +700,33 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           const known = new Set((await rt.store.list(undefined, cal)).map((r) => r.eventId).filter(Boolean));
           let until: number | undefined;
           pages = 0;
-          const maxPages = full ? 20 : 20;
+          const maxPages = full ? 40 : 20;
           for (let page = 0; page < maxPages; page += 1) {
             const pg: Filter = { kinds: ITEM_KINDS, '#c': [cal], limit: 500, ...(until != null ? { until } : {}) };
             const evs = await client.query(pg, relays);
             pages += 1;
             pulled += evs.length;
+            if (evs.length === 0) break;
+            let added = 0;
             for (const ev of evs) {
+              if (known.has(ev.id)) continue;
               known.add(ev.id);
+              added += 1;
               newest = Math.max(newest, ev.created_at);
               newestSeen = Math.max(newestSeen, ev.created_at);
               pulledIds.add(ev.id);
             }
-            if (evs.length > 0) result.applied += await rt.repo.ingestEvents(evs);
-            if (evs.length < 500) break;
+            result.applied += await rt.repo.ingestEvents(evs);
             const oldest = Math.min(...evs.map((e) => e.created_at));
             if (oldest <= 1) break;
+            // merge relays can return < limit unique events per page: never stop on size, only on progress
+            if (until != null && oldest >= until) break;
+            if (added === 0 && pages > 1) break;
             until = oldest - 1;
           }
-          meta = { local: known.size, snap: 0, missing: 0, stale: 0 };
+          const rowsNow = await rt.store.list(undefined, cal);
+          meta = { local: rowsNow.length, snap: 0, missing: 0, stale: 0 };
+          if (full) dlog('step', `walk cal=${short(cal)} pages=${pages} rows=${rowsNow.length} events=${known.size}`);
         }
         if (client) {
           const tP = Date.now();
