@@ -219,10 +219,13 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     };
     const wrapSinceKey = `v5:wrapSince:${pub}`;
     const wrapSince = (await rt.store.getMeta<number>(wrapSinceKey)) ?? 0;
-    dlog('step', '0:query-wraps');
+    const wrapBackfillKey = `v5:wrapsBackfilled:${pub}`;
+    const wrapsBackfilled = (await rt.store.getMeta<number>(wrapBackfillKey)) ?? 0;
+    const fullWrapScan = !wrapsBackfilled;
+    dlog('step', `0:query-wraps full=${fullWrapScan}`);
     const qfHard = <T,>(p: Promise<T[]>, ms: number) => Promise.race([p.catch(() => [] as T[]), new Promise<T[]>((res) => setTimeout(() => res([]), ms + 700))]);
     const [preWraps, preOpen] = await Promise.all([
-      qfHard(client.queryFast({ kinds: [1059], '#p': [pub], ...(wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, 2000), 2000),
+      qfHard(client.queryFast({ kinds: [1059], '#p': [pub], ...(!fullWrapScan && wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, 2000), 2000),
       qfHard(client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000), 3000),
     ]);
     dlog('wrap', `pull pub=${short(pub)} 1059=${preWraps.length} env=${preOpen.length} seen=${seen.size} keys=${rt.cfg.keyring.all().length}`);
@@ -257,6 +260,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
     if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
+    if (fullWrapScan) await rt.store.setMeta(wrapBackfillKey, 1);
     {
       const maxTs = Math.max(wrapSince, 0, ...[...preWraps, ...preOpen].map((w) => w.created_at));
       if (maxTs > wrapSince) await rt.store.setMeta(wrapSinceKey, maxTs);
