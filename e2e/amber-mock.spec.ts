@@ -55,7 +55,9 @@ test('amber mock login: safe keyring, agent snapshots, reload', async ({ page })
   expect(state.plainKeyring).toBe(false);
   // far fewer signatures than events: agent-key snapshots/ack do not touch Amber
   expect(state.calls.filter((c) => c === 'signEvent').length).toBeLessThanOrEqual(3);
-  expect(state.calls.filter((c) => c === 'nip44Encrypt').length).toBe(1);
+  // 1 keysafe wrap + 1 portable master seal (F03)
+  expect(state.calls.filter((c) => c === 'nip44Encrypt').length).toBeLessThanOrEqual(2);
+  expect(state.flags.some((f) => f.startsWith('daybook5:master:'))).toBe(true);
 
   // Reload -> remote mode shows unlock (no device auto-login); Amber restores keyring via safe
   await page.reload();
