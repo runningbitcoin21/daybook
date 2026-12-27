@@ -325,7 +325,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 1a1) one-time (per account): full history walk for every key calendar once after this
   // version, so a snapshot published from a partial restore gets rebuilt from relay history.
   {
-    const healKey = `v6:healWalk4:${pub}`;
+    const healKey = `v6:healWalk5:${pub}`;
     const healed = await rt.store.getMeta<number>(healKey);
     if (!healed) {
       const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
