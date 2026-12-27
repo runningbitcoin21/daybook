@@ -264,6 +264,31 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
     if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
+    // Pending invites for a calendar we already have: merge their keys as alts (a second device's
+    // share can carry the key that older events were encrypted with), then drop the pending row.
+    {
+      const pend = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+      let merged = 0;
+      const keep: PendingV5Invite[] = [];
+      for (const inv of pend) {
+        const cur = rt.cfg.keyring.current(inv.cal);
+        if (!cur || isCalendarDeleted(inv.cal)) { keep.push(inv); continue; }
+        const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
+        if (have.includes(inv.key)) continue;
+        const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
+        await addInvite(rt, pub, payload, inv.sender);
+        const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+        bf.add(inv.cal);
+        await rt.store.setMeta(backfillKey(pub), [...bf]);
+        merged += 1;
+      }
+      if (merged > 0) {
+        await rt.store.setMeta(invitesKey(pub), keep);
+        result.wraps += merged;
+        dlog('keys', `pending-invite keys +${merged}`);
+      }
+    }
+
     if (fullWrapScan) await rt.store.setMeta(wrapBackfillKey, 1);
     {
       const maxTs = Math.max(wrapSince, 0, ...[...preWraps, ...preOpen].map((w) => w.created_at));
