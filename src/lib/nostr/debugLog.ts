@@ -21,6 +21,24 @@ export function dlog(scope: string, msg: string): void {
   if (b.length > MAX) b.splice(0, b.length - MAX);
   save();
   if (typeof console !== 'undefined') console.debug('[daybook]', line);
+  // ship critical sync alerts to the server log so the daily/weekly cron can see phone-side events
+  if (typeof window !== 'undefined' && typeof fetch === 'function' && /key-gap|skip partial|skip ack|locked-stale|self revoked|owner pinned/.test(msg)) {
+    try {
+      const bk = 'daybook5:beaconAt';
+      const last = JSON.parse(localStorage.getItem(bk) ?? '{}') as Record<string, number>;
+      const tag = `${scope}:${msg.slice(0, 24)}`;
+      const now = Date.now();
+      if (!last[tag] || now - last[tag] > 300_000) {
+        last[tag] = now;
+        localStorage.setItem(bk, JSON.stringify(last));
+        void fetch('/debug-log', {
+          method: 'POST', credentials: 'include', keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ step: `alert:${scope}`, account: 'client', msg, build: (window as unknown as { __daybookVersion?: string }).__daybookVersion ?? '' }),
+        }).catch(() => undefined);
+      }
+    } catch { /* diagnostics must never break sync */ }
+  }
 }
 export function dlogLines(limit = 120): string[] {
   return load().slice(-limit);
