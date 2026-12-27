@@ -189,6 +189,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       if (opened.sender === pub) {
         restored = true;
         await addInvite(rt, pub, opened.payload, opened.sender);
+        try {
+          const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+          if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
+        } catch { /* ignore */ }
         try { localStorage.setItem('daybook:onboarded', '1'); } catch { /* ignore */ }
         return;
       }
@@ -317,6 +321,19 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       });
     }
     await rt.store.setMeta(contactsMigKey(pub), 1);
+  }
+
+  // 1a1) one-time (per account): full history walk for every key calendar once after this
+  // version, so a snapshot published from a partial restore gets rebuilt from relay history.
+  {
+    const healKey = `v6:healWalk3:${pub}`;
+    const healed = await rt.store.getMeta<number>(healKey);
+    if (!healed) {
+      const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+      for (const k of rt.cfg.keyring.all()) bf.add(k.cal);
+      await rt.store.setMeta(backfillKey(pub), [...bf]);
+      await rt.store.setMeta(healKey, 1);
+    }
   }
 
   // 1a2) periodic reconciliation: every 60 s full-pull all key calendars (redundant safety net)
@@ -630,7 +647,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       let meta: Partial<CalHealth> = {};
       try {
         const full = backfill.has(cal);
-        const snap = await fetchSnapshot(sctx, pub, cal, client, relays, headByCal.get(cal)).catch(() => null);
+        // Full backfill must walk history, not trust a possibly-partial snapshot header.
+        const snap = full ? null : await fetchSnapshot(sctx, pub, cal, client, relays, headByCal.get(cal)).catch(() => null);
         if (snap) {
           // v6 snapshot path: index [d,rev] -> missing/older by #d, stale -> re-put, recent since fast-path
           const localRows = await rt.store.list(undefined, cal);
