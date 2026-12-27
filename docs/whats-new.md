@@ -1,5 +1,12 @@
 # What's new
 
+## v0.11.6 — Revoke notice, manifest cleanup, calm IDB & server hygiene
+- **Revoked notice**: a calendar whose manifest advertises a higher epoch we can't decrypt shows amber “Zugriff entzogen · neuen Code anfragen” (clears with a new key/invite).
+- **Manifest** drops the unused `members` field (stamp = epoch:keyhash:alts); epoch tag beats timestamp when selecting manifests; stale-epoch rows of revoked members are dropped.
+- **IDB deadlines**: 20 s meta/item ops, 35 s bulkPut, 12 s seen; max one fresh-DB switch per session, then retry in place (no backfill loop).
+- **Server**: reminder ids validated (`undefined`/`probeoff` gone), expired tokens + old sent reminders pruned; `@capacitor/assets` dropped (0 audit vulns).
+- Tests: 271 unit (+revoke/epoch/revoked-notice), E2E matrix (slow-IDB, 2-context share, offline→online, delete 3× reload).
+
 ## v0.11.5 — Calendars back, deletions stay deleted, IDB recovery
 - **Calendar list can't vanish**: UI merges label rows with keyring keys (name/colour from keyring) — locked/tombstoned/missing rows no longer hide a calendar; self-heal rebuilds locked rows and marks the round changed so the list refreshes immediately.
 - **Deleted means deleted**: deleting a calendar drops its keys and writes a local graveyard (`daybook5:deletedCals`); self-heal/manifest/self-backup/UI fallback skip it, only a fresh invite from someone else resurrects it.

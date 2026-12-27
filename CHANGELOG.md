@@ -1,3 +1,10 @@
+## v0.11.6 — Revoke notice, manifest cleanup, calm IDB & server hygiene
+- Revoked-access notice in calendar list (locked higher-epoch manifest → amber note; clears with new key).
+- Manifest: `members` removed, epoch-first selection, stale-epoch revoked rows dropped.
+- IDB: 20s/35s/12s deadlines + 1 fresh-db switch/session; Diagnose rebuild button already in 0.11.5.
+- Server: reminder id validation, token/reminder GC; remove unused @capacitor/assets (audit 0).
+- New E2E: slow-idb, share-accept, offline-online, calendar-delete 3× reload.
+
 ## v0.11.5 — Calendars back, deletions stay deleted, IDB recovery
 - Calendar list = DB rows ∪ keyring keys (colour preserved); locked label rows are rebuilt and bump `applied` so UI refreshes in the same round.
 - `removeCalendar` drops keyring keys + local graveyard; self-heal/manifest/self-backup/fallback ignore graveyard cals; new invite unmarks.
