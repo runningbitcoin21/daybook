@@ -188,11 +188,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const applyOpened = async (opened: Opened, id: string, createdAt: number) => {
       if (opened.sender === pub) {
         restored = true;
+        // a self-backup wrap is re-published whenever its key fingerprint changes: only a
+        // previously UNKNOWN key needs the history walk (addInvite does that via isNew);
+        // re-adding it here made every round a full #c walk and killed the snapshot path
         await addInvite(rt, pub, opened.payload, opened.sender);
-        try {
-          const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
-          if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
-        } catch { /* ignore */ }
         try { localStorage.setItem('daybook:onboarded', '1'); } catch { /* ignore */ }
         return;
       }

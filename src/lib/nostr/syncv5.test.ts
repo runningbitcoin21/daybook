@@ -427,7 +427,9 @@ describe('v5 sync round (mini relay)', () => {
     await acceptV5Invite(inv.code);
     const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(clientB);
+    // first round after accept is the full history walk (backfill); the next one rides the snapshot
     await v5Round({ legacyRows: [], client: clientB, now: clock + 1000 });
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 1500 });
     const stB = await v5Stats();
     expect(stB?.calHealth.every((h) => (h.snap ?? 0) > 0)).toBe(true);
     let storeB = new NostrDB(dbB);
