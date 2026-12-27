@@ -77,7 +77,11 @@ export class ItemRepo {
 
   decryptFor(cal: string, epoch?: number): ((ct: string) => string) | undefined {
     const k = this.keyFor(cal, epoch);
-    const keys = k ? this.opts.keyring.keysFor(cal, k.epoch) : [];
+    const keys = k ? [...this.opts.keyring.keysFor(cal, k.epoch)] : [];
+    // legacy rows (created before the cal got a share key) were encrypted with the account's
+    // deterministic master key -> keep it as last-resort fallback when the cal key(s) fail
+    const mk = this.opts.masterKey?.key;
+    if (mk && !keys.includes(mk)) keys.push(mk);
     if (keys.length === 0) return undefined;
     return (ct) => {
       for (const key of keys) {
