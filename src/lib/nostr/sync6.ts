@@ -9,6 +9,7 @@ import { decryptBody, decryptWithKey, encryptWithKey } from './sharing';
 import type { NostrSigner } from './signer';
 import type { RelayClient } from './relay';
 import { agentSigner } from './agent';
+import { dlog } from './debugLog';
 
 export const SNAP_CHUNK = 420; // entries per chunk (~20 KB)
 
@@ -192,6 +193,15 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   const entries = localEntries(rows, cal);
   const hash = stateHash(entries);
   if (prev[cal] === hash) return { sent: 0, hash, count: entries.length };
+  // anti-downgrade: never republish a snapshot that shrank by >50% (partial restore / undecryptable
+  // rows / IDB hiccup would otherwise overwrite a good snapshot on relay for every device)
+  const cntKey = `v6:snapCount:${pub}`;
+  const counts = (await ctx.store.getMeta<Record<string, number>>(cntKey)) ?? {};
+  const prevCount = counts[cal] ?? 0;
+  if (prevCount >= 50 && entries.length < prevCount * 0.5) {
+    dlog('publish', `skip shrink cal=${cal.slice(0, 8)} ${prevCount}->${entries.length} locked=${rows.some((r) => !r.deleted && !r.body)}`);
+    return null;
+  }
   const tsKey = `v6:snapTs:${pub}`;
   const prevTsMap = (await ctx.store.getMeta<Record<string, number>>(tsKey)) ?? {};
   const tsNow = Math.max(Math.floor(ctx.now() / 1000), (prevTsMap[cal] ?? 0) + 1);
@@ -204,6 +214,8 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   if (sent > 0) {
     prev[cal] = hash;
     await ctx.store.setMeta(key, prev);
+    counts[cal] = entries.length;
+    await ctx.store.setMeta(cntKey, counts);
     prevTsMap[cal] = tsNow;
     await ctx.store.setMeta(tsKey, prevTsMap);
     // hygiene: delete previous generation's chunk events on relays (NIP-09), keep only current ts

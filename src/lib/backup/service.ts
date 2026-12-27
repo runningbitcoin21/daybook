@@ -289,7 +289,7 @@ export async function restoreBackup(entry: BackupEntry, mode: 'replace' | 'merge
 export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload) => void; keysFor: (cal: string, epoch: number) => string[] }): Promise<{ added: number; cals: string[]; note: string }> {
   const cals = new Set<string>();
   let added = 0;
-  let note = '';
+  let note: string | undefined;
   try {
     const list = await listBackups();
     note = `entries=${list.length}`;
@@ -324,6 +324,6 @@ export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload)
     note = `FAIL ${e instanceof Error ? e.message : String(e)}`;
     dlog('keys', `backup recovery FAIL ${note}`);
   }
-  return { added, cals: [...cals], note };
+  return { added, cals: [...cals], note: note ?? '' };
 }
 

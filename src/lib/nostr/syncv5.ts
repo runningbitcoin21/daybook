@@ -276,7 +276,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const keep: PendingV5Invite[] = [];
       for (const inv of pend) {
         const cur = rt.cfg.keyring.current(inv.cal);
-        if (!cur || isCalendarDeleted(inv.cal)) { keep.push(inv); continue; }
+        // never auto-merge a NEWER epoch pending invite (that is a real re-share the user must accept)
+        if (!cur || inv.epoch > cur.epoch || isCalendarDeleted(inv.cal)) { keep.push(inv); continue; }
         const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
         if (have.includes(inv.key)) continue;
         const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
@@ -695,6 +696,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       let pulled = 0;
       let ingTotal = 0;
       let probe = '';
+      let probeBad = false;
       let newest = 0;
       let fresh = 0;
       let meta: Partial<CalHealth> = {};
@@ -779,6 +781,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
                 try { if (parseItemEvent(ev, fn ? { decrypt: fn } : {})) okProbe += 1; } catch { /* ignore */ }
               }
               probe = `${okProbe}/${Math.min(25, evs.length)}`;
+              if (okProbe < Math.ceil(0.5 * Math.min(25, evs.length))) {
+                probeBad = true;
+                dlog('walk', `key-gap cal=${short(cal)} probe=${probe} (keeping backfill+snapshot)`);
+              }
             }
             const oldest = Math.min(...evs.map((e) => e.created_at));
             if (oldest <= 1) break;
@@ -793,7 +799,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         }
         if (client) {
           const tP = Date.now();
-          const pubRes = await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
+          const pubRes = probeBad ? null : await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
           await publishManifestIfChanged(sctx, pub, cal, manifestClients);
           await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
           if (Date.now() - tP > 500) dlog('step', `publish cal=${short(cal)} ms=${Date.now() - tP} snapSent=${pubRes?.sent ?? -1}`);
@@ -802,6 +808,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (Date.now() - tCal > 500) dlog('step', `cal=${short(cal)} ms=${Date.now() - tCal} local=${meta.local} snap=${meta.snap} miss=${meta.missing} stale=${meta.stale} fresh=${fresh}`);
         fresh = result.applied - appBefore;
         health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, ...meta };
+        if (probeBad && !left.includes(cal)) left.push(cal);
       } catch (err) {
         if (isDbTimeout(err)) throw err;
         health[cal] = { cal, at: nowMs(), pages, fresh, pulled, newest, error: err instanceof Error ? err.message : 'pull failed', ...meta };
