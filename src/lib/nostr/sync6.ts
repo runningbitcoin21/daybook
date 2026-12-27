@@ -1,6 +1,6 @@
 // Sync v6 helpers: snapshot index (d->rev), cal manifest (epoch/keys), device ack.
 // All events encrypted with the calendar key (calendar root row = cal itself).
-import type { Event as NostrEvent } from 'nostr-tools';
+import { verifyEvent, type Event as NostrEvent } from 'nostr-tools';
 import { markCalRevoked, resolveCalRevoked } from './revokedCals';
 import { KINDS, type ItemType } from './kinds';
 import type { DexieItemStore, ItemRow } from './dexie';
@@ -242,6 +242,77 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   return { sent, hash, count: entries.length };
 }
 
+
+// ---------- owner ACL proof (F08): account-signed membership/revocation pin ----------
+export interface OwnerProof { v: 6; cal: string; epoch: number; keyhash: string; owner: string; members: string[]; revoked: string[]; ts: number }
+const ownerPinKey = (pub: string) => `v6:ownerPin:${pub}`;
+const ownerPubKey = (pub: string) => `v6:ownerPub:${pub}`;
+export const ownerProofD = (cal: string) => `owner:${cal}`;
+
+export async function pullOwnerProofs(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[], onSelfRevoked?: (cal: string, epoch: number) => void): Promise<Map<string, OwnerProof>> {
+  const out = new Map<string, OwnerProof>();
+  if (cals.length === 0) return out;
+  const evs = await client.queryFast({ kinds: [KINDS.calManifest], '#d': cals.map(ownerProofD), limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
+  const pins = (await ctx.store.getMeta<Record<string, string>>(ownerPinKey(pub))) ?? {};
+  let pinsChanged = false;
+  const best = new Map<string, { ev: NostrEvent; body: OwnerProof }>();
+  for (const ev of evs) {
+    const d = ev.tags.find((t) => t[0] === 'd')?.[1] ?? '';
+    if (!d.startsWith('owner:')) continue;
+    const cal = d.slice(6);
+    if (!cals.includes(cal)) continue;
+    if (!verifyEvent(ev)) continue;
+    let body: OwnerProof;
+    try { body = JSON.parse(ev.content) as OwnerProof; } catch { continue; }
+    if (!body || body.v !== 6 || body.cal !== cal || body.owner !== ev.pubkey || typeof body.epoch !== 'number') continue;
+    const pin = pins[cal];
+    if (pin && pin !== ev.pubkey) continue; // only pinned owner's proofs count
+    const prev = best.get(cal);
+    if (!prev || body.epoch > prev.body.epoch || (body.epoch === prev.body.epoch && (ev.created_at > prev.ev.created_at || (ev.created_at === prev.ev.created_at && ev.id < prev.ev.id)))) {
+      best.set(cal, { ev, body });
+    }
+    if (!pin) { pins[cal] = ev.pubkey; pinsChanged = true; }
+  }
+  if (pinsChanged) { await ctx.store.setMeta(ownerPinKey(pub), pins); dlog('owner', `pinned ${Object.keys(pins).length} cal owner(s)`); }
+  for (const [cal, { body }] of best) {
+    out.set(cal, body);
+    const cur = ctx.keyring.current(cal);
+    if (body.revoked.includes(pub) && (!cur || body.epoch >= cur.epoch)) onSelfRevoked?.(cal, body.epoch);
+  }
+  return out;
+}
+
+export async function publishOwnerProofIfChanged(ctx: Ctx, pub: string, cal: string, acl: { members: string[]; revoked: string[] }, client: RelayClient, relays: string[]): Promise<boolean> {
+  const cur = calKey(ctx, cal);
+  if (!cur) return false;
+  const pins = (await ctx.store.getMeta<Record<string, string>>(ownerPinKey(pub))) ?? {};
+  if (pins[cal] && pins[cal] !== pub) return false; // not the owner -> never sign ACLs
+  if (!pins[cal]) {
+    // founder rule: only the calendar's creator row author may claim ownership (prevents member hijack)
+    const row = await ctx.store.get('calendar', cal).catch(() => null);
+    if (row?.author && row.author !== pub) return false;
+  }
+  const all = ctx.keyring.all().find((p) => p.cal === cal && p.epoch === cur.epoch);
+  const body: OwnerProof = {
+    v: 6, cal, epoch: cur.epoch, keyhash: keyhashOf(cur.key, all?.alts), owner: pub,
+    members: [...new Set([pub, ...acl.members])].sort(), revoked: [...new Set(acl.revoked)].sort(), ts: Math.floor(ctx.now() / 1000),
+  };
+  const stamp = JSON.stringify([body.epoch, body.keyhash, body.members, body.revoked]);
+  const key = ownerPubKey(pub);
+  const prev = (await ctx.store.getMeta<Record<string, string>>(key)) ?? {};
+  if (prev[cal] === stamp) return false;
+  const ev = await ctx.signer.signEvent({
+    kind: KINDS.calManifest, created_at: body.ts,
+    tags: [['d', ownerProofD(cal)], ['c', cal], ['v', 'v6']],
+    content: JSON.stringify(body),
+  });
+  const reps = await client.publishFast(ev, relays).catch(() => []);
+  if (!reps.some((r) => r.ok)) return false;
+  prev[cal] = stamp; await ctx.store.setMeta(key, prev);
+  if (!pins[cal]) { pins[cal] = pub; await ctx.store.setMeta(ownerPinKey(pub), pins); }
+  return true;
+}
+
 // ---------- calendar manifest (epoch/keys) ----------
 
 export interface ManifestBody { v: 6; cal: string; epoch: number; key: string; alts?: string[]; role: string; name?: string; keyhash: string; ts: number }
@@ -282,7 +353,7 @@ export async function publishManifestIfChanged(ctx: Ctx, pub: string, cal: strin
 }
 
 /** Pull manifests for our calendars; apply newest epoch/key/alts. Returns calendars whose keyring changed. */
-export async function pullManifests(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[], extra?: (cal: string, p: SharePayload) => Promise<void>): Promise<string[]> {
+export async function pullManifests(ctx: Ctx, pub: string, cals: string[], client: RelayClient, relays: string[], extra?: (cal: string, p: SharePayload) => Promise<void>, proofs?: Map<string, OwnerProof>): Promise<string[]> {
   if (cals.length === 0) return [];
   const evs = await client.queryFast({ kinds: [KINDS.calManifest], '#d': cals.map(manifestD), limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
   const newest = new Map<string, NostrEvent>();
@@ -307,6 +378,11 @@ export async function pullManifests(ctx: Ctx, pub: string, cals: string[], clien
       continue;
     }
     if (body.v !== 6 || body.cal !== cal || Number(body.epoch) !== epOf(ev)) continue;
+    const proof = proofs?.get(cal);
+    if (proof) {
+      if (proof.revoked.includes(pub)) continue; // we were removed by the owner
+      if (body.epoch !== proof.epoch || body.keyhash !== proof.keyhash) continue; // manifest != owner ACL
+    }
     resolveCalRevoked(cal, body.epoch);
     const all = cur ? ctx.keyring.keysFor(cal, cur.epoch) : [];
     const incoming = [body.key, ...(body.alts ?? [])];

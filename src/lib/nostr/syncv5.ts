@@ -8,12 +8,12 @@ import { getV5Runtime, switchV5Db } from './v5db';
 import { markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
 import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
-import { resolveCalRevoked } from './revokedCals';
+import { markCalRevoked, resolveCalRevoked } from './revokedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
 import { RelayClient, type RelayReport } from './relay';
 import { buildSharePayload, createCalendarKey, decodeInviteCode, decryptBody, encodeInviteCode, encryptWithKey, getDevicePubkeys, inviteFragment, inviteLink, parseInviteFragment, rotateCalendar, sealOpenInvites, unwrapShareInvite, wrapShareInvites, type SharePayload, type ShareRole } from './sharing';
-import { fetchSnapshot, localEntries, publishAck, publishManifestIfChanged, publishSnapshotIfChanged, pullAcksMany, pullManifests, rowRev, stateHash } from './sync6';
+import { fetchSnapshot, localEntries, publishAck, publishManifestIfChanged, publishOwnerProofIfChanged, publishSnapshotIfChanged, pullAcksMany, pullManifests, pullOwnerProofs, rowRev, stateHash, type OwnerProof } from './sync6';
 import { saveKeyring } from './bootstrap';
 import { recoverKeyringFromBackup } from '@/lib/backup/service';
 
@@ -413,10 +413,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const tMan = Date.now();
       const calsM = [...new Set(rt.cfg.keyring.all().map((p) => p.cal))];
       try {
+        const proofs: Map<string, OwnerProof> = await pullOwnerProofs(sctx, pub, calsM, client, relays, (cal, ep) => {
+          markCalRevoked(cal, ep);
+          dlog('owner', `self revoked cal=${short(cal)} via owner proof epoch=${ep}`);
+        });
         const changedM = await pullManifests(sctx, pub, calsM, client, relays, async (cal, payload) => {
           await addInvite(rt, pub, payload, '');
           opts.onProgress?.(`v6: Manifest ${cal.slice(0, 6)} → Epoch ${payload.epoch}`);
-        });
+        }, proofs);
         if (changedM.length > 0) result.wraps += changedM.length;
         await rt.store.setMeta(`v6:manPullAt:${pub}`, nowMs());
       } catch { /* manifest pull is best-effort; wraps remain fallback */ }
@@ -817,6 +821,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (client) {
           const tP = Date.now();
           const pubRes = probeBad ? null : await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
+          const cmNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
+          const rvNow = (await rt.store.getMeta<Record<string, string[]>>(`v6:revokedMap:${pub}`)) ?? {};
+          await publishOwnerProofIfChanged(sctx, pub, cal, { members: cmNow[cal] ?? [], revoked: rvNow[cal] ?? [] }, client, relays).catch(() => false);
           await publishManifestIfChanged(sctx, pub, cal, manifestClients);
           if (probeBad) dlog('publish', `skip ack cal=${short(cal)} key-gap probe=${probe}`);
           else await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
@@ -1311,6 +1318,10 @@ export async function revokeV5Member(calendarId: string, removePubkey: string, n
   const remainingLegacy = members.filter((m) => m !== removePubkey && m !== pub);
   await rt.store.setMeta(membersKey(pub), remainingLegacy);
   await rt.store.setMeta(calMembersKey(pub), { ...calMap, [calendarId]: remaining });
+  const rvKey = `v6:revokedMap:${pub}`;
+  const rvMap = (await rt.store.getMeta<Record<string, string[]>>(rvKey)) ?? {};
+  rvMap[calendarId] = [...new Set([...(rvMap[calendarId] ?? []), removePubkey])];
+  await rt.store.setMeta(rvKey, rvMap);
   const relays = rt.cfg.relays ?? [];
   for (const ev of rot.wraps) if (relays.length > 0) await rt.outbox.enqueue(ev, relays, `share:${calendarId}:${rot.epoch}:${ev.id.slice(0, 10)}`);
   if (relays.length > 0) await clientFor(relays).flush(rt.outbox, relays);
