@@ -269,16 +269,21 @@ export async function pullManifests(ctx: Ctx, pub: string, cals: string[], clien
   if (cals.length === 0) return [];
   const evs = await client.queryFast({ kinds: [KINDS.calManifest], '#d': cals.map(manifestD), limit: 200 }, relays, 2000).catch(() => [] as NostrEvent[]);
   const newest = new Map<string, NostrEvent>();
+  const epOf = (ev: NostrEvent): number => Number(ev.tags.find((t) => t[0] === 'epoch')?.[1] ?? NaN);
   for (const ev of evs) {
     const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
     if (!cals.includes(c)) continue;
+    const ep = epOf(ev);
+    if (!Number.isFinite(ep)) continue;
     const prev = newest.get(c);
-    if (!prev || ev.created_at > prev.created_at || (ev.created_at === prev.created_at && ev.id < prev.id)) newest.set(c, ev);
+    // Highest epoch wins, then newest timestamp: a member still on an old epoch publishes its own
+    // manifest with its own (possibly fast) clock and must never shadow the owner's newer one.
+    if (!prev || ep > epOf(prev) || (ep === epOf(prev) && (ev.created_at > prev.created_at || (ev.created_at === prev.created_at && ev.id < prev.id)))) newest.set(c, ev);
   }
   const changed: string[] = [];
   for (const [cal, ev] of newest) {
     const body = dec(ctx, cal, ev.content) as unknown as ManifestBody | null;
-    if (!body || body.v !== 6 || body.cal !== cal) continue;
+    if (!body || body.v !== 6 || body.cal !== cal || Number(body.epoch) !== epOf(ev)) continue;
     const cur = ctx.keyring.current(cal);
     const all = cur ? ctx.keyring.keysFor(cal, cur.epoch) : [];
     const incoming = [body.key, ...(body.alts ?? [])];
