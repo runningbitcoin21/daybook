@@ -1,5 +1,13 @@
 # What's new
 
+## v0.11.8 — Sync hardening (key ladder, snapshot guards, owner ACL, perf)
+- **Decrypt ladder**: cal epoch key + alts + deterministic account master; keyring round-trips alts/name/color; Amber/Bunker get a portable NIP-44-sealed master; `cal=''` writes without master refuse plaintext.
+- **Lost keys**: one-time 1059 rescan (ignores `seen`, 400 cap, retries on incomplete), pending invites (epoch<=current), backup-key recovery once per account.
+- **No partial overwrite**: snapshot `count` validated; commit+prune only if header+all chunks got Relay-OK; guard skips locked / <80% shrink; key-gap probe (50 events/2 pages) blocks snapshot+ACK+backfill-clear; heal flag only after clean round.
+- **LWW**: locked-stale rows never re-signed as `{rev}`; tombstone repair once per cal, then peer deletes authoritative; outbox dead-letter instead of delete; DB-switch saves outbox; one sync tab (navigator.locks); replace-restore keys before rows + SHA-256; bounded push (600 jobs/20 s), acks 8 s, live pending badge.
+- **Owner ACL (30310 d=owner:<cal>)**: account-signed {epoch,keyhash,members,revoked}, pinned per device (founder=row.author), manifests must match epoch/keyhash, self-revoke marks revoked.
+- Tests: 275 unit, E2E 13/13; Relay counts Family 1303 / Geb 335 / Ferien 158 / Müll 94 / Priv 104.
+
 ## v0.11.7 — Restore fixed: all keys back from giftwraps, full history walk
 - **Giftwrap restore**: unseen 1059 self-wraps are opened even when a plain 30310 envelope exists, plus a one-time full wrap scan (stale `wrapSince` no longer hides old keys). Recovers every calendar after a fresh profile/origin reset.
 - **No partial snapshots**: backfill/heal always walks `#c` history instead of trusting a partial snapshot; restored self-wraps auto-enqueue backfill; one-time heal walk rebuilds old snapshots to full counts.
