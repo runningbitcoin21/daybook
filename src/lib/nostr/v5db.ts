@@ -20,8 +20,23 @@ export function v5DbName(): string {
 
 export function switchV5Db(reason: string): void {
   try { localStorage.setItem(V5_DB_KEY, `daybook5-nostr.r${Date.now().toString(36)}`); } catch { /* ignore */ }
-  if (handle) { try { handle.db.close(); } catch { /* ignore */ } handle = null; }
+  const old = handle; handle = null;
+  if (old) {
+    // keep unsent outbox events across the DB switch (they are not on relay yet)
+    old.db.outbox.toArray().then((rows) => {
+      if (rows.length > 0) try { localStorage.setItem('daybook5:outboxSaved', JSON.stringify(rows)); } catch { /* ignore */ }
+    }).catch(() => undefined).finally(() => { try { old.db.close(); } catch { /* ignore */ } });
+    setTimeout(() => { try { old.db.close(); } catch { /* ignore */ } }, 900);
+  }
   try { console.warn('[daybook] v5 db switched:', reason); } catch { /* ignore */ }
+}
+
+/** Swap the runtime keyring (restore / key rescue) without closing the DB. */
+export function setV5Keyring(kr: CalendarKeyring): void {
+  if (cfg) cfg.keyring = kr;
+  if (handle) {
+    (handle.repo as unknown as { opts: { keyring: CalendarKeyring } }).opts.keyring = kr;
+  }
 }
 
 export interface V5Config {
@@ -84,6 +99,14 @@ function getHandle() {
       masterKey: cfg.masterKey ?? null, relays: cfg.relays ?? [], now: cfg.now,
     });
     handle = { db, store, outbox, repo };
+    try {
+      const raw = localStorage.getItem('daybook5:outboxSaved');
+      if (raw) {
+        localStorage.removeItem('daybook5:outboxSaved');
+        const rows = JSON.parse(raw) as unknown[];
+        if (Array.isArray(rows) && rows.length > 0) void outbox.enqueueMany(rows.map((r) => r as { event: never; relays: string[]; address: string }), { force: true }).catch(() => undefined);
+      }
+    } catch { /* ignore */ }
   }
   return handle;
 }

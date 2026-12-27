@@ -880,7 +880,18 @@ export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (roundInFlight) return roundInFlight;
   const t0 = Date.now();
   dlog('round', `start keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
-  roundInFlight = doV5Round(opts)
+  const runGuarded = async (): Promise<V5RoundResult> => {
+    const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { locks?: LockManager }).locks : undefined;
+    if (!nav?.request) return doV5Round(opts);
+    let skipped = false;
+    const res = await nav.request('daybook5-sync', { ifAvailable: true }, async (lock) => {
+      if (!lock) { skipped = true; return null; }
+      return doV5Round(opts);
+    }).catch(() => null);
+    if (skipped || res == null) return { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
+    return res;
+  };
+  roundInFlight = runGuarded()
     .then((r) => {
       dlog('round', `done ms=${Date.now() - t0} mig=${r.migrated} push=${r.pushed} pull=${r.pulled} app=${r.applied} wraps=${r.wraps} keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
       return r;

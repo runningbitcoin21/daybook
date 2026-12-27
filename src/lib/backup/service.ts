@@ -2,9 +2,10 @@ import { dlog } from '@/lib/nostr/debugLog';
 import { getRelays, v5Npub } from '@/lib/nostr/bootstrap';
 import { RelayClient } from '@/lib/nostr/relay';
 import { nip19 } from 'nostr-tools';
-import { allRows, clearAll, getV5Runtime, isV5Active, putRows, v5LockedCount } from '@/lib/nostr/v5db';
+import { allRows, clearAll, getV5Runtime, isV5Active, putRows, setV5Keyring, v5LockedCount } from '@/lib/nostr/v5db';
 import type { Row } from '@/lib/db';
-import type { SharePayload } from '@/lib/nostr/sharing';
+import { CalendarKeyring, type SharePayload } from '@/lib/nostr/sharing';
+import { parseKeyringList } from '@/lib/nostr/bootstrap';
 import {
   openPayload, sealPayload, trimEntries, type BackupEntry, type BackupPayload,
 } from './container';
@@ -264,13 +265,20 @@ export async function restoreBackup(entry: BackupEntry, mode: 'replace' | 'merge
   let kept = 0;
   if (mode === 'replace') {
     await createBackup('auto').catch(() => undefined); // safety net before overwrite
+    // keys FIRST: LS + runtime keyring must match the backup before rows are re-encrypted/signed
+    for (const [k, v] of Object.entries(payload.ls ?? {})) {
+      try { localStorage.setItem(k, v); } catch { /* ignore */ }
+    }
+    const kr = new CalendarKeyring();
+    for (const [k, v] of Object.entries(payload.ls ?? {})) {
+      if (!k.startsWith('daybook5:keyring')) continue;
+      for (const p of parseKeyringList(v).all()) kr.add(p);
+    }
+    if (kr.all().length > 0) setV5Keyring(kr);
     await clearAll();
     for (const r of rows) {
       await putRows([{ ...r, updatedAt: r.updatedAt || Date.parse(payload.exportedAt) || Date.now() }]);
       added += 1;
-    }
-    for (const [k, v] of Object.entries(payload.ls ?? {})) {
-      try { localStorage.setItem(k, v); } catch { /* ignore */ }
     }
   } else {
     const existing = await allRows();
