@@ -4,6 +4,7 @@ import { RelayClient } from '@/lib/nostr/relay';
 import { nip19 } from 'nostr-tools';
 import { allRows, clearAll, getV5Runtime, isV5Active, putRows } from '@/lib/nostr/v5db';
 import type { Row } from '@/lib/db';
+import type { SharePayload } from '@/lib/nostr/sharing';
 import {
   openPayload, sealPayload, trimEntries, type BackupEntry, type BackupPayload,
 } from './container';
@@ -284,3 +285,35 @@ export async function restoreBackup(entry: BackupEntry, mode: 'replace' | 'merge
   dlog('restore', `${mode} ms=${Math.round(performance.now() - t0)} added=${added} updated=${updated} kept=${kept} at=${payload.exportedAt}`);
   return { mode, added, updated, kept };
 }
+/** Merge calendar keys from the newest readable backups into the live keyring (fresh restore /
+ *  rotated-key rescue). Returns newly added key count + affected calendar ids. */
+export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload) => void; keysFor: (cal: string, epoch: number) => string[] }): Promise<{ added: number; cals: string[] }> {
+  const cals = new Set<string>();
+  let added = 0;
+  try {
+    const list = await listBackups();
+    for (const entry of list.slice(0, 4)) {
+      try {
+        const payload = await decodeEntry(entry);
+        let localAdded = 0;
+        for (const [k, v] of Object.entries(payload.ls ?? {})) {
+          if (!k.startsWith('daybook5:keyring')) continue;
+          let arr: unknown;
+          try { arr = JSON.parse(v); } catch { continue; }
+          if (!Array.isArray(arr)) continue;
+          for (const raw of arr) {
+            const p = raw as { v?: number; cal?: string; epoch?: number; key?: string };
+            if (!p || p.v !== 5 || !p.cal || typeof p.epoch !== 'number' || !p.key) continue;
+            const before = keyring.keysFor(p.cal, p.epoch).length;
+            try { keyring.add(p as SharePayload); } catch { continue; }
+            if (keyring.keysFor(p.cal, p.epoch).length > before) { localAdded += 1; cals.add(p.cal); }
+          }
+        }
+        added += localAdded;
+        if (localAdded > 0) break;
+      } catch { /* try next entry */ }
+    }
+  } catch { /* best effort */ }
+  return { added, cals: [...cals] };
+}
+
