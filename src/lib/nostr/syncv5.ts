@@ -272,20 +272,27 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   }
   if (gen !== roundGeneration) return result; // reset while we were querying
 
-  // 0b) after a self-restore, merge older calendar keys from the encrypted backups (covers keys that
+  // 0b) once per account: merge older calendar keys from the encrypted backups (covers keys that
   //     only an older device/backup had, e.g. before a key rotation with a new self-wrap)
-  if (restored) {
-    try {
-      const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
-      if (rec.added > 0) {
-        saveKeyring(rt.cfg.keyring);
-        const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
-        for (const c of rec.cals) bf.add(c);
-        await rt.store.setMeta(backfillKey(pub), [...bf]);
-        result.wraps += rec.added;
-        dlog('keys', `backup keys +${rec.added} cals=${rec.cals.map(short).join(',')}`);
-      }
-    } catch { /* best effort */ }
+  {
+    const bkKey = `v6:backupKeysTried:${pub}`;
+    const tried = await rt.store.getMeta<number>(bkKey);
+    if (!tried) {
+      try {
+        const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
+        if (rec.added > 0) {
+          saveKeyring(rt.cfg.keyring);
+          const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+          for (const c of rec.cals) bf.add(c);
+          await rt.store.setMeta(backfillKey(pub), [...bf]);
+          result.wraps += rec.added;
+          dlog('keys', `backup keys +${rec.added} cals=${rec.cals.map(short).join(',')}`);
+        } else {
+          dlog('keys', 'backup key recovery: nothing new');
+        }
+        await rt.store.setMeta(bkKey, 1);
+      } catch { /* best effort */ }
+    }
   }
 
   // 1) first run on an empty v5 store: import v4 rows (once per account, never on restore)
