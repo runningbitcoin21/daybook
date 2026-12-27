@@ -567,7 +567,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (calPull.length > 0) {
     const left: string[] = [];
     const health = { ...((await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {}) };
-    const calMapNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
     const manifestClients = [{ client, relays }];
     const tHeads = Date.now();
     const headSinceKey = `v6:headSince:${pub}`;
