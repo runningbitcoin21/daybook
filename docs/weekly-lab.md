@@ -39,3 +39,21 @@ Run einzeln:
 PLAYWRIGHT_BROWSERS_PATH=/opt/data/cache/ms-playwright \
   npx playwright test e2e/slow-idb.spec.ts e2e/share-accept.spec.ts e2e/offline-online.spec.ts
 ```
+
+## Deep Drill W2 — Revoke / Epoch (2026-W52b)
+
+Aufbau (Mini-Relay, 3 Geräte): A teilt c5 an B (B-Uhr 5 min vor), A entzieht B
+(`revokeV5Member` → Epoch 1), A2 = Zweitgerät mit Epoch-0-Key, A3 = frisches Gerät ohne
+Postfach (nur Manifest-Pfad).
+
+| Frage | Messung |
+|---|---|
+| Epoch-Wechsel | A 1, B bleibt 0 (erwartet) |
+| Key-Verteilung nach Entzug | 2× Klartext-Envelope (30310 `t=daybook-key`) + 1059 → Selbst/Geräte/Rest-Mitglieder |
+| Kann B Epoch-1-Zeilen lesen? | nein (`body = null`) |
+| Schreibt B nach Entzug ins alte Epoch, sieht A das? | **ja** (vor Fix) → Fix: `staleEpoch` in `ItemRepo` + `markRevoked` bei `revokeV5Member` |
+| Manifest-Schatten | B-Manifest (Epoch 0, ts 1700000300) lag über A-Manifest (Epoch 1, ts 1700000005) → `pullManifests` nahm nur das jüngste `created_at` → Fix: höchste `epoch`-Tag gewinnt, `body.epoch` muss zum Tag passen |
+| Manifest-Pfad für Epoch-Bumps | nutzlos für Fremdgeräte: Manifest ist mit dem NEUEN Key verschlüsselt → Epoch-Key kommt nur per Envelope/1059 (A3 mit Epoch 0 bleibt 0, auch nach Fix) |
+
+Tests: `syncv5.test.ts` „revoke: removed member's old-epoch rows are ignored…" und
+`manifest.test.ts` „manifest pull: highest epoch wins…" (beide rot vor dem Fix).

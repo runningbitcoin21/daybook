@@ -8,6 +8,29 @@ import { decryptBody, encryptWithKey } from './sharing';
 import type { NostrSigner } from './signer';
 import { loadPending, PendingSignError, queuePending, savePendingList } from './pendingSign';
 
+/** Pubkeys whose access to a calendar was revoked (per calendar, capped).
+ *  Their old-epoch rows are dropped on ingest: rotating the key alone left the owner
+ *  seeing everything the removed device still wrote into the shared calendar. */
+export const REVOKED_KEY = 'daybook5:revoked';
+function revokedMap(): Record<string, string[]> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REVOKED_KEY) ?? '{}') as unknown;
+    return raw && typeof raw === 'object' ? (raw as Record<string, string[]>) : {};
+  } catch { return {}; }
+}
+export function markRevoked(cal: string, pub: string): void {
+  if (!cal || !/^[0-9a-f]{64}$/i.test(pub)) return;
+  try {
+    const m = revokedMap();
+    const list = m[cal] ?? [];
+    if (!list.includes(pub)) localStorage.setItem(REVOKED_KEY, JSON.stringify({ ...m, [cal]: [...list, pub].slice(-50) }));
+  } catch { /* ignore */ }
+}
+export function isRevoked(cal: string, pub: string): boolean {
+  return revokedMap()[cal]?.includes(pub) ?? false;
+}
+
+
 export interface ItemRepoOptions {
   store: DexieItemStore;
   outbox?: DexieOutbox;
@@ -133,9 +156,19 @@ export class ItemRepo {
     return decryptBody(k.key, row.content);
   }
 
+  /** Row from a member we revoked, still written with an old epoch key -> drop it. */
+  private staleEpoch(ev: NostrEvent): boolean {
+    const raw = parseItemEvent(ev);
+    if (!raw || !raw.cal) return false;
+    const cur = this.opts.keyring.current(raw.cal);
+    if (!cur || raw.epoch >= cur.epoch) return false;
+    return isRevoked(raw.cal, ev.pubkey);
+  }
+
   /** Bulk ingest in one Dexie tx (migration / pull). */
   async ingestEvents(events: NostrEvent[]): Promise<number> {
-    return this.opts.store.ingestEvents(events, (ev) => {
+    const fresh = events.filter((ev) => !this.staleEpoch(ev));
+    return this.opts.store.ingestEvents(fresh, (ev) => {
       const raw = parseItemEvent(ev);
       if (!raw || !raw.encrypted) return {};
       const fn = this.decryptFor(raw.cal, raw.epoch) ?? this.decryptFor(raw.cal);
@@ -145,6 +178,7 @@ export class ItemRepo {
 
   /** Store an incoming event (LWW) with decryption when we have the key. */
   async ingestEvent(event: NostrEvent): Promise<boolean> {
+    if (this.staleEpoch(event)) return false;
     const raw = parseItemEvent(event);
     if (!raw) return false;
     if (!raw.encrypted) return this.opts.store.ingest(event);

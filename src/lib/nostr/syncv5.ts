@@ -5,6 +5,7 @@ import type { Row } from '@/lib/db';
 import { KINDS, addressFor } from './kinds';
 import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
+import { markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
 import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
 import type { ItemRow } from './dexie';
@@ -1166,10 +1167,12 @@ export async function revokeV5Member(calendarId: string, removePubkey: string, n
   const calMap = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
   const calList = calMap[calendarId] ?? [];
   const remaining = calList.filter((m) => m !== removePubkey && m !== pub);
+  const rotAt = Math.floor((rt.cfg.now?.() ?? Date.now()) / 1000);
   const rot = await rotateCalendar({
     sender: rt.cfg.signer, cal: calendarId, epoch: cur.epoch, remaining, name, role: 'write',
-    now: Math.floor(Date.now() / 1000),
+    now: rotAt,
   });
+  markRevoked(calendarId, removePubkey);
   rt.cfg.keyring.add(rot.payload);
   saveKeyring(rt.cfg.keyring);
   const remainingLegacy = members.filter((m) => m !== removePubkey && m !== pub);

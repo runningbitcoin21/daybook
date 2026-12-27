@@ -332,6 +332,61 @@ describe('v5 sync round (mini relay)', () => {
     expect(keyring.current('c4')!.key).not.toBe(oldKey);
     expect(await v5Members()).not.toContain(pubB);
   });
+  it('revoke: removed member’s old-epoch rows are ignored, epoch-1 rows stay locked for them', async () => {
+    const skB = generateSecretKey();
+    const pubB = await new LocalSigner(skB).getPublicKey();
+    const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientA);
+    const cfgA = () => v5db.configureV5({ signer: new LocalSigner(sk), keyring, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName, now: () => clock });
+    const dbB = `syncv5-rev-${Math.random().toString(36).slice(2)}`;
+    const krB = new CalendarKeyring();
+    const cfgB = () => v5db.configureV5({ signer: new LocalSigner(skB), keyring: krB, masterKey: { key: createCalendarKey(), epoch: 0 }, relays: [relayUrl], dbName: dbB, now: () => clock });
+    await v5db.putRow({ kind: 'calendars', id: 'c5', ref: 'c5', updatedAt: clock, data: { name: 'Bahn', color: '#fff' } });
+    await v5db.putRow({ kind: 'tasks', id: 't5', ref: 'c5', updatedAt: clock + 1000, data: { title: 'Bahnsteig' } });
+    const inv = await createV5Invite({ calendarId: 'c5', name: 'Bahn', recipient: nip19.npubEncode(pubB), baseUrl: 'https://x.test' });
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 2000 });
+
+    cfgB();
+    v5db.setV5Enabled(true);
+    const clientB = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(clientB);
+    await acceptV5Invite(inv.link);
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 3000 });
+    const storeB0 = new NostrDB(dbB);
+    expect((await storeB0.items.get('task:task:t5'))!.body).toMatchObject({ title: 'Bahnsteig' });
+    await storeB0.close();
+
+    // A revokes B -> epoch 1
+    cfgA();
+    v5db.setV5Enabled(true);
+    expect((await revokeV5Member('c5', pubB, 'Bahn')).epoch).toBe(1);
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 4000 });
+
+    // B (still epoch 0) writes after the revoke -> owner must NOT see it
+    cfgB();
+    v5db.setV5Enabled(true);
+    await v5db.putRow({ kind: 'tasks', id: 't6', ref: 'c5', updatedAt: clock + 5000, data: { title: 'von B nach Entzug' } });
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 5100 });
+    cfgA();
+    v5db.setV5Enabled(true);
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 6000 });
+    const storeA = new NostrDB(dbName);
+    expect(await storeA.items.get('task:task:t6')).toBeUndefined();
+    expect((await storeA.items.get('task:task:t5'))!.body).toMatchObject({ title: 'Bahnsteig' });
+
+    // A writes at epoch 1 -> B cannot read it
+    await v5db.putRow({ kind: 'tasks', id: 't7', ref: 'c5', updatedAt: clock + 7000, data: { title: 'nur fuer A' } });
+    await v5Round({ legacyRows: [], client: clientA, now: clock + 7100 });
+    await storeA.close();
+    cfgB();
+    v5db.setV5Enabled(true);
+    await v5Round({ legacyRows: [], client: clientB, now: clock + 8000 });
+    const storeB1 = new NostrDB(dbB);
+    const row7 = await storeB1.items.get('task:task:t7');
+    expect(row7?.body ?? null).toBeNull();
+    expect(krB.current('c5')!.epoch).toBe(0);
+    await storeB1.close();
+  }, 60_000);
   it('v6: backdated task (old createdAt) lands on B via snapshot missing-d, not timestamps', async () => {
     const clientA = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(clientA);
