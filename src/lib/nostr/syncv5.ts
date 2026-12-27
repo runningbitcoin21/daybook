@@ -236,13 +236,16 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     dlog('wrap', `pull pub=${short(pub)} 1059=${preWraps.length} env=${preOpen.length} seen=${seen.size} keys=${rt.cfg.keyring.all().length}`);
     // Envelopes first (1 decrypt, cal in clear tags); only fall back to 1059 giftwraps (2 decrypts)
     // when no unseen envelope is available -> fresh Amber restore stays at 1 request per calendar.
-    const openNew = preOpen.filter((w) => !seen.has(w.id));
-    const wrapsNew = preWraps.filter((w) => !seen.has(w.id));
+    const rescanKey = `v7:wrapRescan:${pub}`;
+    const rescan = !(await rt.store.getMeta<number>(rescanKey));
+    const openNew = rescan ? preOpen : preOpen.filter((w) => !seen.has(w.id));
+    const wrapsNew = rescan ? preWraps : preWraps.filter((w) => !seen.has(w.id));
+    if (rescan) dlog('step', `0:wrap-rescan env=${openNew.length} wraps=${wrapsNew.length}`);
     // Always scan unseen 1059 giftwraps too: calendars created before plain envelopes only exist
     // as self-giftwraps, and a single fresh plain envelope (the newest cal) must not mask them.
     dlog('step', `0:wraps-open env=${openNew.length} wraps=${wrapsNew.length}`);
-    for (const w of [...openNew, ...wrapsNew.slice(0, 160)]) {
-      if (seen.has(w.id)) continue;
+    for (const w of [...openNew, ...wrapsNew.slice(0, 400)]) {
+      if (!rescan && seen.has(w.id)) continue;
       try {
         let opened: Opened;
         if (w.kind === 1059) {
@@ -290,6 +293,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
 
+    if (rescan) await rt.store.setMeta(rescanKey, 1);
     if (fullWrapScan) await rt.store.setMeta(wrapBackfillKey, 1);
     {
       const maxTs = Math.max(wrapSince, 0, ...[...preWraps, ...preOpen].map((w) => w.created_at));
