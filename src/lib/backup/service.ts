@@ -285,19 +285,23 @@ export async function restoreBackup(entry: BackupEntry, mode: 'replace' | 'merge
   dlog('restore', `${mode} ms=${Math.round(performance.now() - t0)} added=${added} updated=${updated} kept=${kept} at=${payload.exportedAt}`);
   return { mode, added, updated, kept };
 }
-/** Merge calendar keys from the newest readable backups into the live keyring (fresh restore /
- *  rotated-key rescue). Returns newly added key count + affected calendar ids. */
-export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload) => void; keysFor: (cal: string, epoch: number) => string[] }): Promise<{ added: number; cals: string[] }> {
+/** Merge calendar keys from readable backups into the live keyring (fresh restore / key rescue). */
+export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload) => void; keysFor: (cal: string, epoch: number) => string[] }): Promise<{ added: number; cals: string[]; note: string }> {
   const cals = new Set<string>();
   let added = 0;
+  let note = '';
   try {
     const list = await listBackups();
-    for (const entry of list.slice(0, 4)) {
+    note = `entries=${list.length}`;
+    dlog('keys', `backup recovery: manifest entries=${list.length}`);
+    for (const entry of list.slice(0, 8)) {
       try {
         const payload = await decodeEntry(entry);
         let localAdded = 0;
+        let lsKeys = 0;
         for (const [k, v] of Object.entries(payload.ls ?? {})) {
           if (!k.startsWith('daybook5:keyring')) continue;
+          lsKeys += 1;
           let arr: unknown;
           try { arr = JSON.parse(v); } catch { continue; }
           if (!Array.isArray(arr)) continue;
@@ -309,11 +313,17 @@ export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload)
             if (keyring.keysFor(p.cal, p.epoch).length > before) { localAdded += 1; cals.add(p.cal); }
           }
         }
+        dlog('keys', `backup entry ${entry.createdAt ?? ''} ls=${Object.keys(payload.ls ?? {}).length} keyringLs=${lsKeys} rows=${payload.rows?.length ?? 0} added=${localAdded}`);
         added += localAdded;
-        if (localAdded > 0) break;
-      } catch { /* try next entry */ }
+        if (localAdded > 0) note = `entries=${list.length} addedFrom=${entry.createdAt ?? ''}`;
+      } catch (e) {
+        dlog('keys', `backup entry FAIL ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
-  } catch { /* best effort */ }
-  return { added, cals: [...cals] };
+  } catch (e) {
+    note = `FAIL ${e instanceof Error ? e.message : String(e)}`;
+    dlog('keys', `backup recovery FAIL ${note}`);
+  }
+  return { added, cals: [...cals], note };
 }
 

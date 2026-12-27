@@ -122,6 +122,7 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
 }
 
 let roundGeneration = 0;
+let backupRecoveryTried = false;
 
 /** IndexedDB wedged mid-round -> fresh DB name, reload once, relay rebuilds. */
 function recoverFromDbHang(where: string): void {
@@ -297,26 +298,24 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   }
   if (gen !== roundGeneration) return result; // reset while we were querying
 
-  // 0b) once per account: merge older calendar keys from the encrypted backups (covers keys that
-  //     only an older device/backup had, e.g. before a key rotation with a new self-wrap)
-  {
-    const bkKey = `v6:backupKeysTried:${pub}`;
-    const tried = await rt.store.getMeta<number>(bkKey);
-    if (!tried) {
-      try {
-        const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
-        if (rec.added > 0) {
-          saveKeyring(rt.cfg.keyring);
-          const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
-          for (const c of rec.cals) bf.add(c);
-          await rt.store.setMeta(backfillKey(pub), [...bf]);
-          result.wraps += rec.added;
-          dlog('keys', `backup keys +${rec.added} cals=${rec.cals.map(short).join(',')}`);
-        } else {
-          dlog('keys', 'backup key recovery: nothing new');
-        }
-        await rt.store.setMeta(bkKey, 1);
-      } catch { /* best effort */ }
+  // 0b) once per page session: merge older calendar keys from the encrypted backups (covers keys
+  //     that only an older device/backup had, e.g. before a key rotation with a new self-wrap)
+  if (!backupRecoveryTried) {
+    backupRecoveryTried = true;
+    try {
+      const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
+      if (rec.added > 0) {
+        saveKeyring(rt.cfg.keyring);
+        const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+        for (const c of rec.cals) bf.add(c);
+        await rt.store.setMeta(backfillKey(pub), [...bf]);
+        result.wraps += rec.added;
+        dlog('keys', `backup keys +${rec.added} cals=${rec.cals.map(short).join(',')} (${rec.note})`);
+      } else {
+        dlog('keys', `backup key recovery: nothing new (${rec.note})`);
+      }
+    } catch (e) {
+      dlog('keys', `backup key recovery ERR ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
