@@ -307,10 +307,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
 
   // 0b) once per page session: merge older calendar keys from the encrypted backups (covers keys
   //     that only an older device/backup had, e.g. before a key rotation with a new self-wrap)
-  if (!backupRecoveryTried) {
+  if (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone:${pub}`))) {
     try {
       const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
-      if (!rec.note.startsWith('FAIL')) backupRecoveryTried = true;
+      if (!rec.note.startsWith('FAIL')) { backupRecoveryTried = true; await rt.store.setMeta(`v6:backupKeysDone:${pub}`, 1); }
       if (rec.added > 0) {
         saveKeyring(rt.cfg.keyring);
         const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
@@ -597,9 +597,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const tPush = Date.now();
   await ensureSelfWraps(rt, pub, relays);
   await rt.outbox.prune(relays, { nowMs: nowMs() });
-  result.reports = await client.flush(rt.outbox, relays, opts.now, 32, opts.maxFlush ?? 2500, (ok, done, total) => opts.onProgress?.(`v5: ${ok}/${total} gesendet …`));
+  // bounded push: at most 600 jobs + 20 s wall clock so a dead relay can never stall a round for minutes
+  result.reports = await Promise.race([
+    client.flush(rt.outbox, relays, opts.now, 32, opts.maxFlush ?? 600, (ok, done, total) => opts.onProgress?.(`v5: ${ok}/${total} gesendet …`)),
+    new Promise<RelayReport[]>((res) => setTimeout(() => res([]), 20_000)),
+  ]);
   result.pushed += result.reports.filter((r) => r.ok).length;
-  result.pending = (await rt.outbox.size?.()) ?? 0;
+  const ob = rt.outbox as unknown as { sizeLive?: () => Promise<number>; size?: () => Promise<number> };
+  result.pending = (await (ob.sizeLive?.() ?? ob.size?.())) ?? 0;
   if (Date.now() - tPush > 500) dlog('step', `push ms=${Date.now() - tPush} ok=${result.pushed} pending=${result.pending}`);
   if (result.pending > 0) opts.onProgress?.(`v5: ${result.pushed} gesendet · ${result.pending} offen …`);
 
@@ -682,7 +687,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     let acksByCal: Record<string, { count: number; diff: boolean }[]> | null = null;
     if (client && nowMs() - ackAt0 > 20_000) {
       try {
-        const all = await pullAcksMany(sctx, pub, calPull, client, relays);
+        const all = await Promise.race([pullAcksMany(sctx, pub, calPull, client, relays), new Promise<Record<string, never[]>>((res) => setTimeout(() => res({}), 8000))]);
         const localHashes: Record<string, string> = {};
         for (const cal of calPull) localHashes[cal] = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
         acksByCal = {};

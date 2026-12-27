@@ -305,4 +305,8 @@ export class DexieOutbox {
   async size(): Promise<number> {
     return this.db.outbox.count();
   }
+
+  async sizeLive(): Promise<number> {
+    return (await this.db.outbox.toArray()).filter((r) => !r.dead).length;
+  }
 }
