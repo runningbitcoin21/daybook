@@ -2,7 +2,7 @@ import { dlog } from '@/lib/nostr/debugLog';
 import { getRelays, v5Npub } from '@/lib/nostr/bootstrap';
 import { RelayClient } from '@/lib/nostr/relay';
 import { nip19 } from 'nostr-tools';
-import { allRows, clearAll, getV5Runtime, isV5Active, putRows } from '@/lib/nostr/v5db';
+import { allRows, clearAll, getV5Runtime, isV5Active, putRows, v5LockedCount } from '@/lib/nostr/v5db';
 import type { Row } from '@/lib/db';
 import type { SharePayload } from '@/lib/nostr/sharing';
 import {
@@ -21,7 +21,7 @@ export const LS = {
 };
 
 const THROTTLE_MS = 20 * 60 * 60 * 1000;
-const LS_RE = /^daybook(4:(lang|theme|weekStart|showCompleted|onboarded|fuzz)|5:(npub|activePub|signerKind|remoteDevice|relays|profileName|paused|keyring.*|keysafe:.*|agent:.*))$/;
+const LS_RE = /^daybook(4:(lang|theme|weekStart|showCompleted|onboarded|fuzz)|5:(npub|activePub|signerKind|remoteDevice|relays|profileName|paused|keyring.*|keysafe:.*|agent:.*|master:.*))$/;
 
 export function backupAutoEnabled(): boolean {
   try { return localStorage.getItem(LS.auto) !== '0'; } catch { return true; }
@@ -134,6 +134,8 @@ export async function createBackup(reason: 'auto' | 'manual'): Promise<BackupRes
   try {
     localStorage.removeItem(LS.error);
   } catch { /* ignore */ }
+  const locked = await v5LockedCount().catch(() => 0);
+  if (locked > 0) throw new Error(`${locked} gesperrte Zeilen — Backup verschoben bis Keys da`);
   const rows = await allRows();
   const payload: BackupPayload = {
     app: 'daybook',
@@ -222,6 +224,11 @@ export interface BackupPreview {
 async function decodeEntry(entry: BackupEntry): Promise<BackupPayload> {
   const { signer, pub } = await currentIdentity();
   const raw = await downloadBlob(entry.url || `${blossomServer()}/${entry.hash}`);
+  if (entry.hash) {
+    const dig = new Uint8Array(await crypto.subtle.digest('SHA-256', raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer));
+    const hex = [...dig].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (hex !== entry.hash) throw new Error('backup hash mismatch');
+  }
   const payload = await openPayload(raw, async (w) => {
     const plain = await signer.nip44Decrypt(pub, w);
     return plain;

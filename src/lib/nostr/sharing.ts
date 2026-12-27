@@ -393,6 +393,8 @@ export class CalendarKeyring {
 
   clear(): void {
     this.byCal.clear();
+    this.alts.clear();
+    this.labels.clear();
   }
 
   /** All stored keys as share payloads (for persistence/settings export). */

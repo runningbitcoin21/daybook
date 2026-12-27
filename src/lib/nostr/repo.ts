@@ -96,6 +96,7 @@ export class ItemRepo {
     const cal = input.cal ?? '';
     const k = this.keyFor(cal);
     if (cal && k?.role === 'read') throw new Error('calendar is read-only');
+    if (!cal && input.body && !k) throw new Error('master key missing — refusing plaintext write');
     const prev = await this.opts.store.get(input.type, input.id, input.iso);
     const prevRev = prev?.rev || (prev?.body && typeof prev.body.rev === 'number' ? prev.body.rev : 0) || (prev ? prev.createdAt * 1000 : 0);
     const base = input.createdAt ?? Math.floor(this.now() / 1000);
@@ -155,6 +156,8 @@ export class ItemRepo {
   read(row: ItemRow): Record<string, unknown> | null {
     if (row.deleted) return null;
     if (!row.encrypted) return row.body;
+    const fn = this.decryptFor(row.cal, row.epoch) ?? this.decryptFor(row.cal);
+    if (fn) { try { return JSON.parse(fn(row.content)) as Record<string, unknown>; } catch { /* fall through */ } }
     const k = this.keyFor(row.cal, row.epoch) ?? this.keyFor(row.cal);
     if (!k) return null;
     return decryptBody(k.key, row.content);

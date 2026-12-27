@@ -185,6 +185,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   dlog('step', `0:seen-ok n=${seen.size}`);
   let restored = false;
   let newSeen = 0;
+  let wrapFail = false;
   if (client) {
     type Opened = { payload: SharePayload; sender: string };
     const applyOpened = async (opened: Opened, id: string, createdAt: number) => {
@@ -263,6 +264,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         newSeen += 1;
         dlog('wrap', `ok kind=${w.kind} cal=${short(opened.payload.cal)} epoch=${opened.payload.epoch} self=${opened.sender === pub} keys=${rt.cfg.keyring.all().length}`);
       } catch (e) {
+        wrapFail = true;
         // not ours or malformed — ignore, but keep the reason for the debug log
         dlog('wrap', `FAIL kind=${w.kind} id=${short(w.id)} err=${e instanceof Error ? e.message : String(e)}`);
       }
@@ -294,7 +296,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
 
-    if (rescan) await rt.store.setMeta(rescanKey, 1);
+    if (rescan && !wrapFail && wrapsNew.length < 400) await rt.store.setMeta(rescanKey, 1);
     if (fullWrapScan) await rt.store.setMeta(wrapBackfillKey, 1);
     {
       const maxTs = Math.max(wrapSince, 0, ...[...preWraps, ...preOpen].map((w) => w.created_at));
@@ -306,9 +308,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 0b) once per page session: merge older calendar keys from the encrypted backups (covers keys
   //     that only an older device/backup had, e.g. before a key rotation with a new self-wrap)
   if (!backupRecoveryTried) {
-    backupRecoveryTried = true;
     try {
       const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
+      if (!rec.note.startsWith('FAIL')) backupRecoveryTried = true;
       if (rec.added > 0) {
         saveKeyring(rt.cfg.keyring);
         const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
@@ -377,6 +379,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
 
   // 1a1) one-time (per account): full history walk for every key calendar once after this
   // version, so a snapshot published from a partial restore gets rebuilt from relay history.
+  let healPending = '';
   {
     const healKey = `v6:healWalk5:${pub}`;
     const healed = await rt.store.getMeta<number>(healKey);
@@ -384,7 +387,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
       for (const k of rt.cfg.keyring.all()) bf.add(k.cal);
       await rt.store.setMeta(backfillKey(pub), [...bf]);
-      await rt.store.setMeta(healKey, 1);
+      healPending = healKey; // mark only after a clean round (no probe gap / no errors)
     }
   }
 
@@ -500,7 +503,13 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
       const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
       if (dead.length === 0) continue;
+      // one repair pass per cal (legacy bad tombstones); afterwards peer deletes are authoritative LWW
+      const trKey = `v6:tombRestored:${pub}`;
+      const trMap = (await rt.store.getMeta<Record<string, number>>(trKey)) ?? {};
+      if (trMap[p.cal]) continue;
       const n = await restoreTombstoned(rt, pub, p.cal, dead.map((r) => ({ d: r.d, type: r.type, id: r.id, iso: r.iso, epoch: r.epoch, createdAt: r.createdAt, eventId: r.eventId })), relays, client, opts.onProgress);
+      trMap[p.cal] = 1;
+      await rt.store.setMeta(trKey, trMap);
       result.applied += n;
     }
     if (labelsDirty) saveKeyring(rt.cfg.keyring);
@@ -689,6 +698,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
     if (Date.now() - tHeads > 500) dlog('step', `heads+acks ms=${Date.now() - tHeads}`);
+    let gapAny = false;
     for (const cal of calPull) {
       const tCal = Date.now();
       const appBefore = result.applied;
@@ -697,6 +707,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       let ingTotal = 0;
       let probe = '';
       let probeBad = false;
+      let probeOk = 0;
+      let probeTot = 0;
       let newest = 0;
       let fresh = 0;
       let meta: Partial<CalHealth> = {};
@@ -737,7 +749,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             const row = localByD.get(addressFor(st.type, st.id, st.iso));
             if (!row) continue;
             const rev = rowRev(row);
-            const bodyKeep = row.deleted ? null : { ...(row.body ?? rt.repo.read(row) ?? {}), rev };
+            const liveBody = row.deleted ? null : (row.body ?? rt.repo.read(row));
+            // never re-sign a locked row as {rev}: that would erase the original content
+            if (!row.deleted && !liveBody) { if (!full) { probeBad = true; dlog('walk', `locked-stale skip cal=${short(cal)} d=${short(row.d)}`); } continue; }
+            const bodyKeep = row.deleted ? null : { ...(liveBody ?? {}), rev };
             const kk = rt.repo.keyFor(row.cal, row.epoch);
             const draft = buildItemDraft({
               type: row.type, id: row.id, iso: row.iso, cal: row.cal, epoch: row.epoch, createdAt: Math.floor(nowMs() / 1000),
@@ -774,17 +789,12 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             const ing = await rt.repo.ingestEvents(evs);
             result.applied += ing;
             ingTotal += ing;
-            if (pages === 1 && evs.length > 0) {
+            if (pages <= 2 && evs.length > 0 && probeTot < 50) {
               const fn = rt.repo.decryptFor(cal, 0) ?? rt.repo.decryptFor(cal);
-              let okProbe = 0;
-              for (const ev of evs.slice(0, 25)) {
-                try { if (parseItemEvent(ev, fn ? { decrypt: fn } : {})) okProbe += 1; } catch { /* ignore */ }
-              }
-              probe = `${okProbe}/${Math.min(25, evs.length)}`;
-              if (okProbe < Math.ceil(0.5 * Math.min(25, evs.length))) {
-                probeBad = true;
-                dlog('walk', `key-gap cal=${short(cal)} probe=${probe} (keeping backfill+snapshot)`);
-              }
+              const take = evs.slice(0, 25);
+              let ok = 0;
+              if (fn) for (const ev of take) { try { if (parseItemEvent(ev, { decrypt: fn })) ok += 1; } catch { /* ignore */ } }
+              probeOk += ok; probeTot += take.length;
             }
             const oldest = Math.min(...evs.map((e) => e.created_at));
             if (oldest <= 1) break;
@@ -795,13 +805,21 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           }
           const rowsNow = await rt.store.list(undefined, cal);
           meta = { local: rowsNow.length, snap: 0, missing: 0, stale: 0 };
+          if (probeTot > 0) {
+            probe = `${probeOk}/${probeTot}`;
+            if (probeOk < Math.ceil(probeTot * 0.5)) {
+              probeBad = true; gapAny = true;
+              dlog('walk', `key-gap cal=${short(cal)} probe=${probe} (backfill+snapshot keep)`);
+            }
+          }
           if (full) dlog('step', `walk cal=${short(cal)} pages=${pages} rows=${rowsNow.length} events=${known.size} ing=${ingTotal} probe=${probe}`);
         }
         if (client) {
           const tP = Date.now();
           const pubRes = probeBad ? null : await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
           await publishManifestIfChanged(sctx, pub, cal, manifestClients);
-          await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
+          if (probeBad) dlog('publish', `skip ack cal=${short(cal)} key-gap probe=${probe}`);
+          else await publishAck(sctx, pub, cal, client, relays, pubRes ? { hash: pubRes.hash, count: pubRes.count } : undefined);
           if (Date.now() - tP > 500) dlog('step', `publish cal=${short(cal)} ms=${Date.now() - tP} snapSent=${pubRes?.sent ?? -1}`);
           meta.peer = acksByCal ? (acksByCal[cal] ?? []) : health[cal]?.peer;
         }
@@ -817,6 +835,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     }
     await rt.store.setMeta(healthKey(pub), health);
     await rt.store.setMeta(backfillKey(pub), left);
+    if (healPending) {
+      const bad = gapAny || Object.values(health).some((h) => h.error);
+      if (!bad) await rt.store.setMeta(healPending, 1);
+      else dlog('walk', 'heal pending (gap/err) — retry next round');
+    }
   }
 
   // cursor = newest event we actually saw (wall clock could jump past backdated publishes)

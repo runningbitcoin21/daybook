@@ -119,7 +119,11 @@ export function parseKeyringList(raw: string): CalendarKeyring {
       const p = item as Partial<SharePayload>;
       if (p.v !== 5 || typeof p.cal !== 'string' || typeof p.epoch !== 'number' || typeof p.key !== 'string') continue;
       try { calendarKeyBytes(p.key); } catch { continue; }
-      kr.add({ v: 5, cal: p.cal, epoch: p.epoch, key: p.key, role: p.role === 'read' ? 'read' : 'write' });
+      kr.add({
+        v: 5, cal: p.cal, epoch: p.epoch, key: p.key, role: p.role === 'read' ? 'read' : 'write',
+        ...(Array.isArray(p.alts) ? { alts: p.alts } : {}),
+        ...(p.name ? { name: p.name } : {}), ...(p.color ? { color: p.color } : {}),
+      });
     }
   } catch { /* corrupt -> empty */ }
   return kr;
@@ -189,7 +193,11 @@ export function loadKeyring(): CalendarKeyring {
       const p = item as Partial<SharePayload>;
       if (p.v !== 5 || typeof p.cal !== 'string' || typeof p.epoch !== 'number' || typeof p.key !== 'string') continue;
       try { calendarKeyBytes(p.key); } catch { continue; }
-      kr.add({ v: 5, cal: p.cal, epoch: p.epoch, key: p.key, role: p.role === 'read' ? 'read' : 'write' });
+      kr.add({
+        v: 5, cal: p.cal, epoch: p.epoch, key: p.key, role: p.role === 'read' ? 'read' : 'write',
+        ...(Array.isArray(p.alts) ? { alts: p.alts } : {}),
+        ...(p.name ? { name: p.name } : {}), ...(p.color ? { color: p.color } : {}),
+      });
     }
   } catch { /* corrupt -> empty */ }
   return kr;
@@ -259,6 +267,24 @@ export async function bootstrapV5(identity: Identity, opts: { force?: boolean } 
 }
 
 /** Drop the in-memory signer/keyring (lock / logout). Flag stays for next login. */
+
+async function remoteMasterKey(signer: NostrSigner, pub: string): Promise<{ key: string; epoch: number }> {
+  // portable account master for Amber/Bunker: random key, NIP-44 self-sealed in localStorage + backup
+  const k = `daybook5:master:${pub}`;
+  try {
+    const raw = localStorage.getItem(k);
+    if (raw) {
+      const box = JSON.parse(raw) as { ct?: string };
+      if (box.ct) return { key: (await signer.nip44Decrypt(pub, box.ct)).trim(), epoch: 0 };
+    }
+  } catch { /* regenerate below if unreadable */ }
+  const fresh = bytesToB64url(crypto.getRandomValues(new Uint8Array(32)));
+  try {
+    const ct = await signer.nip44Encrypt(pub, fresh);
+    localStorage.setItem(k, JSON.stringify({ enc: 'nip44', ct }));
+  } catch { /* signer offline: no master this session */ }
+  return { key: fresh, epoch: 0 };
+}
 /** Remote signer login (Amber NIP-55 / Bunker NIP-46 / NIP-07): uses the signer's pubkey,
  *  NIP-44-self keyring safe, no passphrase. Items are signed by the remote signer;
  *  snapshots/aks use the local per-calendar agent key (1 remote sign per edit). */
@@ -272,11 +298,11 @@ export async function bootstrapV5Remote(signer: NostrSigner, kind: SignerKind): 
   const relays = getRelays();
   const npub = nip19.npubEncode(pubkey);
   dlog('login', `remote kind=${kind} pub=${short(pubkey)} keys=${keyring.all().length} relays=${relays.length}`);
-  const masterKey = { key: '', epoch: 0 };
+  const masterKey = await remoteMasterKey(signer, pubkey);
   const enabled = isV5Enabled();
   if (enabled) {
     setV5Enabled(true);
-    configureV5({ signer, keyring, masterKey: null, relays });
+    configureV5({ signer, keyring, masterKey, relays });
     try { localStorage.setItem(NPUB_KEY, npub); } catch { /* ignore */ }
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('daybook5:ready'));
   }

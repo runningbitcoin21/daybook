@@ -159,6 +159,14 @@ async function habitLogRows(h: ReturnType<typeof getHandle>): Promise<Row[]> {
   }));
 }
 
+/** Encrypted rows we currently cannot decrypt (partial state): blocks publish/backup. */
+export async function v5LockedCount(): Promise<number> {
+  if (!isV5Active()) return 0;
+  const h = getHandle();
+  const rows = await h.store.list();
+  return rows.filter((r) => !r.deleted && r.encrypted && !r.body).length;
+}
+
 export async function allRows(kind?: Kind): Promise<Row[]> {
   if (!isV5Active()) return v4.allRows(kind);
   const h = getHandle();

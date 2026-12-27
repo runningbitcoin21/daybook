@@ -31,6 +31,7 @@ export interface OutboxRow {
   acked: Record<string, true>;
   attempts: Record<string, number>;
   nextAt: Record<string, number>;
+  dead?: boolean;
 }
 
 export interface MetaRow {
@@ -177,7 +178,7 @@ export class DexieOutbox {
     const stale = old.filter((o) => o.event.created_at < event.created_at).map((o) => o.eventId);
     if (stale.length > 0) await this.db.outbox.bulkDelete(stale);
     await this.db.outbox.put({
-      eventId: event.id, address, event, relays: [...new Set(relays)], acked: {}, attempts: {}, nextAt: {},
+      eventId: event.id, address, event, relays: [...new Set(relays)], acked: {}, attempts: {}, nextAt: {}, dead: false,
     });
   }
 
@@ -244,8 +245,11 @@ export class DexieOutbox {
     const cutoff = Math.floor((opts.nowMs ?? Date.now()) / 1000) - (opts.maxAgeSec ?? 86_400);
     const maxAttempts = opts.maxAttempts ?? 8;
     for (const row of rows) {
-      // Dead-letter: too old or every relay failed repeatedly -> drop (219 stale retries were delaying every round).
-      if (row.event.created_at < cutoff || row.relays.every((r) => (row.attempts[r] ?? 0) >= maxAttempts)) { del.push(row.eventId); continue; }
+      if (row.dead) continue;
+      // dead-letter: keep the event (never drop unsent local changes), just stop retrying it
+      if (row.event.created_at < cutoff || row.relays.every((r) => (row.attempts[r] ?? 0) >= maxAttempts)) {
+        row.dead = true; put.push(row); continue;
+      }
       let changed = false;
       for (const r of row.relays) {
         if (!active.has(r) && !row.acked[r]) { row.acked[r] = true; changed = true; }
@@ -258,10 +262,18 @@ export class DexieOutbox {
     if (put.length > 0) await this.db.outbox.bulkPut(put);
   }
 
+  async reviveDead(): Promise<number> {
+    const rows = (await this.db.outbox.toArray()).filter((r) => r.dead);
+    for (const r of rows) { r.dead = false; r.attempts = {}; r.nextAt = {}; }
+    if (rows.length > 0) await this.db.outbox.bulkPut(rows);
+    return rows.length;
+  }
+
+
   async due(relay: string, now = Date.now()): Promise<NostrEvent[]> {
     const rows = await this.db.outbox.toArray();
     return rows
-      .filter((r) => r.relays.includes(relay) && !r.acked[relay] && (r.nextAt[relay] ?? 0) <= now)
+      .filter((r) => !r.dead && r.relays.includes(relay) && !r.acked[relay] && (r.nextAt[relay] ?? 0) <= now)
       .map((r) => r.event);
   }
 

@@ -142,6 +142,7 @@ export function parseSnapshot(ctx: Ctx, cal: string, events: NostrEvent[]): Snap
       if (fnv(json) !== body.chunks[i]) { ok = false; break; }
       for (const it of plain as unknown as Entry[]) if (Array.isArray(it) && typeof it[0] === 'string') entries.push([it[0], Number(it[1]) || 0]);
     }
+    if (ok && typeof body.count === 'number' && body.count !== entries.length) ok = false;
     if (ok) return { header: body, entries };
   }
   return null;
@@ -198,10 +199,12 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   const cntKey = `v6:snapCount:${pub}`;
   const counts = (await ctx.store.getMeta<Record<string, number>>(cntKey)) ?? {};
   const prevCount = counts[cal] ?? 0;
-  if (prevCount >= 50 && entries.length < prevCount * 0.5) {
-    dlog('publish', `skip shrink cal=${cal.slice(0, 8)} ${prevCount}->${entries.length} locked=${rows.some((r) => !r.deleted && !r.body)}`);
+  const locked = rows.some((r) => !r.deleted && !r.body);
+  if (locked || (prevCount >= 20 && entries.length < prevCount * 0.8)) {
+    dlog('publish', `skip partial cal=${cal.slice(0, 8)} ${prevCount}->${entries.length} locked=${locked}`);
     return null;
   }
+
   const tsKey = `v6:snapTs:${pub}`;
   const prevTsMap = (await ctx.store.getMeta<Record<string, number>>(tsKey)) ?? {};
   const tsNow = Math.max(Math.floor(ctx.now() / 1000), (prevTsMap[cal] ?? 0) + 1);
@@ -210,8 +213,9 @@ export async function publishSnapshotIfChanged(ctx: Ctx, pub: string, cal: strin
   let sent = 0;
   // publish header+chunks in parallel (one 600 ms relay window instead of N sequential)
   const pubs = await Promise.all(built.events.map((ev) => client.publishFast(ev, relays).catch(() => [])));
-  for (const reps of pubs) if (reps.some((r) => r.ok)) sent += 1;
-  if (sent > 0) {
+  let allOk = true;
+  for (const reps of pubs) { if (reps.some((r) => r.ok)) sent += 1; else allOk = false; }
+  if (sent > 0 && allOk) {
     prev[cal] = hash;
     await ctx.store.setMeta(key, prev);
     counts[cal] = entries.length;
