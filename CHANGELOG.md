@@ -1,3 +1,7 @@
+## v0.11.7 — Restore fixed
+- Open 1059 self-wraps alongside plain envelopes; one-time full wrap scan (`wrapsBackfilled`) ignores stale `wrapSince`.
+- Backfill/heal skip snapshot -> full #c walk; self-wrap restore sets backfill; one-time `healWalk3`; no more 27-item snapshot overwrite.
+
 ## v0.11.6 — Revoke notice, manifest cleanup, calm IDB & server hygiene
 - Revoked-access notice in calendar list (locked higher-epoch manifest → amber note; clears with new key).
 - Manifest: `members` removed, epoch-first selection, stale-epoch revoked rows dropped.

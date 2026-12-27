@@ -1,5 +1,9 @@
 # What's new
 
+## v0.11.7 — Restore fixed: all keys back from giftwraps, full history walk
+- **Giftwrap restore**: unseen 1059 self-wraps are opened even when a plain 30310 envelope exists, plus a one-time full wrap scan (stale `wrapSince` no longer hides old keys). Recovers every calendar after a fresh profile/origin reset.
+- **No partial snapshots**: backfill/heal always walks `#c` history instead of trusting a partial snapshot; restored self-wraps auto-enqueue backfill; one-time heal walk rebuilds old snapshots to full counts.
+
 ## v0.11.6 — Revoke notice, manifest cleanup, calm IDB & server hygiene
 - **Revoked notice**: a calendar whose manifest advertises a higher epoch we can't decrypt shows amber “Zugriff entzogen · neuen Code anfragen” (clears with a new key/invite).
 - **Manifest** drops the unused `members` field (stamp = epoch:keyhash:alts); epoch tag beats timestamp when selecting manifests; stale-epoch rows of revoked members are dropped.
