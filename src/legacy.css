@@ -318,10 +318,10 @@
 .note-focus > * { max-width: var(--note-focus-w, 760px); margin-left: auto; margin-right: auto; width: 100%; }
 .note-focus .rn-input { min-height: calc(100dvh - 240px); font-size: 18.5px; line-height: 1.7; }
 .note-focus .rn-input p { margin: 0.55em 0; }
-.note-focus input[aria-label="Titel"] { font-size: 28px; line-height: 1.25; font-weight: 600; }
+.note-focus .note-title { font-size: 28px; line-height: 1.25; font-weight: 600; }
 @media (max-width: 767px) {
   .note-focus .rn-input { font-size: 16.5px; }
-  .note-focus input[aria-label="Titel"] { font-size: 22px; }
+  .note-focus .note-title { font-size: 22px; }
 }
 
 /* Fokus v1.1: chrome auto-hide, paragraph-dimming, warmer paper, Fertig button */
@@ -336,3 +336,9 @@
 @media (max-width: 767px) {
   .note-focus .rn-input { font-size: 17px; }
 }
+
+/* Fokus alignment: Titel + Body exact same left edge, always left-aligned column */
+.note-focus { text-align: left; }
+.note-focus .note-title { display: block; padding-left: 0 !important; padding-right: 0 !important; text-align: left; }
+.note-focus .note-editor { text-align: left; }
+.note-focus .rn-input { padding-left: 0; padding-right: 0; text-align: left; }

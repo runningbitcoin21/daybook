@@ -1,5 +1,9 @@
 # What's new
 
+## v0.11.11 — Focus alignment
+- Title + body now share the exact same left edge (title was inline-block/left, body column centered); EN/i18n-safe `.note-title`.
+- E2E asserts title.x == editor.x and text-align:start; 14 E2E green.
+
 ## v0.11.10 — Focus v1.1 (quiet writing)
 - Auto-hide chrome: top bar/title/tags fade after 1.5 s typing (pointer/touch/key shows); always-visible **Fertig** pill bottom-right.
 - Paragraph focus (iA): active block 100 %, others 55 %; format bar only on text selection.

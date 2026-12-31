@@ -30,6 +30,10 @@ test('notes: focus view opens fullscreen column with larger type, width toggle, 
   await expect(overlay).toBeVisible();
   const fs = await editor.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   expect(fs).toBeGreaterThanOrEqual(18);
+  const title = page.getByRole('textbox', { name: /Title|Titel/ });
+  const [tb, eb] = await Promise.all([title.boundingBox(), editor.boundingBox()]);
+  expect(tb && eb ? Math.abs(tb.x - eb.x) : 999).toBeLessThan(3);
+  expect(await editor.evaluate((el) => getComputedStyle(el).textAlign)).toMatch(/^(left|start)$/);
   const w1 = await overlay.evaluate((el) => getComputedStyle(el).getPropertyValue('--note-focus-w').trim());
   await page.getByRole('button', { name: /Fokus-Breite|Focus width/ }).click();
   const w2 = await overlay.evaluate((el) => getComputedStyle(el).getPropertyValue('--note-focus-w').trim());

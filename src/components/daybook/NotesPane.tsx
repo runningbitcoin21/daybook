@@ -2048,7 +2048,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Titel"
             aria-label="Titel"
-            className="border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:ring-0"
+            className="note-title border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus-visible:ring-0"
           />
           <TagPicker value={tags} onChange={handleTags} options={allTags} ariaLabel="Tags" />
           {checkAllRow}
