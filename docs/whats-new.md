@@ -1,5 +1,13 @@
 # What's new
 
+## v0.11.9 — Notes Focus view, LWW tombstones, Next-PWA manifest fix
+- **Notes Focus view**: ⛶ (always visible) / `⌘/Ctrl+Shift+F`; fullscreen 760 px column (S 640/M 760/L 900), 18.5 px/1.7 body, typewriter scroll (~38 %), Esc exits; on mobile 16.5 px.
+- **Tombstones authoritative**: no auto-resurrect of peer deletions (old 0.11.8 once-per-cal + calendar path removed); manual repair via `daybook5:restoreTombstones=1`; old test tasks stay deleted.
+- **Re-encrypt guard**: compare row epoch with current primary (max 200/round) — no more `stale 189` / 10-s loop.
+- **Beacon transport**: `/sync/v4/client-alert` public endpoint + watch script `BEACON_ALERTS`; Daily/Weekly report key-gap/skip-partial/locked-stale/idb/revoked.
+- **Next PWA fix**: `/next/manifest.webmanifest` + N icons copied into next build → installed Next app opens `/next/` (not `/`).
+- Tests: 277 unit, E2E 14 (incl. note-focus).
+
 ## v0.11.8 — Sync hardening (key ladder, snapshot guards, owner ACL, perf)
 - **Decrypt ladder**: cal epoch key + alts + deterministic account master; keyring round-trips alts/name/color; Amber/Bunker get a portable NIP-44-sealed master; `cal=''` writes without master refuse plaintext.
 - **Lost keys**: one-time 1059 rescan (ignores `seen`, 400 cap, retries on incomplete), pending invites (epoch<=current), backup-key recovery once per account.
