@@ -258,6 +258,21 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // Guarded by a shared-secret query key (the browser holds the same key),
     // because the public route reaches this endpoint without basic auth.
     const requestUrl = new URL(req.url ?? '/', 'http://localhost');
+    // Phone/APK alert beacons (no cookie on Capacitor origin): public, tiny, append-only JSONL.
+    if (req.method === 'POST' && requestUrl.pathname === '/client-alert') {
+      const chunks = []; let size = 0;
+      try {
+        for await (const chunk of req) { size += chunk.length; if (size > 2048) break; chunks.push(chunk); }
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const line = { ts: new Date().toISOString(), step: String(parsed.step ?? 'alert').slice(0, 64), msg: String(parsed.msg ?? '').slice(0, 240), cal: String(parsed.cal ?? '').slice(0, 40), build: String(parsed.build ?? '').slice(0, 24), ver: String(parsed.ver ?? '').slice(0, 32) };
+        await appendFile(process.env.DAYBOOK_ALERT_LOG || '/opt/data/logs/daybook-client-alerts.jsonl', `${JSON.stringify(line)}\n`);
+      } catch { /* best effort */ }
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
+      return res.end();
+    }
+    if (req.method === 'OPTIONS' && requestUrl.pathname === '/client-alert') {
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' }); return res.end();
+    }
     if (req.method === 'POST' && requestUrl.pathname === '/debug-log') {
       // Session is the gate. The shared key, when configured, is a second factor.
       if (!sessionOk(req)) {

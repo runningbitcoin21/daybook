@@ -31,10 +31,13 @@ export function dlog(scope: string, msg: string): void {
       if (!last[tag] || now - last[tag] > 300_000) {
         last[tag] = now;
         localStorage.setItem(bk, JSON.stringify(last));
-        void fetch('/debug-log', {
-          method: 'POST', credentials: 'include', keepalive: true,
+        const endpoint = typeof location !== 'undefined' && location.protocol.startsWith('http')
+          ? `${location.origin}/client-alert`
+          : 'https://daybook.srv1804058.hstgr.cloud/client-alert';
+        void fetch(endpoint, {
+          method: 'POST', keepalive: true,
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ step: `alert:${scope}`, account: 'client', msg, build: (window as unknown as { __daybookVersion?: string }).__daybookVersion ?? '' }),
+          body: JSON.stringify({ step: `alert:${scope}`, msg, build: (window as unknown as { __daybookVersion?: string }).__daybookVersion ?? '' }),
         }).catch(() => undefined);
       }
     } catch { /* diagnostics must never break sync */ }
