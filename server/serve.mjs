@@ -259,7 +259,8 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     // because the public route reaches this endpoint without basic auth.
     const requestUrl = new URL(req.url ?? '/', 'http://localhost');
     // Phone/APK alert beacons (no cookie on Capacitor origin): public, tiny, append-only JSONL.
-    if (req.method === 'POST' && requestUrl.pathname === '/client-alert') {
+    const alertPath = requestUrl.pathname === '/client-alert' || requestUrl.pathname === '/sync/v4/client-alert';
+    if (req.method === 'POST' && alertPath) {
       const chunks = []; let size = 0;
       try {
         for await (const chunk of req) { size += chunk.length; if (size > 2048) break; chunks.push(chunk); }
@@ -270,7 +271,7 @@ export function createApp({ user, pass, secret, dist = DIST }) {
       res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
       return res.end();
     }
-    if (req.method === 'OPTIONS' && requestUrl.pathname === '/client-alert') {
+    if (req.method === 'OPTIONS' && alertPath) {
       res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' }); return res.end();
     }
     if (req.method === 'POST' && requestUrl.pathname === '/debug-log') {

@@ -31,9 +31,12 @@ export function dlog(scope: string, msg: string): void {
       if (!last[tag] || now - last[tag] > 300_000) {
         last[tag] = now;
         localStorage.setItem(bk, JSON.stringify(last));
-        const endpoint = typeof location !== 'undefined' && location.protocol.startsWith('http')
-          ? `${location.origin}/client-alert`
-          : 'https://daybook.srv1804058.hstgr.cloud/client-alert';
+        // The beacon must ride the /sync/v4/ prefix: the public sidecar proxies only /sync/ + /debug-log
+        // (a bare /client-alert is 405 at nginx, and Capacitor's origin is https://localhost).
+        const alertPath = '/sync/v4/client-alert';
+        const endpoint = typeof location !== 'undefined' && location.protocol.startsWith('http') && location.hostname.includes('.')
+          ? `${location.origin}${alertPath}`
+          : `https://daybook.srv1804058.hstgr.cloud${alertPath}`;
         void fetch(endpoint, {
           method: 'POST', keepalive: true,
           headers: { 'Content-Type': 'application/json' },

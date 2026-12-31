@@ -1,7 +1,7 @@
 // Server tests for the session login: real HTTP against createApp() on an
 // ephemeral port, with a hermetic tmp dist/ (no dependency on a build).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp, signSession, verifySession } from './serve.mjs';
@@ -184,5 +184,33 @@ describe('login flow over real HTTP', () => {
     const after = await fetch(base, { headers: { cookie: 'daybook_session=', accept: 'text/html' } });
     expect(after.status).toBe(200);
     expect(isLoginPage(await after.text())).toBe(true);
+  });
+});
+
+// The phone beacons ride the /sync/v4/ prefix: the public sidecar proxies only /sync/ + /debug-log,
+// a bare /client-alert is 405 at nginx (and Capacitor's https://localhost origin never reaches us).
+describe('client alert beacon', () => {
+  it('accepts POST /sync/v4/client-alert without a cookie and appends one line', async () => {
+    const logFile = join(tmpDist, 'alerts-probe.jsonl');
+    process.env.DAYBOOK_ALERT_LOG = logFile;
+    const res = await fetch(`${base}/sync/v4/client-alert`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ step: 'alert:sync', msg: 'key-gap cal=abc', cal: 'abc', build: 'b1' }),
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    const lines = (await readFile(logFile, 'utf8')).trim().split('\n');
+    expect(lines).toHaveLength(1);
+    const parsed = JSON.parse(lines[0]);
+    expect(parsed.step).toBe('alert:sync');
+    expect(parsed.msg).toBe('key-gap cal=abc');
+    delete process.env.DAYBOOK_ALERT_LOG;
+  });
+
+  it('answers the CORS preflight on the same path', async () => {
+    const res = await fetch(`${base}/sync/v4/client-alert`, { method: 'OPTIONS' });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-headers')).toContain('Content-Type');
   });
 });
