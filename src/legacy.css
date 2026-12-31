@@ -313,3 +313,13 @@
 .rn-strike { text-decoration: line-through; }
 .rn-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; background: rgba(255,255,255,.07); padding: .1em .3em; border-radius: 4px; }
 .rn-link { color: var(--accent, #5fd08a); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Notiz-Fokus-Ansicht: zentrale Spalte, mehr Luft, größere Typo (iPad/Desktop) */
+.note-focus > * { max-width: var(--note-focus-w, 760px); margin-left: auto; margin-right: auto; width: 100%; }
+.note-focus .rn-input { min-height: calc(100dvh - 240px); font-size: 18.5px; line-height: 1.7; }
+.note-focus .rn-input p { margin: 0.55em 0; }
+.note-focus input[aria-label="Titel"] { font-size: 28px; line-height: 1.25; font-weight: 600; }
+@media (max-width: 767px) {
+  .note-focus .rn-input { font-size: 16.5px; }
+  .note-focus input[aria-label="Titel"] { font-size: 22px; }
+}

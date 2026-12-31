@@ -1,7 +1,7 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Archive, ArrowDownToLine, Bold, Bookmark, CalendarDays, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Download, Eye, EyeOff, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, MoreHorizontal, MoreVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Undo2, Upload, Users, X } from 'lucide-react';
+import { Archive, ArrowDownToLine, Bold, Bookmark, CalendarDays, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Columns2, Download, Eye, EyeOff, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, Maximize2, Minimize2, MoreHorizontal, MoreVertical, MoveVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Undo2, Upload, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -1329,6 +1329,52 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [linkUrl, setLinkUrl] = useState('');
   const richApi = useRef<RichApi | null>(null);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
+  // Fokus-Ansicht (iPad/Desktop): fullscreen column, S/M/L width, optional typewriter scroll.
+  const [focus, setFocus] = useState(false);
+  const [focusWidth, setFocusWidth] = useState<'s' | 'm' | 'l'>(() => {
+    try { const v = localStorage.getItem('daybook4:notesFocusWidth'); return v === 's' || v === 'l' ? v : 'm'; } catch { return 'm'; }
+  });
+  const [typewriter, setTypewriter] = useState(() => { try { return localStorage.getItem('daybook4:notesFocusTw') !== '0'; } catch { return true; } });
+  const focusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    try { localStorage.setItem('daybook4:notesFocusWidth', focusWidth); } catch { /* ignore */ }
+  }, [focusWidth]);
+  useEffect(() => {
+    try { localStorage.setItem('daybook4:notesFocusTw', typewriter ? '1' : '0'); } catch { /* ignore */ }
+  }, [typewriter]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFocus((v) => !v);
+      } else if (e.key === 'Escape' && focus) {
+        e.stopPropagation();
+        setFocus(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [focus]);
+  useEffect(() => {
+    if (!focus || !typewriter) return;
+    let raf = 0;
+    const onSel = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const el = focusRef.current;
+        const sel = window.getSelection();
+        if (!el || !sel || sel.rangeCount === 0) return;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        if (!rect || (rect.height === 0 && rect.width === 0)) return;
+        const box = el.getBoundingClientRect();
+        const target = box.top + box.height * 0.38;
+        const dy = rect.top - target;
+        if (Math.abs(dy) > 120) el.scrollTop += dy;
+      });
+    };
+    document.addEventListener('selectionchange', onSel);
+    return () => { document.removeEventListener('selectionchange', onSel); cancelAnimationFrame(raf); };
+  }, [focus, typewriter]);
   const [html, setHtml] = useState('');
   /** Checklisten-Ansicht: Liste / Nur offen / Erledigt unten (Cookiedo). */
   const [checkView, setCheckViewState] = useState<CheckView>(loadCheckView);
@@ -1774,7 +1820,15 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   }
 
   return (
-    <section className="space-y-3 rounded-2xl border border-border/70 bg-card p-3 sm:p-5" aria-label="Notiz">
+    <section
+      ref={focusRef}
+      data-testid={focus ? 'note-focus' : undefined}
+      style={focus ? ({ ['--note-focus-w' as string]: focusWidth === 's' ? '640px' : focusWidth === 'l' ? '900px' : '760px' }) : undefined}
+      className={focus
+        ? 'note-focus fixed inset-0 z-[60] min-h-0 space-y-3 overflow-y-auto rounded-none border-0 bg-background p-4 pb-[35vh] sm:px-8 sm:pt-6'
+        : 'space-y-3 rounded-2xl border border-border/70 bg-card p-3 sm:p-5'}
+      aria-label="Notiz"
+    >
       <div className="flex min-w-0 items-center gap-1">
         <Button
           variant="ghost"
@@ -1879,6 +1933,28 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             title="Als Text teilen"
           >
             <Share2 className="size-4" aria-hidden="true" />
+          </Button>
+          {focus && (
+            <>
+              <Button variant="ghost" size="icon" className="size-9" onClick={() => setFocusWidth((w) => (w === 's' ? 'm' : w === 'm' ? 'l' : 's'))} aria-label={'Fokus-Breite ' + focusWidth.toUpperCase()} title="Breite S/M/L">
+                <Columns2 className="size-4" aria-hidden="true" />
+                <span className="sr-only">{focusWidth.toUpperCase()}</span>
+              </Button>
+              <Button variant="ghost" size="icon" className={'size-9 ' + (typewriter ? 'text-primary' : '')} onClick={() => setTypewriter((v) => !v)} aria-label="Typewriter-Scroll" aria-pressed={typewriter} title="Typewriter-Scroll">
+                <MoveVertical className="size-4" aria-hidden="true" />
+              </Button>
+            </>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="hidden size-9 md:inline-flex"
+            onClick={() => setFocus((v) => !v)}
+            aria-label={focus ? 'Fokus verlassen' : 'Fokus-Ansicht'}
+            aria-pressed={focus}
+            title={focus ? 'Fokus verlassen (Esc)' : 'Fokus-Ansicht (⌘⇧F)'}
+          >
+            {focus ? <Minimize2 className="size-4" aria-hidden="true" /> : <Maximize2 className="size-4" aria-hidden="true" />}
           </Button>
           <Button
             variant="ghost"
