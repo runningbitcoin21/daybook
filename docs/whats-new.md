@@ -1,5 +1,11 @@
 # What's new
 
+## v0.11.10 — Focus v1.1 (quiet writing)
+- Auto-hide chrome: top bar/title/tags fade after 1.5 s typing (pointer/touch/key shows); always-visible **Fertig** pill bottom-right.
+- Paragraph focus (iA): active block 100 %, others 55 %; format bar only on text selection.
+- Typewriter: 42 % caret line, 80 px deadzone, only while typing; paper 19 px/1.72, warmer dark board (#0f1012 / #e6e3da).
+- Next PWA manifest/icon fix from v0.11.9 keeps `/next/` start_url.
+
 ## v0.11.9 — Notes Focus view, LWW tombstones, Next-PWA manifest fix
 - **Notes Focus view**: ⛶ (always visible) / `⌘/Ctrl+Shift+F`; fullscreen 760 px column (S 640/M 760/L 900), 18.5 px/1.7 body, typewriter scroll (~38 %), Esc exits; on mobile 16.5 px.
 - **Tombstones authoritative**: no auto-resurrect of peer deletions (old 0.11.8 once-per-cal + calendar path removed); manual repair via `daybook5:restoreTombstones=1`; old test tasks stay deleted.

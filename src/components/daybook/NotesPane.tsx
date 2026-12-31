@@ -1335,7 +1335,48 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
     try { const v = localStorage.getItem('daybook4:notesFocusWidth'); return v === 's' || v === 'l' ? v : 'm'; } catch { return 'm'; }
   });
   const [typewriter, setTypewriter] = useState(() => { try { return localStorage.getItem('daybook4:notesFocusTw') !== '0'; } catch { return true; } });
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const [hasSel, setHasSel] = useState(false);
   const focusRef = useRef<HTMLElement | null>(null);
+  const lastKeyRef = useRef(0);
+  const hideTimer = useRef<number | null>(null);
+  const armHide = () => {
+    setChromeHidden(false);
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    if (focus) hideTimer.current = window.setTimeout(() => setChromeHidden(true), 1500);
+  };
+  useEffect(() => {
+    if (!focus) {
+      const t = window.setTimeout(() => setChromeHidden(false), 0);
+      return () => window.clearTimeout(t);
+    }
+    const start = window.setTimeout(() => armHide(), 0);
+    return () => { window.clearTimeout(start); if (hideTimer.current) window.clearTimeout(hideTimer.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, body]);
+  useEffect(() => {
+    if (!focus) {
+      const t = window.setTimeout(() => setHasSel(false), 0);
+      return () => window.clearTimeout(t);
+    }
+    const onSel = () => {
+      const root = document.querySelector('.note-focus .rn-input');
+      const sel = window.getSelection();
+      if (!root) { setHasSel(false); return; }
+      const inside = !!(sel && sel.rangeCount > 0 && !sel.isCollapsed && root.contains(sel.anchorNode));
+      setHasSel(inside);
+      // paragraph focus (iA): active block 100%, rest dimmed
+      const anchor = sel?.anchorNode ?? null;
+      if (anchor && root.contains(anchor)) {
+        let active: Element | null = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
+        while (active && active.parentElement !== root) active = active.parentElement;
+        for (const ch of Array.from(root.children)) ch.classList.toggle('is-active', ch === active);
+      }
+    };
+    document.addEventListener('selectionchange', onSel);
+    const first = window.setTimeout(onSel, 0);
+    return () => { window.clearTimeout(first); document.removeEventListener('selectionchange', onSel); };
+  }, [focus]);
   useEffect(() => {
     try { localStorage.setItem('daybook4:notesFocusWidth', focusWidth); } catch { /* ignore */ }
   }, [focusWidth]);
@@ -1366,10 +1407,11 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
         if (!el || !sel || sel.rangeCount === 0) return;
         const rect = sel.getRangeAt(0).getBoundingClientRect();
         if (!rect || (rect.height === 0 && rect.width === 0)) return;
+        if (Date.now() - lastKeyRef.current > 600) return; // only while typing, not on scroll/tap
         const box = el.getBoundingClientRect();
-        const target = box.top + box.height * 0.38;
+        const target = box.top + box.height * 0.42;
         const dy = rect.top - target;
-        if (Math.abs(dy) > 120) el.scrollTop += dy;
+        if (Math.abs(dy) > 80) el.scrollTop += dy;
       });
     };
     document.addEventListener('selectionchange', onSel);
@@ -1825,9 +1867,12 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
       data-testid={focus ? 'note-focus' : undefined}
       style={focus ? ({ ['--note-focus-w' as string]: focusWidth === 's' ? '640px' : focusWidth === 'l' ? '900px' : '760px' }) : undefined}
       className={focus
-        ? 'note-focus fixed inset-0 z-[60] min-h-0 space-y-3 overflow-y-auto rounded-none border-0 bg-background p-4 pb-[35vh] sm:px-8 sm:pt-6'
+        ? `note-focus fixed inset-0 z-[60] min-h-0 space-y-3 overflow-y-auto rounded-none border-0 bg-background p-4 pb-[35vh] sm:px-8 sm:pt-6 ${chromeHidden ? 'chrome-hidden' : ''}`
         : 'space-y-3 rounded-2xl border border-border/70 bg-card p-3 sm:p-5'}
       aria-label="Notiz"
+      onPointerMove={focus ? armHide : undefined}
+      onTouchStart={focus ? armHide : undefined}
+      onKeyDownCapture={() => { lastKeyRef.current = Date.now(); armHide(); }}
     >
       <div className="flex min-w-0 items-center gap-1">
         <Button
@@ -2009,7 +2054,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           {checkAllRow}
           {undoAllRow}
           <div
-            className={`relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60 ${
+            className={`note-editor relative overflow-hidden rounded-xl border border-border/60 bg-background/60 focus-within:border-primary/60 ${
               checkView === 'open' ? 'view-open' : checkView === 'bottom' ? 'view-bottom' : ''
             }`}
           >
@@ -2046,7 +2091,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               </Button>
             </div>
           )}
-          <div className="fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] md:static md:inset-auto md:z-auto" style={keyboardInset ? { bottom: keyboardInset + 8 } : undefined} role="toolbar" aria-label="Formatierung">
+          <div className={`note-format fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] transition-opacity duration-200 md:static md:inset-auto md:z-auto ${focus && !hasSel ? 'opacity-0 pointer-events-none' : ''}`} style={keyboardInset ? { bottom: keyboardInset + 8 } : undefined} role="toolbar" aria-label="Formatierung">
             {(
               [
                 { key: 'bold', label: 'Fett', icon: Bold },
@@ -2139,6 +2184,16 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             <p className="text-sm text-muted-foreground">(leer)</p>
           )}
         </>
+      )}
+      {focus && (
+        <button
+          type="button"
+          onClick={() => setFocus(false)}
+          className="note-done fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] right-4 z-[70] rounded-full border border-border/70 bg-card/95 px-4 py-2 text-sm font-medium shadow-lg backdrop-blur"
+          aria-label="Fokus beenden"
+        >
+          Fertig
+        </button>
       )}
     </section>
   );

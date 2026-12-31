@@ -323,3 +323,16 @@
   .note-focus .rn-input { font-size: 16.5px; }
   .note-focus input[aria-label="Titel"] { font-size: 22px; }
 }
+
+/* Fokus v1.1: chrome auto-hide, paragraph-dimming, warmer paper, Fertig button */
+.note-focus { background: #0f1012; color: #e6e3da; }
+.note-focus > *:not(.note-done) { transition: opacity .2s ease; }
+.note-focus.chrome-hidden > *:not(.note-editor):not(.note-done) { opacity: 0; pointer-events: none; }
+.note-focus .rn-input { font-size: 19px; line-height: 1.72; }
+.note-focus .rn-input p { margin: 0.75em 0; }
+.note-focus .rn-input > * { transition: opacity .15s ease; }
+.note-focus .rn-input > *:not(.is-active) { opacity: 0.55; }
+.note-done { width: auto !important; max-width: none !important; margin: 0 !important; }
+@media (max-width: 767px) {
+  .note-focus .rn-input { font-size: 17px; }
+}
