@@ -560,7 +560,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       if (!rt.cfg.keyring.hasAlts(p.cal)) continue;
       for (const r of await rt.store.live(undefined, p.cal)) {
         if (!r.encrypted) continue;
-        const primary = rt.cfg.keyring.keyFor(p.cal, r.epoch);
+        const prim = rt.cfg.keyring.current(p.cal);
+        const ek = rt.cfg.keyring.keyFor(p.cal, r.epoch);
+        const primary = prim ? { key: prim.key, epoch: prim.epoch } : ek ? { key: ek, epoch: r.epoch } : null;
         if (!primary) continue;
         let body = r.body;
         if (!body) {
@@ -569,8 +571,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             if (b) { body = b as Record<string, unknown>; break; }
           }
         }
-        // decoded with primary + already has body -> nothing to do
-        if (r.body && decryptBody(primary, r.content)) continue;
+        // already encrypted with the CURRENT primary key (same epoch) -> nothing to do
+        if (r.body && r.epoch === primary.epoch && decryptBody(primary.key, r.content)) continue;
+        if (reenc >= 200) break;
         if (!body) continue;
         await rt.repo.put({ type: r.type, id: r.id, iso: r.iso, cal: r.type === 'calendar' ? p.cal : r.cal, body });
         reenc += 1;
