@@ -1948,7 +1948,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
           <Button
             variant="ghost"
             size="icon"
-            className="hidden size-9 md:inline-flex"
+            className="size-9"
             onClick={() => setFocus((v) => !v)}
             aria-label={focus ? 'Fokus verlassen' : 'Fokus-Ansicht'}
             aria-pressed={focus}
