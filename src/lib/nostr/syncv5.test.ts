@@ -207,7 +207,9 @@ describe('v5 sync round (mini relay)', () => {
     expect(await st.items.get('calendar:cal:c1')).toMatchObject({ deleted: true });
     expect(await st.items.get('task:task:t1')).toMatchObject({ deleted: true });
     await st.close();
+    (globalThis as { localStorage?: Storage }).localStorage?.setItem('daybook5:restoreTombstones', '1');
     const r3 = await v5Round({ legacyRows: [], client, now: clock + 3000 });
+    (globalThis as { localStorage?: Storage }).localStorage?.removeItem('daybook5:restoreTombstones');
     expect(r3.pushed + r3.applied).toBeGreaterThanOrEqual(2);
     st = new NostrDB(dbName);
     const row = await st.items.get('calendar:cal:c1');

@@ -468,8 +468,8 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           await rt.repo.put({ type: 'calendar', id: p.cal, cal: p.cal, body: { name, color } });
           liveCals.add(p.cal);
           opts.onProgress?.(`v5: „${baseName}“ wiederhergestellt`);
-          const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
-          if (dead.length > 0 && client) {
+          const dead = rawDead(await rt.store.list(undefined, p.cal), pub);
+          if (dead.length > 0 && client && restoreTombstonesEnabled()) {
             const n = await restoreTombstoned(rt, pub, p.cal, dead.map((r) => ({ d: r.d, type: r.type, id: r.id, iso: r.iso, epoch: r.epoch, createdAt: r.createdAt, eventId: r.eventId })), relays, client, opts.onProgress);
             result.applied += n;
           }
@@ -507,13 +507,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
       const dead = (await rt.store.list(undefined, p.cal)).filter((r) => r.deleted && r.author !== pub);
       if (dead.length === 0) continue;
-      // one repair pass per cal (legacy bad tombstones); afterwards peer deletes are authoritative LWW
-      const trKey = `v6:tombRestored:${pub}`;
-      const trMap = (await rt.store.getMeta<Record<string, number>>(trKey)) ?? {};
-      if (trMap[p.cal]) continue;
+      // peer tombstones are authoritative LWW; auto-restore was resurrecting old test tasks every round
+      if (!restoreTombstonesEnabled()) continue;
       const n = await restoreTombstoned(rt, pub, p.cal, dead.map((r) => ({ d: r.d, type: r.type, id: r.id, iso: r.iso, epoch: r.epoch, createdAt: r.createdAt, eventId: r.eventId })), relays, client, opts.onProgress);
-      trMap[p.cal] = 1;
-      await rt.store.setMeta(trKey, trMap);
       result.applied += n;
     }
     if (labelsDirty) saveKeyring(rt.cfg.keyring);
@@ -920,6 +916,11 @@ export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   return roundInFlight;
 }
 
+/** Auto-resurrecting peer tombstones caused old tasks to come back; repair only when explicitly requested. */
+function rawDead<T extends { deleted: boolean; author?: string }>(rows: T[], pub: string): T[] { return rows.filter((r) => r.deleted && r.author !== pub); }
+function restoreTombstonesEnabled(): boolean {
+  try { return localStorage.getItem('daybook5:restoreTombstones') === '1'; } catch { return false; }
+}
 /** Re-sign old item versions that a peer tombstoned (relay keeps history via #d query). */
 async function restoreTombstoned(rt: Rt, pub: string, cal: string, tombstones: { d: string; type: string; id: string; iso?: string; epoch: number; createdAt: number; eventId: string }[], relays: string[], client: RelayClient, onProgress?: (m: string) => void): Promise<number> {
   if (tombstones.length === 0) return 0;
