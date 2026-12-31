@@ -1,5 +1,10 @@
 # What's new
 
+## v0.11.12 — Focus polish (dim toggle, title-safe, Aa fallback)
+- Paragraph dim default 0.7, toggle (Pilcrow) persisted in `daybook4:notesFocusDim`; no dim while title/tags focused (`no-active`).
+- `Aa` pill bottom-left toggles format bar when no selection (selection still shows it automatically).
+- Fertig pill bottom-right; alignment/760 column from 0.11.11 unchanged.
+
 ## v0.11.11 — Focus alignment
 - Title + body now share the exact same left edge (title was inline-block/left, body column centered); EN/i18n-safe `.note-title`.
 - E2E asserts title.x == editor.x and text-align:start; 14 E2E green.

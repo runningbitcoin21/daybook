@@ -1,7 +1,7 @@
 // Notizen: Liste mit Tag-Filtern und Suche, Vollbild-Editor mit
 // Bearbeiten/Lesen-Umschalter, Export/Import (Markdown/Obsidian/Standard Notes).
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Archive, ArrowDownToLine, Bold, Bookmark, CalendarDays, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Columns2, Download, Eye, EyeOff, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, Maximize2, Minimize2, MoreHorizontal, MoreVertical, MoveVertical, Pencil, Pin, PinOff, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Undo2, Upload, Users, X } from 'lucide-react';
+import { Archive, ArrowDownToLine, Bold, Bookmark, CalendarDays, Check, ChevronDown, ChevronLeft, Code, Copy, CopyPlus, Columns2, Download, Eye, EyeOff, Heading1, Heading2, IndentDecrease, IndentIncrease, Info, Italic, Link2, List, ListChecks, ListOrdered, Maximize2, Minimize2, MoreHorizontal, MoreVertical, MoveVertical, Pencil, Pin, PinOff, Pilcrow, Plus, Quote, RemoveFormatting, Search, Share2, SquareMinus, Strikethrough, Trash2, Undo2, Upload, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -1337,6 +1337,9 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
   const [typewriter, setTypewriter] = useState(() => { try { return localStorage.getItem('daybook4:notesFocusTw') !== '0'; } catch { return true; } });
   const [chromeHidden, setChromeHidden] = useState(false);
   const [hasSel, setHasSel] = useState(false);
+  const [dimOn, setDimOn] = useState(() => { try { return localStorage.getItem('daybook4:notesFocusDim') !== '0'; } catch { return true; } });
+  const [formatPeek, setFormatPeek] = useState(false);
+  useEffect(() => { try { localStorage.setItem('daybook4:notesFocusDim', dimOn ? '1' : '0'); } catch { /* ignore */ } }, [dimOn]);
   const focusRef = useRef<HTMLElement | null>(null);
   const lastKeyRef = useRef(0);
   const hideTimer = useRef<number | null>(null);
@@ -1365,12 +1368,16 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
       if (!root) { setHasSel(false); return; }
       const inside = !!(sel && sel.rangeCount > 0 && !sel.isCollapsed && root.contains(sel.anchorNode));
       setHasSel(inside);
-      // paragraph focus (iA): active block 100%, rest dimmed
+      // paragraph focus (iA): active block 100%, rest dimmed; no dimming while typing title/tags
       const anchor = sel?.anchorNode ?? null;
       if (anchor && root.contains(anchor)) {
+        root.classList.remove('no-active');
         let active: Element | null = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
         while (active && active.parentElement !== root) active = active.parentElement;
         for (const ch of Array.from(root.children)) ch.classList.toggle('is-active', ch === active);
+      } else {
+        root.classList.add('no-active');
+        for (const ch of Array.from(root.children)) ch.classList.remove('is-active');
       }
     };
     document.addEventListener('selectionchange', onSel);
@@ -1867,7 +1874,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
       data-testid={focus ? 'note-focus' : undefined}
       style={focus ? ({ ['--note-focus-w' as string]: focusWidth === 's' ? '640px' : focusWidth === 'l' ? '900px' : '760px' }) : undefined}
       className={focus
-        ? `note-focus fixed inset-0 z-[60] min-h-0 space-y-3 overflow-y-auto rounded-none border-0 bg-background p-4 pb-[35vh] sm:px-8 sm:pt-6 ${chromeHidden ? 'chrome-hidden' : ''}`
+        ? `note-focus fixed inset-0 z-[60] min-h-0 space-y-3 overflow-y-auto rounded-none border-0 bg-background p-4 pb-[35vh] sm:px-8 sm:pt-6 ${chromeHidden ? 'chrome-hidden' : ''} ${dimOn ? '' : 'dim-off'}`
         : 'space-y-3 rounded-2xl border border-border/70 bg-card p-3 sm:p-5'}
       aria-label="Notiz"
       onPointerMove={focus ? armHide : undefined}
@@ -1988,6 +1995,9 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               <Button variant="ghost" size="icon" className={'size-9 ' + (typewriter ? 'text-primary' : '')} onClick={() => setTypewriter((v) => !v)} aria-label="Typewriter-Scroll" aria-pressed={typewriter} title="Typewriter-Scroll">
                 <MoveVertical className="size-4" aria-hidden="true" />
               </Button>
+              <Button variant="ghost" size="icon" className={'size-9 ' + (dimOn ? 'text-primary' : '')} onClick={() => setDimOn((v) => !v)} aria-label="Absatz-Fokus" aria-pressed={dimOn} title="Absatz-Fokus (iA)">
+                <Pilcrow className="size-4" aria-hidden="true" />
+              </Button>
             </>
           )}
           <Button
@@ -2091,7 +2101,7 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
               </Button>
             </div>
           )}
-          <div className={`note-format fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] transition-opacity duration-200 md:static md:inset-auto md:z-auto ${focus && !hasSel ? 'opacity-0 pointer-events-none' : ''}`} style={keyboardInset ? { bottom: keyboardInset + 8 } : undefined} role="toolbar" aria-label="Formatierung">
+          <div className={`note-format fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.5rem)] z-40 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-border/70 bg-background p-1 shadow-[0_-6px_16px_rgba(0,0,0,0.28)] transition-opacity duration-200 md:static md:inset-auto md:z-auto ${focus && !hasSel && !formatPeek ? 'opacity-0 pointer-events-none' : ''}`} style={keyboardInset ? { bottom: keyboardInset + 8 } : undefined} role="toolbar" aria-label="Formatierung">
             {(
               [
                 { key: 'bold', label: 'Fett', icon: Bold },
@@ -2184,6 +2194,17 @@ function NoteEditor({ note, calendars, accountId, onClose, onUpdate, onMoveNote,
             <p className="text-sm text-muted-foreground">(leer)</p>
           )}
         </>
+      )}
+      {focus && (
+        <button
+          type="button"
+          onClick={() => setFormatPeek((v) => !v)}
+          aria-label="Formatierung anzeigen"
+          aria-pressed={formatPeek}
+          className={`note-done fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] left-4 z-[70] rounded-full border px-3 py-2 text-sm font-medium shadow-lg backdrop-blur ${formatPeek || hasSel ? 'border-primary/60 bg-primary/15 text-primary' : 'border-border/70 bg-card/95'}`}
+        >
+          Aa
+        </button>
       )}
       {focus && (
         <button
