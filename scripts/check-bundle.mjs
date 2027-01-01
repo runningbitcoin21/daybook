@@ -9,7 +9,7 @@ function budget(dirRel, label) {
   const htmlPath = join(root, dirRel, 'index.html');
   if (!existsSync(htmlPath)) { if (label === 'next') { console.log('next: no build yet (skipped)'); return true; } console.error(`${label}: index.html missing`); return false; }
   const html = readFileSync(htmlPath, 'utf8');
-  const initial = new Set([...html.matchAll(/href="\/assets\/([^"]+\.js)"/g)].map((m) => m[1]));
+  const initial = new Set([...html.matchAll(/href="[^"]*\/assets\/([^"]+\.js)"/g)].map((m) => m[1]));
   const assetsDir = dirRel === 'dist/next' ? dir : join(root, 'dist/assets');
   for (const f of readdirSync(assetsDir)) if (/^index-.*\.js$/.test(f)) initial.add(f);
   const rows = [...initial].filter((f) => existsSync(join(assetsDir, f))).map((f) => {
