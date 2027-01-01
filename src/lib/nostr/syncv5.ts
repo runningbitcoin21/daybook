@@ -156,6 +156,7 @@ export async function migrateLegacyIntoV5(rt: Rt, legacy: Row[], relays: string[
 
 let roundGeneration = 0;
 let backupRecoveryTried = false;
+let lastBackupTry = 0;
 
 /** IndexedDB wedged mid-round -> fresh DB name, reload once, relay rebuilds. */
 function recoverFromDbHang(where: string): void {
@@ -415,13 +416,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 0b) once per page session: merge older calendar keys from the encrypted backups (covers keys
   //     that only an older device/backup had, e.g. before a key rotation with a new self-wrap)
   const keysLive = rt.cfg.keyring.all().length;
-  const bkTryKey = `v6:backupKeysTryAt:${pub}`;
-  const bkLastTry = (await rt.store.getMeta<number>(bkTryKey)) ?? 0;
-  // Empty keyring = always retry (throttled 60s): first login round can race manifest/Blossom.
-  const bkNeed = keysLive === 0 ? Date.now() - bkLastTry > 60_000 : (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone2:${pub}`)));
+  // Empty keyring = always retry (in-memory throttle 30s; never blocked by a stored "done").
+  const bkNeed = keysLive === 0
+    ? Date.now() - lastBackupTry > 30_000
+    : (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone2:${pub}`)));
   if (bkNeed) {
     try {
-      await rt.store.setMeta(bkTryKey, Date.now());
+      lastBackupTry = Date.now();
+      dlog('keys', `backup recovery start keys=${keysLive}`);
       const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
       if (!rec.note.startsWith('FAIL')) { backupRecoveryTried = true; if (rec.added > 0) await rt.store.setMeta(`v6:backupKeysDone2:${pub}`, 1); }
       if (rec.added > 0) {
