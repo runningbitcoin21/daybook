@@ -27,6 +27,8 @@ export interface V5RoundOptions {
   /** max outbox publish jobs per round (keeps UI responsive) */
   maxFlush?: number;
   onProgress?: (msg: string) => void;
+  /** Another tab holds the sync lock: only local repairs (backup key recovery, tombstones purge). */
+  localOnly?: boolean;
 }
 
 export interface V5RoundResult {
@@ -187,7 +189,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
   const relays = opts.relays ?? rt.cfg.relays ?? [];
-  const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
+  const client = opts.localOnly ? null : (opts.client ?? (relays.length > 0 ? clientFor(relays) : null));
   dlog('step', '0:getpub');
   const pub = await rt.cfg.signer.getPublicKey();
   // Restore tombstones from relay (fresh install) and from the local v5 meta before any merge.
@@ -1024,7 +1026,7 @@ export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       if (!lock) { skipped = true; return null; }
       return doV5Round(opts);
     }).catch(() => null);
-    if (skipped || res == null) return { migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] };
+    if (skipped || res == null) return doV5Round({ ...opts, localOnly: true });
     return res;
   };
   roundInFlight = runGuarded()
