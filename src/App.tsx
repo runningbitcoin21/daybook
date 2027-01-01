@@ -6,7 +6,6 @@ import * as db from '@/lib/db';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
 import { bootstrapV5, bootstrapV5Remote, createNostrConnect, loginWithAmber, loginWithBunker, storedSignerKind, teardownV5 } from '@/lib/nostr/bootstrap';
-import QRCode from 'qrcode';
 import { installAmberBridge, Nip07Signer, type Nip07Provider } from '@/lib/nostr/signer';
 
 installAmberBridge();
@@ -123,7 +122,7 @@ export default function App() {
 
   useEffect(() => {
     if (!qr) return;
-    void QRCode.toDataURL(qr, { margin: 1, width: 220, errorCorrectionLevel: 'L' }).then(setQrImg).catch(() => setQrImg(''));
+    void import('qrcode').then((m) => m.default.toDataURL(qr, { margin: 1, width: 220, errorCorrectionLevel: 'L' })).then(setQrImg).catch(() => setQrImg(''));
   }, [qr]);
 
   // v5 (Nostr) session: deterministic signer + master key from the unlocked identity.

@@ -1,3 +1,9 @@
+## v0.11.17 — Budget metric
+- check-bundle sums modulepreload graph (327.6 KB gz ≤ 330); qrcode dynamic import; lexical preload stripped; verify-deploy requires next entry.
+
+## v0.11.16 — Host hardening
+- /healthz JSON contract + X-Real-IP template; passphrase min 12; reminder title migration; closeStores on SIGTERM; bundle chunks + budget; docs/CHANGELOG; audit 0.
+
 ## v0.11.15 — Audit P0/P1
 - verifyEvent ingest gate; signed-only APK + cert/versionCode asserts; verify-deploy (7 URLs + bundle + JSON health); mount-safe clean.
 - Push/reminder titles stay on device (CacheStorage→SW); X-Real-IP throttle 10/min; /healthz, SIGTERM close, JSON access log, 1 MB alert rotation.

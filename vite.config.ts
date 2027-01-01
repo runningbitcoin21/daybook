@@ -35,9 +35,8 @@ export default defineConfig(() => ({
           if (id.includes('@lexical')) return 'lexical';
           if (id.includes('nostr-tools') || id.includes('@nostrify') || id.includes('@noble')) return 'nostr';
           if (id.includes('recharts') || id.includes('d3-')) return 'charts';
-          if (id.includes('@radix-ui')) return 'ui';
           if (id.includes('react')) return 'react';
-          return 'vendor';
+          return undefined;
         },
       },
     },
@@ -49,6 +48,9 @@ export default defineConfig(() => ({
   plugins: [
     react(),
     tailwindcss(),
+    { name: 'strip-lazy-preload', transformIndexHtml(html) {
+      return html.replace(/\s*<link rel="modulepreload"[^>]*\/lexical-[^>]*>/g, '');
+    } },
   ],
   test: {
     globals: true,

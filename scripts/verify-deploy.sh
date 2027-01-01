@@ -16,6 +16,7 @@ check() {
 }
 ROOT_ASSET=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)
 NEXT_ASSET=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/next/index.html | head -1)
+if [ -z "$NEXT_ASSET" ] || [ ! -f dist/next/index.html ]; then echo "FAIL dist/next/index.html missing or no entry asset (run deploy:next)"; exit 1; fi
 check /healthz
 if ! curl "${C[@]}" "$BASE/healthz" | grep -q '"ok":true'; then echo "FAIL /healthz is not backend JSON"; fail=1; fi
 check /

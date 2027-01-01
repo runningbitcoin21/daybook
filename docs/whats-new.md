@@ -1,5 +1,9 @@
 # What's new
 
+## v0.11.17 — Bundle/Budget + deploy assert (F-33…F-35)
+- Initial modulepreload sum **327.6 KB gz** (budget 330): qrcode lazy on login QR, lexical only via lazy editor, natural vendor split, ui merged into react, lexical preload stripped.
+- `verify-deploy` fails when `dist/next/index.html`/asset missing; README/CHANGELOG 0.11.16/17 synced.
+
 ## v0.11.16 — Host hardening (F-25…F-29, bundle budget)
 - Health check JSON contract (`/healthz` behind nginx proxy, verify-deploy asserts `ok:true`); X-Real-IP template for throttles; passphrase minimum 12.
 - Startup migration strips legacy reminder titles; SIGTERM closes SQLite stores; CHANGELOG/README/release-process refreshed; 0 CVEs.
