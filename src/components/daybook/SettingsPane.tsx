@@ -793,11 +793,11 @@ export function SettingsPane({
       <Group>
         <div className="flex min-h-[52px] items-center gap-3 px-3.5 py-2.5" data-testid="lock-row">
           <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-medium leading-tight">{tr('Sperren')}</span>
-            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{tr('Sitzung beenden — Daten bleiben.')}</span>
+            <span className="block text-[15px] font-medium leading-tight">{tr('Abmelden')}</span>
+            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{tr('Sitzung beenden — neu mit Passphrase oder Signer einloggen.')}</span>
           </span>
           <button
-            type="button" role="switch" aria-checked="false" aria-label={tr('Sperren')}
+            type="button" role="switch" aria-checked="false" aria-label={tr('Abmelden')}
             onClick={() => setLockAsk(true)}
             className="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full bg-muted-foreground/35 transition-colors active:bg-muted-foreground/50"
           >
@@ -1009,16 +1009,16 @@ export function SettingsPane({
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <LockKeyhole className="size-4" aria-hidden="true" /> Jetzt sperren?
+              <LockKeyhole className="size-4" aria-hidden="true" /> Abmelden?
             </DialogTitle>
             <DialogDescription>
-              Die Sitzung endet und die App ist zu. Zum Entsperren brauchst du wieder deine Passphrase oder deinen Signer. Deine Daten bleiben auf dem Gerät.
+              Die Sitzung endet und die App ist zu. Danach kannst du dich mit Passphrase, Amber, Bunker oder NIP-07 neu einloggen. Deine Daten bleiben auf dem Gerät.
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setLockAsk(false)}>Abbrechen</Button>
             <Button onClick={() => { setLockAsk(false); onLogout(); }}>
-              <LockKeyhole className="size-4" aria-hidden="true" /> Sperren
+              <LockKeyhole className="size-4" aria-hidden="true" /> Abmelden
             </Button>
           </div>
         </DialogContent>

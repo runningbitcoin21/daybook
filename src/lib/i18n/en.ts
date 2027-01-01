@@ -31,6 +31,11 @@ const en: Record<string, string> = {
   "Hauptnavigation": "Main navigation",
   "Lokal, verschlüsselt auf Nostr": "Local, encrypted on Nostr",
   "Sperren": "Lock",
+  "Abmelden": "Log out",
+  "Sitzung beenden — neu mit Passphrase oder Signer einloggen.": "End session — sign in again with passphrase or signer.",
+  "Abmelden?": "Log out?",
+  "Die Sitzung endet und die App ist zu. Danach kannst du dich mit Passphrase, Amber, Bunker oder NIP-07 neu einloggen. Deine Daten bleiben auf dem Gerät.": "The session ends and the app closes. Then sign in again with passphrase, Amber, Bunker or NIP-07. Your data stays on this device.",
+
   "Identität & Schlüssel": "Identity & keys",
   "Dein Nostr-Konto: npub teilen, Signer und Schlüsselablage prüfen.": "Your Nostr account: share npub, check signer and key storage.",
   "hex kopiert": "hex copied",
