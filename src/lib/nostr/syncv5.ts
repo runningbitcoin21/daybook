@@ -239,7 +239,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     // Envelopes first (1 decrypt, cal in clear tags); only fall back to 1059 giftwraps (2 decrypts)
     // when no unseen envelope is available -> fresh Amber restore stays at 1 request per calendar.
     const rescanKey = `v7:wrapRescan:${pub}`;
-    const rescan = !(await rt.store.getMeta<number>(rescanKey));
+    const rescan = !(await rt.store.getMeta<number>(rescanKey)) || rt.cfg.keyring.all().length === 0;
     const openNew = rescan ? preOpen : preOpen.filter((w) => !seen.has(w.id));
     const wrapsNew = rescan ? preWraps : preWraps.filter((w) => !seen.has(w.id));
     if (rescan) dlog('step', `0:wrap-rescan env=${openNew.length} wraps=${wrapsNew.length}`);
@@ -274,9 +274,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     for (const q of pendingQueue) {
       const pl = q.opened.payload;
       const cur = rt.cfg.keyring.current(pl.cal);
-      if (cur && pl.epoch <= cur.epoch) {
+      // Any calendar we already know: a partner share is a key/epoch refresh, never a "new" invite.
+      if (cur) {
         const have = rt.cfg.keyring.keysFor(pl.cal, pl.epoch);
-        if (!have.includes(pl.key)) {
+        if (!have.includes(pl.key) || pl.epoch > cur.epoch || pl.key !== cur.key) {
           await addInvite(rt, pub, pl, q.opened.sender);
           const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
           if (!bf.includes(pl.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, pl.cal]);
@@ -302,11 +303,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         const dedupe = `${inv.cal}|${inv.epoch}|${inv.key}`;
         if (seenCalKey.has(dedupe)) { dropped += 1; continue; }
         seenCalKey.add(dedupe);
-        // already satisfied by a key we hold (self-wrap/backup/other invite) -> silently dismiss
-        if (cur && inv.epoch <= cur.epoch) {
-          const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
-          if (have.includes(inv.key)) { dropped += 1; continue; }
+        // Known calendar: merge key/epoch silently and dismiss (was the login popup: refresh looked like invite)
+        if (cur) {
           if (isCalendarDeleted(inv.cal)) { dropped += 1; continue; }
+          const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
+          if (have.includes(inv.key) && inv.epoch <= cur.epoch) { dropped += 1; continue; }
           const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
           await addInvite(rt, pub, payload, inv.sender);
           const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
@@ -315,7 +316,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           merged += 1;
           continue;
         }
-        // never auto-merge a NEWER epoch pending invite (a real re-share the user must accept)
         keep.push(inv);
       }
       if (merged > 0 || dropped > 0 || keep.length !== pend.length) {
@@ -1080,9 +1080,7 @@ export interface PendingV5Invite {
 async function addPendingInvite(rt: Rt, pub: string, inv: PendingV5Invite): Promise<void> {
   // already known key/calendar -> never nag with an invite banner
   const cur = rt.cfg.keyring.current(inv.cal);
-  if (cur && inv.epoch <= cur.epoch) {
-    if (rt.cfg.keyring.keysFor(inv.cal, inv.epoch).includes(inv.key)) return;
-  }
+  if (cur) return; // known calendar -> refresh path, never a banner
   const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
   if (list.some((x) => x.id === inv.id)) return;
   // one invite per cal+epoch+key (same share arrives as envelope + 1059 + re-sends)
@@ -1100,9 +1098,13 @@ export async function listV5Invites(): Promise<PendingV5Invite[]> {
   const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
   const out: PendingV5Invite[] = [];
   const seen = new Set<string>();
+  const anyKeys = rt.cfg.keyring.all().length > 0;
+  const nowSec = Math.floor(Date.now() / 1000);
   for (const inv of list) {
     const cur = rt.cfg.keyring.current(inv.cal);
-    if (cur && inv.epoch <= cur.epoch) continue; // key already restored -> no banner
+    if (cur) continue; // any known epoch -> refresh, no banner
+    // fresh empty device: give self-wrap/backup restore ~60 s before nagging for unknown cals
+    if (!anyKeys && inv.at && nowSec - inv.at < 60) continue;
     const k = `${inv.cal}|${inv.epoch}|${inv.key}`;
     if (seen.has(k)) continue;
     seen.add(k);

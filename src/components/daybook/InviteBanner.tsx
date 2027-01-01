@@ -14,7 +14,7 @@ export function InviteBanner() {
       void listV5Invites().then((l) => { if (alive) setItems(l); }).catch(() => { if (alive) setItems([]); });
     };
     refresh();
-    const iv = window.setInterval(refresh, 8000);
+    const iv = window.setInterval(refresh, 4000);
     window.addEventListener('daybook5:ready', refresh);
     return () => { alive = false; window.clearInterval(iv); window.removeEventListener('daybook5:ready', refresh); };
   }, []);

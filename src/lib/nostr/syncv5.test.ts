@@ -194,6 +194,23 @@ describe('v5 sync round (mini relay)', () => {
     expect(r3.wraps).toBe(0); // seen wrap not counted again
   });
 
+  it('known calendar: higher-epoch partner share is a silent refresh, not an invite', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    const oldKey = createCalendarKey();
+    keyring.add(buildSharePayload({ cal: 'c9', epoch: 4, key: oldKey, role: 'write', name: 'Family' }));
+    const skB = generateSecretKey();
+    const pubA = await new LocalSigner(sk).getPublicKey();
+    const newKey = createCalendarKey();
+    const p2 = buildSharePayload({ cal: 'c9', epoch: 5, key: newKey, role: 'write', name: 'Family' });
+    const w = await wrapShareInvites({ sender: new LocalSigner(skB), recipients: [pubA], includeSelf: false, payload: p2, now: 990, randomizeTimestamps: false });
+    for (const ev of w) expect((await client.publish(ev))[0].ok).toBe(true);
+    await v5Round({ legacyRows: [], client, now: clock + 6000 });
+    expect(keyring.current('c9')?.epoch).toBe(5);
+    expect(keyring.current('c9')?.key).toBe(newKey);
+    expect(await listV5Invites()).toHaveLength(0);
+  });
+
   it('fresh login: partner duplicate invites + own self-wrap in SAME round -> zero pending, key restored', async () => {
     const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(client);
