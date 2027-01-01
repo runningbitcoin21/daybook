@@ -275,7 +275,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       const pl = q.opened.payload;
       const cur = rt.cfg.keyring.current(pl.cal);
       // Any calendar we already know: a partner share is a key/epoch refresh, never a "new" invite.
-      if (cur) {
+      if (cur && pl.epoch <= cur.epoch) {
         const have = rt.cfg.keyring.keysFor(pl.cal, pl.epoch);
         if (!have.includes(pl.key) || pl.epoch > cur.epoch || pl.key !== cur.key) {
           await addInvite(rt, pub, pl, q.opened.sender);
@@ -304,7 +304,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (seenCalKey.has(dedupe)) { dropped += 1; continue; }
         seenCalKey.add(dedupe);
         // Known calendar: merge key/epoch silently and dismiss (was the login popup: refresh looked like invite)
-        if (cur) {
+        if (cur && inv.epoch <= cur.epoch) {
           if (isCalendarDeleted(inv.cal)) { dropped += 1; continue; }
           const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
           if (have.includes(inv.key) && inv.epoch <= cur.epoch) { dropped += 1; continue; }
@@ -1080,7 +1080,7 @@ export interface PendingV5Invite {
 async function addPendingInvite(rt: Rt, pub: string, inv: PendingV5Invite): Promise<void> {
   // already known key/calendar -> never nag with an invite banner
   const cur = rt.cfg.keyring.current(inv.cal);
-  if (cur) return; // known calendar -> refresh path, never a banner
+  if (cur && inv.epoch <= cur.epoch) return; // known same/older epoch -> refresh path, never a banner
   const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
   if (list.some((x) => x.id === inv.id)) return;
   // one invite per cal+epoch+key (same share arrives as envelope + 1059 + re-sends)
@@ -1102,7 +1102,7 @@ export async function listV5Invites(): Promise<PendingV5Invite[]> {
   const nowSec = Math.floor(Date.now() / 1000);
   for (const inv of list) {
     const cur = rt.cfg.keyring.current(inv.cal);
-    if (cur) continue; // any known epoch -> refresh, no banner
+    if (cur && inv.epoch <= cur.epoch) continue; // known same/older epoch -> refresh, no banner
     // fresh empty device: give self-wrap/backup restore ~60 s before nagging for unknown cals
     if (!anyKeys && inv.at && nowSec - inv.at < 60) continue;
     const k = `${inv.cal}|${inv.epoch}|${inv.key}`;
