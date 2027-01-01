@@ -1,5 +1,10 @@
 # What's new
 
+## v0.11.13 — Habits feel + invite flash fix
+- Habits: weight/value +/- is optimistic (instant number, primary ring), rapid taps serialize, long-press repeats 9 Hz, haptic + 90% press; compact buttons 36 px.
+- Goals +/- and check-in taps optimistic too (haptic 12 ms, pop); rollback on error.
+- Invites: pending only after full wrap batch, dedupe by cal/epoch/key, auto-dismiss once key restored, max one banner per calendar; duplicate wraps test.
+
 ## v0.11.12 — Focus polish (dim toggle, title-safe, Aa fallback)
 - Paragraph dim default 0.7, toggle (Pilcrow) persisted in `daybook4:notesFocusDim`; no dim while title/tags focused (`no-active`).
 - `Aa` pill bottom-left toggles format bar when no selection (selection still shows it automatically).
