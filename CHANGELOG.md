@@ -1,3 +1,14 @@
+## v0.11.15 — Audit P0/P1
+- verifyEvent ingest gate; signed-only APK + cert/versionCode asserts; verify-deploy (7 URLs + bundle + JSON health); mount-safe clean.
+- Push/reminder titles stay on device (CacheStorage→SW); X-Real-IP throttle 10/min; /healthz, SIGTERM close, JSON access log, 1 MB alert rotation.
+- Onboarding passphrase-loss warning; README/v0.11.15; dependabot.
+
+## v0.11.14 — Clean deploy + lazy panels
+- dist-stable 471 MB→2.5 MB; deploy:next restores whole root; lazy Settings/Notes/Contacts/Tasks/Habits; value undo/aria-live; push heal; remote revoked-list learn.
+
+## v0.11.13 — Habits feel + invite flash fix
+- Optimistic +/- (serialized), long-press 9 Hz, check-in/goal optimistic, pending invites deferred/deduped/auto-dismissed.
+
 ## v0.11.7 — Restore fixed
 - Open 1059 self-wraps alongside plain envelopes; one-time full wrap scan (`wrapsBackfilled`) ignores stale `wrapSince`.
 - Backfill/heal skip snapshot -> full #c walk; self-wrap restore sets backfill; one-time `healWalk3`; no more 27-item snapshot overwrite.

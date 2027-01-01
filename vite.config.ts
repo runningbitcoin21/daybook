@@ -26,7 +26,22 @@ export default defineConfig(() => ({
   define: { __DAYBOOK_VERSION__: JSON.stringify(appVersion()) },
   // Alte gehashte Assets NICHT wegräumen: gecachtes index.html (Browser/SW/
   // Proxy) zeigt sonst nach einem Deploy auf eine 404-CSS → ungestylte Seite.
-  build: { emptyOutDir: false },
+  build: {
+    emptyOutDir: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('@lexical')) return 'lexical';
+          if (id.includes('nostr-tools') || id.includes('@nostrify') || id.includes('@noble')) return 'nostr';
+          if (id.includes('recharts') || id.includes('d3-')) return 'charts';
+          if (id.includes('@radix-ui')) return 'ui';
+          if (id.includes('react')) return 'react';
+          return 'vendor';
+        },
+      },
+    },
+  },
   server: {
     host: "::",
     port: 8080,

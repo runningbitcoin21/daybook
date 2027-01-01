@@ -190,7 +190,7 @@ export default function App() {
     setPending(null);
     const wasRemote = remoteRef.current;
     try {
-      if (pass.length < 8) throw new Error('Mindestens 8 Zeichen.');
+      if (pass.length < 12) throw new Error('Mindestens 12 Zeichen (Passphrase = Konto, kein Reset).');
       // Notbremse: kein Knopf bleibt ewig auf „Bitte warten …" hängen.
       const id = await withTimeout(deriveIdentity(pass), 15_000, 'Ableitung dauert zu lange — nochmal versuchen.');
       const stored = await withTimeout(db.getMeta<string>(META_VERIFIER), 8_000, 'Speicher antwortet nicht — Seite neu laden.');

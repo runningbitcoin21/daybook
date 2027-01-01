@@ -17,6 +17,7 @@ check() {
 ROOT_ASSET=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)
 NEXT_ASSET=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/next/index.html | head -1)
 check /healthz
+if ! curl "${C[@]}" "$BASE/healthz" | grep -q '"ok":true'; then echo "FAIL /healthz is not backend JSON"; fail=1; fi
 check /
 check /index.html
 check /sw.js

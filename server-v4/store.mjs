@@ -22,6 +22,11 @@ const ID_RE = /^[A-Za-z0-9:._-]{1,128}$/;
 export function createStore(path, { now = () => Date.now() } = {}) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL');
+  // F-27: old reminders stored task titles; strip them in place (idempotent).
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, account TEXT NOT NULL, at INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', sent INTEGER NOT NULL DEFAULT 0)");
+    db.exec("UPDATE reminders SET title='' WHERE title<>''");
+  } catch { /* fresh db creates schema below */ }
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY,

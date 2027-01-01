@@ -1,7 +1,7 @@
 # Release process (Next channel → Promote)
 
 ## Channels
-- **Stable** = `/` (and GitHub release APK): only promoted versions. Zapstore is **off** (see bottom). `package.json` version is bumped **once per iteration/promote**, never per fix.
+- **Stable** = `/` (and GitHub release APK): only promoted versions. Zapstore: relist via `zsp publish` (C1 claim/authorized; see bottom). `package.json` version is bumped **once per iteration/promote**, never per fix.
 - **Next** = `/next/` on the same host (Basic-Auth same creds). Every fix goes here immediately; no version bump, no tag, no APK, no Zapstore.
   - Build: `npm run build` (builds stable + Next into `dist/next`, base `/next/`).
   - Test URL: `https://daybook.srv1804058.hstgr.cloud/next/` — badge bottom-right shows `NEXT <build>`; tap = reload. Title starts `Next ·`.

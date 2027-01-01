@@ -1,5 +1,10 @@
 # What's new
 
+## v0.11.16 — Host hardening (F-25…F-29, bundle budget)
+- Health check JSON contract (`/healthz` behind nginx proxy, verify-deploy asserts `ok:true`); X-Real-IP template for throttles; passphrase minimum 12.
+- Startup migration strips legacy reminder titles; SIGTERM closes SQLite stores; CHANGELOG/README/release-process refreshed; 0 CVEs.
+- Vite manualChunks (react/nostr/lexical/ui/charts/vendor) + 260 KB gz entry budget → entry 102 KB gz.
+
 ## v0.11.15 — P0/P1 audit fixes (Zapstore GO)
 - Signed-only release APK (no debug fallback), apksigner fingerprint + versionCode check, SHA256SUMS incl. APK, release gated on APK success.
 - ingest drops forged/unsigned events (`verifyEvent`), forged-tombstone test.

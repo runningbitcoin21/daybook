@@ -265,7 +265,7 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     if (loginAttempts.size > 5000) loginAttempts.clear();
     return true;
   };
-  return createServer(async (req, res) => {
+  const srv = createServer(async (req, res) => {
     const started = Date.now();
     const pathOnly = (req.url ?? '/').split('?')[0];
     res.on('finish', () => {
@@ -476,6 +476,11 @@ export function createApp({ user, pass, secret, dist = DIST }) {
       res.end('Internal error');
     }
   });
+  srv.closeStores = () => {
+    try { v4Store?.close(); } catch { /* ignore */ }
+    try { v2Store?.close(); } catch { /* ignore */ }
+  };
+  return srv;
 }
 
 function main() {
@@ -500,7 +505,8 @@ function main() {
   });
   const stop = () => {
     console.log('daybook: SIGTERM, closing');
-    server.close(() => process.exit(0));
+    server.close(() => { server.closeStores?.(); process.exit(0); });
+    server.closeStores?.();
     setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 3000).unref?.();
   };
   process.on('SIGTERM', stop);
