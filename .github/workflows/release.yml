@@ -130,9 +130,13 @@ jobs:
           APKSIGNER="$(ls "$SDK"/build-tools/*/apksigner | sort -V | tail -1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --print-certs "daybook-v${{ steps.v.outputs.name }}.apk" | tee apk-certs.txt
-          grep -q "26:D6:8F:C1:98:EB:3A:5E:BD:A2:79:2D:E5:95:93:C5:B2:05:A1:7D:89:09:8B:A7:00:BB:D6:8A:39:A8:DF:21" apk-certs.txt
-          AAPT2="$(ls "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)"
-          "$AAPT2" dump badging "daybook-v${{ steps.v.outputs.name }}.apk" | grep -E "^package:" | tee apk-package.txt
+          # apksigner prints lowercase digest without colons; normalize to compare with README fingerprint.
+          FP="$(grep -i 'certificate SHA-256 digest' apk-certs.txt | head -1 | sed 's/.*digest: *//' | tr -d ' ' | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
+          echo "APK_CERT_SHA256=$FP"
+          test "$FP" = "26:D6:8F:C1:98:EB:3A:5E:BD:A2:79:2D:E5:95:93:C5:B2:05:A1:7D:89:09:8B:A7:00:BB:D6:8A:39:A8:DF:21"
+          AAPT="$(ls "$SDK"/build-tools/*/aapt | sort -V | tail -1)"
+          test -n "$AAPT"
+          "$AAPT" dump badging "daybook-v${{ steps.v.outputs.name }}.apk" | grep -E "^package:" | tee apk-package.txt
           grep -q "versionCode='${{ steps.v.outputs.code }}'" apk-package.txt
       - uses: actions/upload-artifact@v4
         if: always()
