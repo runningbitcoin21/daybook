@@ -590,6 +590,18 @@ export function SettingsPane({
             {devices.length > 4 ? (
               <ActionRow label={showAllDevices ? 'weniger anzeigen' : `alle anzeigen (${devices.length})`} onClick={() => setShowAllDevices((v) => !v)} />
             ) : null}
+            <ActionRow
+              label="Alle Geräte abmelden"
+              testid="logout-all"
+              onClick={() => {
+                if (!window.confirm('Alle angemeldeten Geräte dieses Kontos abmelden? Dieses Gerät meldet sich danach automatisch neu an.')) return;
+                void sync.logoutAll().then((n) => {
+                  sync.forgetToken();
+                  toast({ title: `${n} Sitzungen abgemeldet`, description: 'Melde dieses Gerät neu an …' });
+                  window.setTimeout(() => window.location.reload(), 700);
+                }).catch((err: Error) => toast({ title: 'Abmelden fehlgeschlagen', description: err.message }));
+              }}
+            />
           </Group>
         </>
       ),

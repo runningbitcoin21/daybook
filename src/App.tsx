@@ -1,7 +1,7 @@
 // Anmeldung und Hülle: die eigentliche Oberfläche liegt in pages/Index.
 import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
-import { deriveIdentity, exportMaster, importMaster, randomHex, type Identity } from '@/lib/crypto';
+import { deriveIdentity, exportMaster, importMaster, openWithSecret, randomHex, sealWithSecret, type Identity } from '@/lib/crypto';
 import * as db from '@/lib/db';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 const META_ID = 'account:id';
 const META_VERIFIER = 'account:verifier';
 const META_KEY = 'account:key';
+type KeyMeta = { raw: string; accountId: string; verifier: string; salt: string };
 
 type Phase = 'loading' | 'unlock' | 'ready';
 
@@ -77,14 +78,24 @@ export default function App() {
     // Einmal angemeldet bleibt angemeldet: der Schlüssel liegt im Gerät.
     void (async () => {
       try {
-        const saved = await db.getMeta<{ raw: string; accountId: string; verifier: string; salt: string }>(META_KEY);
+        const savedRaw = await db.getMeta<{ raw?: string; accountId?: string; verifier?: string; salt?: string; sealed?: string }>(META_KEY);
+        let saved: KeyMeta | null = null;
+        if (savedRaw?.sealed) {
+          const dev = loadDevice();
+          if (dev) {
+            try { saved = JSON.parse(await openWithSecret(savedRaw.sealed, dev.secret)) as KeyMeta; } catch { saved = null; }
+          }
+        } else if (savedRaw?.raw && savedRaw.accountId && savedRaw.verifier && savedRaw.salt) {
+          saved = savedRaw as KeyMeta;
+        }
         if (!saved) {
           // Kein Schlüssel im Gerät: vertrauenswürdiges Gerät versuchen.
           const viaDevice = localStorage.getItem('daybook4:locked') === '1' ? null : await deviceUnlock();
           if (viaDevice) {
             await db.setMeta(META_ID, viaDevice.accountId);
             await db.setMeta(META_VERIFIER, viaDevice.verifier);
-            await db.setMeta(META_KEY, viaDevice);
+            const devNow = loadDevice();
+            await db.setMeta(META_KEY, devNow ? { sealed: await sealWithSecret(JSON.stringify(viaDevice), devNow.secret) } : viaDevice);
             const viaId = await importMaster(viaDevice.raw, viaDevice.accountId, viaDevice.verifier, viaDevice.salt);
             queueMicrotask(() => {
               setIdentity(viaId);
@@ -173,8 +184,9 @@ export default function App() {
     await db.setMeta(META_ID, id.accountId);
     await db.setMeta(META_VERIFIER, id.verifier);
     const meta = { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt };
-    await db.setMeta(META_KEY, meta);
-    void rememberDevice(meta);
+    const dev = await rememberDevice(meta);
+    // Keep the raw master out of the meta row: seal it with the device secret when we have one.
+    await db.setMeta(META_KEY, dev ? { sealed: await sealWithSecret(JSON.stringify(meta), dev.secret) } : meta);
     setPass('');
     setPending(null);
     localStorage.removeItem('daybook4:locked');

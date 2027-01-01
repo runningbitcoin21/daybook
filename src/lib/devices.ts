@@ -68,7 +68,7 @@ function deviceName(): string {
 }
 
 /** Dieses Gerät als vertrauenswürdig hinterlegen (nach erfolgreichem Entsperren). */
-export async function rememberDevice(meta: MasterMeta) {
+export async function rememberDevice(meta: MasterMeta): Promise<StoredDevice | null> {
   try {
     const secret = newDeviceSecret();
     const box = await sealWithSecret(JSON.stringify(meta), secret);
@@ -77,9 +77,12 @@ export async function rememberDevice(meta: MasterMeta) {
       hash: await hash(secret),
       box,
     });
-    storeDevice({ id: created.id, secret });
+    const stored = { id: created.id, secret };
+    storeDevice(stored);
+    return stored;
   } catch {
     // Ohne vertrauenswürdiges Gerät funktioniert die App weiter.
+    return null;
   }
 }
 

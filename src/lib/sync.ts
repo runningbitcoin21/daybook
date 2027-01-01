@@ -123,6 +123,12 @@ export function forgetToken(): void {
   localStorage.removeItem('daybook4:token');
 }
 
+/** Drop every server session for this account (all devices incl. this one). */
+export async function logoutAll(): Promise<number> {
+  const res = await call<{ dropped?: number }>('POST', '/logout-all');
+  return Number(res.dropped ?? 0);
+}
+
 /** Ein im Hintergrund laufender Anmelde-/Registrier-Schritt, auf den jede
  *  Anfrage still wartet (Start soll nicht auf das Netz warten). */
 let authPending: Promise<void> | null = null;

@@ -312,3 +312,33 @@ describe('Härtung (Scope, Clamp, Member-Wrap)', () => {
     expect(again.body.wrapCt).toBe('');
   });
 });
+
+
+describe('Auth/Ops hygiene', () => {
+  it('logout-all drops every token; fresh login works', async () => {
+    const a = await account();
+    const second = await req('POST', '/api/v1/login', { accountId: a.id, verifier: a.verifier });
+    expect(second.status).toBe(200);
+    const t2 = second.body.token;
+    const out = await req('POST', '/api/v1/logout-all', {}, a.token);
+    expect(out.status).toBe(200);
+    expect(out.body.dropped).toBeGreaterThanOrEqual(2);
+    expect((await req('GET', '/api/v1/quota', null, a.token)).status).toBe(401);
+    expect((await req('GET', '/api/v1/quota', null, t2)).status).toBe(401);
+    const fresh = await req('POST', '/api/v1/login', { accountId: a.id, verifier: a.verifier });
+    expect(fresh.status).toBe(200);
+    expect((await req('GET', '/api/v1/quota', null, fresh.body.token)).status).toBe(200);
+  });
+  it('body limits: 100 KB reminder is 413, 16 MB push still accepted', async () => {
+    const a = await account();
+    const big = 'x'.repeat(100_000);
+    let status = 413;
+    try {
+      const res = await req('POST', '/api/v1/reminders', { id: 'r1', at: Date.now() + 60000, title: big }, a.token);
+      status = res.status;
+    } catch { /* server aborts the oversized request */ }
+    expect(status).toBe(413);
+    const push = await req('POST', '/api/v1/push', { cursor: 0, changes: [{ stream: 'a', id: '1', ref: '', ct: 'x', nonce: 'n', updatedAt: Date.now(), rev: 1, deleted: false }] }, a.token);
+    expect(push.status).toBe(200);
+  });
+});

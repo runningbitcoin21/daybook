@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 export const STREAMS = ['calendars', 'events', 'tasks', 'keys', 'contacts', 'notes', 'habits', 'habitLogs', 'goals'];
 const MAX_RECORD = 300_000;
 const QUOTA = 80 * 1024 * 1024;
-const TOKEN_TTL = 30 * 24 * 3600 * 1000;
+const TOKEN_TTL = 7 * 24 * 3600 * 1000;
 const CODE_TTL = 7 * 24 * 3600 * 1000;
 
 export class ApiError extends Error {
@@ -112,6 +112,11 @@ export function createStore(path, { now = () => Date.now() } = {}) {
 
   return {
     close: () => db.close(),
+
+    dropTokens(account) {
+      const r = db.prepare('DELETE FROM tokens WHERE account=?').run(account);
+      return Number(r.changes ?? 0);
+    },
 
     /** Konto anlegen (idempotent über die Id). */
     register(id, verifier) {

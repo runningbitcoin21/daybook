@@ -1,5 +1,10 @@
 # What's new
 
+## v0.11.19 — Auth & limits
+- Master key sealed with the device secret (`account:key` no raw); "Alle Geräte abmelden" (`/api/v1/logout-all`), token TTL 7 d.
+- Per-route body limits (64 KB default, 16 MB push, 2 KB reminders), max 4 SSE per account, no token in query.
+- Bundle budget checks stable+next; wrap-rescan tries reset; ldpi icons fixed; README/Zapstore status.
+
 ## v0.11.18 — Invite grace for Amber logins
 - Empty keyring forces wrap rescan (max 6 rounds, 6 s query); `seenAt`-based 60 s grace hides partner shares while self-wrap/backup restores; banner poll 4 s; reconcile drops epoch≤cur.
 - Higher epoch stays a real invite (revoke gate); 16 sync tests incl. same-round self-wrap + grace.

@@ -2,7 +2,7 @@
 import { ApiError } from './store.mjs';
 import { randomBytes } from 'node:crypto';
 
-const MAX_BODY = 16 * 1024 * 1024;
+const MAX_BODY = 64 * 1024;
 
 // Einfache Drossel gegen Passwort-/Code-Raten: Zähler je (IP, Route).
 const buckets = new Map();
@@ -116,7 +116,8 @@ export async function handle(req, res, pathname, query, store) {
         if (!hit || hit.exp < Date.now()) throw new ApiError(401, 'ticket invalid');
         account = hit.account;
       } else {
-        account = store.accountOf(query.get('token') ?? bearer(req));
+        // Token only via Authorization header; query-string tokens end up in logs/proxies.
+        account = store.accountOf(bearer(req));
       }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -127,6 +128,7 @@ export async function handle(req, res, pathname, query, store) {
       res.write(`retry: 3000\n`);
       res.write(`data: ${store.revOf(account)}\n\n`);
       const set = watchers.get(account) ?? new Set();
+      while (set.size >= 4) { const oldW = set.values().next().value; try { oldW.end(); } catch { /* already gone */ } set.delete(oldW); }
       set.add(res);
       watchers.set(account, set);
       const beat = setInterval(() => {
@@ -141,6 +143,13 @@ export async function handle(req, res, pathname, query, store) {
         set.delete(res);
         if (set.size === 0) watchers.delete(account);
       });
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/logout-all') {
+      const account = store.accountOf(bearer(req));
+      const dropped = store.dropTokens(account);
+      json(res, 200, { ok: true, dropped });
       return true;
     }
 
@@ -188,7 +197,7 @@ export async function handle(req, res, pathname, query, store) {
 
     if (req.method === 'POST' && pathname === '/api/v1/reminders') {
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(2048);
       // A task without an id used to land as the literal row id "undefined" (PK is id alone,
       // shared across accounts) — reject instead of storing garbage.
       const id = typeof data.id === 'string' ? data.id.trim() : '';
@@ -215,7 +224,7 @@ export async function handle(req, res, pathname, query, store) {
 
     if (req.method === 'POST' && pathname === '/api/v1/devices') {
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(4096);
       json(res, 201, store.addDevice(account, String(data.name || 'Gerät'), String(data.hash), String(data.box)));
       return true;
     }
@@ -262,7 +271,7 @@ export async function handle(req, res, pathname, query, store) {
 
     if (req.method === 'POST' && pathname === '/api/v1/push') {
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(16 * 1024 * 1024);
       const rev = store.revOf(account);
       const cursor = Number(data.cursor ?? rev);
       if (cursor > rev) throw new ApiError(409, 'cursor beyond rev');
@@ -274,7 +283,7 @@ export async function handle(req, res, pathname, query, store) {
 
     if (req.method === 'POST' && pathname === '/api/v1/shares') {
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(4096);
       json(res, 200, store.createShare(account, data.stream, data.role, data.wrapCt ?? '', data.wrapNonce ?? ''));
       return true;
     }
@@ -282,7 +291,7 @@ export async function handle(req, res, pathname, query, store) {
     const wrapMatch = pathname.match(/^\/api\/v1\/shares\/([A-F0-9]{6,})$/);
     if (req.method === 'PUT' && wrapMatch) {
       const account = store.accountOf(bearer(req));
-      const data = await body();
+      const data = await body(8192);
       json(res, 200, store.setWrap(wrapMatch[1], data.wrapCt, data.wrapNonce, account));
       return true;
     }

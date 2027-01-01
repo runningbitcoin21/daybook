@@ -229,9 +229,11 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const wrapBackfillKey = `v5:wrapsBackfilled:${pub}`;
     const wrapsBackfilled = (await rt.store.getMeta<number>(wrapBackfillKey)) ?? 0;
     const fullWrapScan = !wrapsBackfilled;
-    const emptyKeyring = rt.cfg.keyring.all().length === 0;
+    const keyringN = rt.cfg.keyring.all().length;
+    const emptyKeyring = keyringN === 0;
     const rescanTriesKey = `v7:wrapRescanTries:${pub}`;
     const rescanTries = (await rt.store.getMeta<number>(rescanTriesKey)) ?? 0;
+    if (keyringN > 0 && rescanTries > 0) await rt.store.setMeta(rescanTriesKey, 0);
     const forceRescan = emptyKeyring && rescanTries < 6;
     dlog('step', `0:query-wraps full=${fullWrapScan} empty=${emptyKeyring} tries=${rescanTries}`);
     const qfHard = <T,>(p: Promise<T[]>, ms: number) => Promise.race([p.catch(() => [] as T[]), new Promise<T[]>((res) => setTimeout(() => res([]), ms + 700))]);
@@ -1107,7 +1109,6 @@ export async function listV5Invites(): Promise<PendingV5Invite[]> {
   const out: PendingV5Invite[] = [];
   const seen = new Set<string>();
   const anyKeys = rt.cfg.keyring.all().length > 0;
-  const nowSec = Math.floor(Date.now() / 1000);
   for (const inv of list) {
     const cur = rt.cfg.keyring.current(inv.cal);
     if (cur && inv.epoch <= cur.epoch) continue; // known same/older epoch -> refresh, no banner
@@ -1117,7 +1118,6 @@ export async function listV5Invites(): Promise<PendingV5Invite[]> {
       const seenAt = inv.seenAt ?? 0;
       if (!seenAt || Date.now() - seenAt < 60_000) continue;
     }
-    void nowSec;
     const k = `${inv.cal}|${inv.epoch}|${inv.key}`;
     if (seen.has(k)) continue;
     seen.add(k);

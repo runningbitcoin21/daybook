@@ -1,3 +1,8 @@
+## v0.11.19 — Auth/Ops hygiene
+- Token TTL 7 d, `POST /api/v1/logout-all` + Settings button; local account:key sealed with device secret (no raw master next to keyring).
+- Body limits per route (64 K default, 16 M push), SSE cap 4/account, no `?token=`.
+- check-bundle checks stable+next; rescan-tries reset; ldpi icons; README status.
+
 ## v0.11.18 — Invite login grace
 - Empty-keyring rescan attempts + 6 s wrap query; seenAt 60 s grace; 4 s banner poll; known epoch<=cur dropped on reconcile.
 
