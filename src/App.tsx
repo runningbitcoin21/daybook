@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { deriveIdentity, exportMaster, importMaster, openWithSecret, randomHex, sealWithSecret, type Identity } from '@/lib/crypto';
 import * as db from '@/lib/db';
+import { wipeDaybookLocal } from '@/lib/localWipe';
 import { deviceUnlock, forgetDevice, loadDevice, readDeviceCookie, rememberDevice } from '@/lib/devices';
 import * as sync from '@/lib/sync';
 import { bootstrapV5, bootstrapV5Remote, createNostrConnect, loginWithAmber, loginWithBunker, storedSignerKind, teardownV5 } from '@/lib/nostr/bootstrap';
@@ -64,7 +65,10 @@ export default function App() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
-    if (params.get('reset') === '1' || window.location.search.includes('frisch=')) {
+    if (params.get('frisch') || window.location.search.includes('frisch=')) {
+      // Hard reset for "Neues Konto": old keyring/device/keysafe must not leak into the new pubkey.
+      wipeDaybookLocal();
+    } else if (params.get('reset') === '1') {
       localStorage.removeItem('daybook4:token');
     }
     // Version = Bundle-Hash des geladenen Skripts (stabil, prüfbar).
@@ -321,17 +325,23 @@ export default function App() {
     teardownV5();
     setIdentity(null);
     window.__daybookIdentity = undefined;
-    // Auch die Datenbank selbst löschen: ein Rest im Browser darf nicht
-    // wieder auftauchen.
-    const name = localStorage.getItem('daybook4:db') ?? 'daybook4.v2';
-    for (const victim of [name, 'daybook4.v1', 'daybook4.v2', 'daybook5-nostr']) {
+    // Keyring/keysafe/device/locked: alles weg, sonst erbt das neue Konto die alten Kalender-Keys.
+    const dbName = localStorage.getItem('daybook4:db') ?? 'daybook4.v2';
+    wipeDaybookLocal();
+    // Auch die Datenbank selbst löschen und diesmal auf das Ende warten (sonst gewinnt
+    // der Reload das Rennen und die alte DB mit Meta/Zeilen bleibt liegen).
+    for (const victim of [dbName, 'daybook4.v1', 'daybook4.v2', 'daybook5-nostr']) {
       try {
-        indexedDB.deleteDatabase(victim);
+        await new Promise<void>((resolve) => {
+          const req = indexedDB.deleteDatabase(victim);
+          const done = () => resolve();
+          req.onsuccess = done; req.onerror = done; req.onblocked = done;
+          window.setTimeout(done, 500);
+        });
       } catch {
         /* egal */
       }
     }
-    localStorage.removeItem('daybook4:db');
     window.location.replace(`${window.location.pathname}?frisch=${Date.now()}`);
   }
 
