@@ -750,6 +750,12 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const calEvents: NostrEvent[] = await client.queryAll(calFilter, relays).catch(() => [] as NostrEvent[]);
   // contacts are master-key rows without a `c` tag: fetch newest N always (same head-check idea)
   const contactEvents: NostrEvent[] = await client.query({ kinds: [KINDS.contact], authors: [pub], limit: 300 }, relays).catch(() => [] as NostrEvent[]);
+  // Personal rows (no `cal` tag → encrypted with the account master): tasks/notes/habits/logs/goals.
+  // Pull the newest 500 every round regardless of the cursor, so a fresh install/backup-restore
+  // gets them even if the incremental window or #c walk missed them.
+  const personalEvents: NostrEvent[] = await client.query({
+    kinds: [KINDS.task, KINDS.note, KINDS.habit, KINDS.habitLog, KINDS.goal], authors: [pub], limit: 500,
+  }, relays).catch(() => [] as NostrEvent[]);
   if (gen !== roundGeneration) return result; // reset happened mid-pull — discard stale data
   // Never store blobs of calendars we have no key for (e.g. another user's private cal seen via authors)
   const knownCalSet = new Set(rt.cfg.keyring.all().map((p) => p.cal));
@@ -770,7 +776,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     return c === '' || knownCalSet.has(c);
   };
   const merged = new Map<string, NostrEvent>();
-  for (const ev of [...events, ...calEvents, ...contactEvents]) if (inOurCals(ev) && !merged.has(ev.id)) merged.set(ev.id, ev);
+  for (const ev of [...events, ...calEvents, ...contactEvents, ...personalEvents]) if (inOurCals(ev) && !merged.has(ev.id)) merged.set(ev.id, ev);
   const allEvents = [...merged.values()];
   for (const ev of allEvents) {
     pulledIds.add(ev.id);
