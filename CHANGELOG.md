@@ -1,3 +1,9 @@
+## v0.11.21 — Patch-Abgleich
+- P2b: stale re-sign keeps `createdAt >= row.createdAt` (no rev fallback regression).
+- P4c: outbox line in Diagnose JSX + Debug-Dump (live/dead/top).
+- healAt only after successful 1b3 block.
+- E2E: logout-all request test (Geräte → Server-Sitzungen erneuern → POST /sync/v4/logout-all).
+
 ## v0.11.20 — Sync round cost + snapshot guard
 - Snapshot never published from incomplete index (`missing>0`/probeBad); 273 stale repaired in one round (slice 600, keep createdAt).
 - Self-heal orphan scan 1×/h; acks 5 min (3 s cap); hidden tab skips round; `resumed-from-sleep` on ms>120 s.

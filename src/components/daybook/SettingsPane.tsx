@@ -676,6 +676,7 @@ export function SettingsPane({
                     {h.cal.slice(0, 6)}: {h.error ? `Fehler ${h.error}` : `${h.local ?? '?'}/${h.snap ?? '?'} · miss ${h.missing ?? 0} · stale ${h.stale ?? 0} · +${h.fresh} · locked ${h.locked}${h.peer && h.peer.length ? ' · peer ' + h.peer.map((p) => p.count + (p.diff && !(h.missing ?? 0) && !(h.stale ?? 0) ? '≠' : '✓')).join(',') : ''}`}
                   </div>
                 ))}
+                <div>outbox {v5Diag.outbox.live} live · {v5Diag.outbox.dead} dead{v5Diag.outbox.top.length ? ` · ${v5Diag.outbox.top.join(' ')}` : ''}</div>
                 <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 p-1 text-[9px] leading-tight">{dlogLines(40).join('\n') || 'log leer'}</pre>
               </div>
             ) : <RowShell label="Noch keine Diagnose" />}
@@ -692,13 +693,13 @@ export function SettingsPane({
                 `signerlog: ${signLog.slice(-12).join(' · ') || '—'}`,
                 '--- diag ---',
               ].join('\n');
-              const diagTxt = v5Diag ? `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}\n` + (v5Diag.calHealth ?? []).map((h) => `${h.cal.slice(0, 6)} local ${h.local} snap ${h.snap} missing ${h.missing} stale ${h.stale} fresh ${h.fresh} locked ${h.locked} peer ${(h.peer ?? []).map((p) => p.count + (p.diff && !(h.missing ?? 0) && !(h.stale ?? 0) ? '!' : '')).join(',')} ${h.error ?? ''}`).join('\n') : '—';
+              const diagTxt = v5Diag ? `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}\n` + (v5Diag.calHealth ?? []).map((h) => `${h.cal.slice(0, 6)} local ${h.local} snap ${h.snap} missing ${h.missing} stale ${h.stale} fresh ${h.fresh} locked ${h.locked} peer ${(h.peer ?? []).map((p) => p.count + (p.diff && !(h.missing ?? 0) && !(h.stale ?? 0) ? '!' : '')).join(',')} ${h.error ?? ''}`).join('\n') + `\noutbox live ${v5Diag.outbox.live} dead ${v5Diag.outbox.dead} ${v5Diag.outbox.top.join(' ')}` : '—';
               void navigator.clipboard?.writeText(`${head}\n${diagTxt}\n--- log ---\n${dlogLines(150).join('\n')}`);
               toast({ title: 'Debug-Log kopiert' });
             }} />
             <ActionRow label="Log leeren" onClick={() => { clearDlog(); toast({ title: 'Log geleert' }); }} />
             <ActionRow label="Diagnose kopieren" icon={Copy} onClick={() => {
-              const txt = v5Diag ? `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}\n` + (v5Diag.calHealth ?? []).map((h) => `${h.cal.slice(0, 6)} local ${h.local} snap ${h.snap} missing ${h.missing} stale ${h.stale} fresh ${h.fresh} locked ${h.locked} peer ${(h.peer ?? []).map((p) => p.count + (p.diff && !(h.missing ?? 0) && !(h.stale ?? 0) ? '!' : '')).join(',')} ${h.error ?? ''}`).join('\n') : '—';
+              const txt = v5Diag ? `keys ${v5Diag.keys.length} · items ${v5Diag.live}/${v5Diag.items} locked ${v5Diag.locked} cals ${v5Diag.cals}/${v5Diag.calsLocked} backfill ${v5Diag.backfill.length} self ${v5Diag.selfwrapped} wraps ${v5Diag.seenWraps}\n` + (v5Diag.calHealth ?? []).map((h) => `${h.cal.slice(0, 6)} local ${h.local} snap ${h.snap} missing ${h.missing} stale ${h.stale} fresh ${h.fresh} locked ${h.locked} peer ${(h.peer ?? []).map((p) => p.count + (p.diff && !(h.missing ?? 0) && !(h.stale ?? 0) ? '!' : '')).join(',')} ${h.error ?? ''}`).join('\n') + `\noutbox live ${v5Diag.outbox.live} dead ${v5Diag.outbox.dead} ${v5Diag.outbox.top.join(' ')}` : '—';
               void navigator.clipboard?.writeText(txt);
               toast({ title: 'Diagnose kopiert' });
             }} />

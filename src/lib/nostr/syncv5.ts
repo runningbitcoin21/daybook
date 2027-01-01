@@ -648,7 +648,6 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   // 1b3) undo orphan-repair misassignments … (decrypts every row: 1×/h, not every round)
   const healAtKey = `v6:healAt:${pub}`;
   if (Date.now() - ((await rt.store.getMeta<number>(healAtKey)) ?? 0) > 3600_000) {
-    await rt.store.setMeta(healAtKey, Date.now());
     const cals = await rt.store.live('calendar');
     const knownCals = new Set(cals.map((c) => c.id));
     const nameById = new Map(cals.map((c) => [c.id, String((c.body ?? rt.repo.read(c))?.name ?? '')]));
@@ -683,6 +682,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       await rt.repo.put({ type: r.type, id: r.id, iso: r.iso, cal: to, body: { ...body, calendarId: to } });
     }
     if (moves.length > 0) opts.onProgress?.(`v5: ${moves.length} Einträge dem richtigen Kalender zugeordnet`);
+    await rt.store.setMeta(healAtKey, Date.now());
   }
 
   // 1b4) rows encrypted with an OLD key (alt) -> re-encrypt with the current primary key so peers can read them
@@ -902,7 +902,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
             const bodyKeep = row.deleted ? null : { ...(liveBody ?? {}), rev };
             const kk = rt.repo.keyFor(row.cal, row.epoch);
             const draft = buildItemDraft({
-              type: row.type, id: row.id, iso: row.iso, cal: row.cal, epoch: row.epoch, createdAt: Math.floor(nowMs() / 1000),
+              type: row.type, id: row.id, iso: row.iso, cal: row.cal, epoch: row.epoch, createdAt: Math.max(Math.floor(nowMs() / 1000), row.createdAt),
               body: bodyKeep, rev, deleted: row.deleted,
               encryptedContent: kk && !row.deleted ? encryptWithKey(kk.key, JSON.stringify(bodyKeep)) : undefined,
             });
