@@ -1081,6 +1081,8 @@ export interface PendingV5Invite {
   name?: string;
   sender: string; // npub hex
   at: number;
+  /** Local first-seen ms; grace on an empty keyring uses this (old shares have old at). */
+  seenAt?: number;
 }
 
 async function addPendingInvite(rt: Rt, pub: string, inv: PendingV5Invite): Promise<void> {
