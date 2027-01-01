@@ -84,6 +84,7 @@ export async function publishDeletedCals(): Promise<number> {
   });
   const client = clientFor(relays);
   await client.publishFast(ev, relays, 1800);
+  await rt.store.setMeta(`v6:tombPubAt:${pub}`, Date.now()).catch(() => undefined);
   dlog('sync', `tombstones published n=${cals.length}`);
   return cals.length;
 }
@@ -208,6 +209,13 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       }
     }
   } catch { /* tombstone sync is best effort; local list still applies */ }
+  // Offline delete retry: if a tombstone is newer than our last publish, push the list again.
+  try {
+    const entries = deletedCalendarEntries();
+    const newest = entries.reduce((m, [, at]) => Math.max(m, at), 0);
+    const pubAt = (await rt.store.getMeta<number>(`v6:tombPubAt:${pub}`)) ?? 0;
+    if (newest > pubAt) void publishDeletedCals().catch(() => undefined);
+  } catch { /* ignore */ }
   // Hard tombstones: a cal deleted on this device must not survive in the keyring after a bad merge.
   {
     let purged = 0;
