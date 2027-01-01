@@ -23,6 +23,10 @@ export function isCalendarDeleted(cal: string): boolean {
   return Boolean(cal && readMap()[cal]);
 }
 
+export function deletedCalendarAt(cal: string): number {
+  return (cal && readMap()[cal]) || 0;
+}
+
 export function markCalendarDeleted(cal: string): void {
   if (!cal) return;
   const map = readMap();

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as db from '@/lib/nostr/v5db';
 import { getV5Runtime, isV5Active, isV5Enabled, v5KeyringCalendars } from '@/lib/nostr/v5db';
 import { saveKeyring } from '@/lib/nostr/bootstrap';
-import { describeV5Round, isSyncPaused, markDeletedCalendar, resetV5RelayClient, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
+import { describeV5Round, dropPendingInvitesFor, isSyncPaused, markDeletedCalendar, resetV5RelayClient, scheduleV5Round, startLiveSync, v5Round } from '@/lib/nostr/syncv5';
 import type { Kind, Row } from '@/lib/db';
 import * as sync from '@/lib/sync';
 import { dueStamp, resync, scheduleReminder } from '@/lib/reminders';
@@ -597,6 +597,7 @@ export function useDaybookState(identity: Identity | null) {
       }
     }
     await markDeletedCalendar(id);
+    await dropPendingInvitesFor(id);
     await sync.queueTombstone('calendars', id, id);
     await db.deleteRow('calendars', id);
     // drop the calendar's keys so self-heal/UI fallback never resurrect it

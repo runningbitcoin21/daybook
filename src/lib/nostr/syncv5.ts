@@ -7,7 +7,7 @@ import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
 import { isRevoked as isRevokedByPub, markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
-import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
+import { deletedCalendarAt, isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
 import { markCalRevoked, resolveCalRevoked } from './revokedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
@@ -64,6 +64,15 @@ export async function markDeletedCalendar(cal: string): Promise<void> {
   const pub = await rt.cfg.signer.getPublicKey();
   const cur = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
   if (!cur.includes(cal)) await rt.store.setMeta(tombCalsKey(pub), [...cur, cal].slice(-100));
+}
+/** Forget queued invites for a calendar the user just deleted (old wraps are stale anyway). */
+export async function dropPendingInvitesFor(cal: string): Promise<void> {
+  const rt = getV5Runtime();
+  if (!rt) return;
+  const pub = await rt.cfg.signer.getPublicKey();
+  const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+  const keep = list.filter((x) => x.cal !== cal);
+  if (keep.length !== list.length) await rt.store.setMeta(invitesKey(pub), keep);
 }
 export interface CalHealth { cal: string; at: number; pages: number; fresh: number; pulled: number; newest: number; error?: string;
   local?: number; snap?: number; missing?: number; stale?: number; peer?: { count: number; diff: boolean }[] }
@@ -198,7 +207,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         // a self-backup wrap is re-published whenever its key fingerprint changes: only a
         // previously UNKNOWN key needs the history walk (addInvite does that via isNew);
         // re-adding it here made every round a full #c walk and killed the snapshot path
-        await addInvite(rt, pub, opened.payload, opened.sender);
+        await addInvite(rt, pub, opened.payload, opened.sender, 0);
         try { localStorage.setItem('daybook:onboarded', '1'); } catch { /* ignore */ }
         return;
       }
@@ -208,14 +217,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         const curAll = rt.cfg.keyring.keysFor(opened.payload.cal, opened.payload.epoch);
         const incoming = [opened.payload.key, ...(opened.payload.alts ?? [])];
         const changed = opened.payload.key !== curKey || incoming.some((k) => !curAll.includes(k));
-        await addInvite(rt, pub, opened.payload, opened.sender);
+        await addInvite(rt, pub, opened.payload, opened.sender, createdAt);
         if (changed) {
           const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
           if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
           result.wraps += 1;
         }
       } else if (getDevicePubkeys().includes(opened.sender)) {
-        await addInvite(rt, pub, opened.payload, opened.sender);
+        await addInvite(rt, pub, opened.payload, opened.sender, createdAt);
         const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
         if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
         result.wraps += 1;
@@ -286,12 +295,13 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
       if (cur && pl.epoch <= cur.epoch) {
         const have = rt.cfg.keyring.keysFor(pl.cal, pl.epoch);
         if (!have.includes(pl.key) || pl.epoch > cur.epoch || pl.key !== cur.key) {
-          await addInvite(rt, pub, pl, q.opened.sender);
+          await addInvite(rt, pub, pl, q.opened.sender, q.createdAt);
           const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
           if (!bf.includes(pl.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, pl.cal]);
         }
         continue;
       }
+      if (isCalendarDeleted(pl.cal) && q.createdAt <= deletedCalendarAt(pl.cal)) continue;
       await addPendingInvite(rt, pub, {
         id: q.id, cal: pl.cal, epoch: pl.epoch, key: pl.key,
         role: pl.role, name: pl.name, sender: q.opened.sender, at: q.createdAt,
@@ -317,7 +327,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
           if (have.includes(inv.key) && inv.epoch <= cur.epoch) { dropped += 1; continue; }
           const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
-          await addInvite(rt, pub, payload, inv.sender);
+          await addInvite(rt, pub, payload, inv.sender, inv.at ?? 0);
           const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
           bf.add(inv.cal);
           await rt.store.setMeta(backfillKey(pub), [...bf]);
@@ -1045,11 +1055,11 @@ async function oldCalendarLabel(rt: Rt, cal: string, client: RelayClient | null,
   return {};
 }
 
-async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string): Promise<void> {
+async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string, at = 0): Promise<void> {
   if (isCalendarDeleted(payload.cal)) {
-    // old self-backup / manifest of a calendar this device deleted must not bring it back;
-    // only a fresh invite from someone else counts as a deliberate re-share.
-    if (!sender || sender === pub) return;
+    // Tombstone wins over every older wrap/manifest: only a share created AFTER the delete
+    // is a deliberate re-share. Owner auto-wraps keep the old created_at and stay dead.
+    if (!sender || sender === pub || !at || at <= deletedCalendarAt(payload.cal)) return;
     unmarkCalendarDeleted(payload.cal);
   }
   const isNew = !rt.cfg.keyring.keyFor(payload.cal, payload.epoch);
@@ -1140,7 +1150,7 @@ export async function acceptV5InviteById(id: string): Promise<PendingV5Invite | 
   const inv = list.find((x) => x.id === id);
   if (!inv) return null;
   const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
-  await addInvite(rt, pub, payload, inv.sender);
+  await addInvite(rt, pub, payload, inv.sender, inv.at ?? 0);
   await rt.store.setMeta(invitesKey(pub), list.filter((x) => x.id !== id));
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event('daybook5:ready'));
@@ -1193,7 +1203,7 @@ export async function addInviteFromLink(payload: SharePayload, sender = ''): Pro
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
   const pub = await rt.cfg.signer.getPublicKey();
-  await addInvite(rt, pub, payload, sender);
+  await addInvite(rt, pub, payload, sender, Date.now());
 }
 
 export async function v5Members(): Promise<string[]> {

@@ -10,7 +10,7 @@ import {
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
-import { calRecipients, markDeletedCalendar, v5Stats } from './syncv5';
+import { addInviteFromLink, calRecipients, markDeletedCalendar, v5Stats } from './syncv5';
 import { isCalendarDeleted } from './deletedCals';
 
 const memStore = new Map<string, string>();
@@ -639,6 +639,14 @@ describe('deleted calendars + recovery', () => {
     await v5Round({ legacyRows: [], client, now: clock + 10_000 });
     expect(keyring.current('c1')).toBeNull();
     expect(v5db.v5KeyringCalendars().some((c) => c.id === 'c1')).toBe(false);
+  });
+
+  it('a manual fresh link re-shares a deleted calendar; the old tombstone does not win', async () => {
+    await markDeletedCalendar('c8');
+    expect(isCalendarDeleted('c8')).toBe(true);
+    await addInviteFromLink(buildSharePayload({ cal: 'c8', epoch: 0, key: createCalendarKey(), role: 'write', name: 'Neu' }), 'alice');
+    expect(isCalendarDeleted('c8')).toBe(false);
+    expect(keyring.current('c8')).not.toBeNull();
   });
 
   it('keeps keyring color/name in the UI fallback list', async () => {
