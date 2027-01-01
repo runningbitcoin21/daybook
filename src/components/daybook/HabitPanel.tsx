@@ -328,18 +328,32 @@ function ValueCard({
     : null;
   const remaining =
     goal && vs.current != null ? Math.max(0, (goal.direction ?? 'down') === 'down' ? vs.current - goal.target : goal.target - vs.current) : null;
-  const shownText = vs.current != null ? String(roundTo(vs.current, dec)).replace('.', ',') : '';
+  // Optimistic value: tap shows immediately, writes are serialized so rapid taps land in order.
+  const [pending, setPending] = useState<number | null>(null);
+  const writeRef = useRef<Promise<void>>(Promise.resolve());
+  const optimistic = pending != null && !(vs.current != null && vs.currentIso === today && roundTo(vs.current, dec) === pending) ? pending : null;
+  const shown = optimistic ?? vs.current;
+  const shownText = shown != null ? String(roundTo(shown, dec)).replace('.', ',') : '';
   async function commit(raw: string) {
     const n = Number(raw.trim().replace(',', '.'));
     if (!Number.isFinite(n) || raw.trim() === '') return;
     const next = roundTo(n, dec);
     if (vs.current != null && roundTo(vs.current, dec) === next && vs.currentIso === today) return;
-    await onSet(habit.id, today, next);
+    setPending(next);
+    writeRef.current = writeRef.current.catch(() => undefined).then(async () => {
+      try { await onSet(habit.id, today, next); } catch { setPending(null); }
+    });
+    await writeRef.current;
   }
-  async function bump(delta: number) {
-    const base = vs.current ?? 0;
+  function bump(delta: number) {
+    const base = optimistic ?? vs.current ?? 0;
     const next = roundTo(base + delta, dec);
-    await onSet(habit.id, today, next);
+    setPending(next);
+    haptic(9);
+    writeRef.current = writeRef.current.catch(() => undefined).then(async () => {
+      try { await onSet(habit.id, today, next); } catch { setPending(optimistic ?? vs.current ?? null); }
+    });
+    return writeRef.current;
   }
   const dot = dotOf(habit.color);
   if (compact) {
@@ -361,13 +375,13 @@ function ValueCard({
             type="button"
             aria-label={`${habit.name}: weniger`}
             onClick={() => void bump(-step)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+            className={cn('flex size-9 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
           >
             <Minus className="size-3.5" aria-hidden="true" />
           </button>
           <div className="flex shrink-0 items-baseline gap-0.5">
             <input
-              key={`${habit.id}:${vs.current ?? ''}:${vs.currentIso ?? ''}`}
+              key={`${habit.id}:${shown ?? ''}:${optimistic != null ? 'o' : vs.currentIso ?? ''}`}
               defaultValue={shownText}
               onBlur={(e) => void commit(e.target.value)}
               onKeyDown={(e) => {
@@ -379,7 +393,7 @@ function ValueCard({
               inputMode="decimal"
               aria-label={`${habit.name} heute (${habit.unit || 'Wert'})`}
               placeholder="—"
-              className="w-[3.9rem] border-0 bg-transparent p-0 text-right text-lg font-semibold tabular-nums shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0"
+              className={cn('w-[3.9rem] border-0 bg-transparent p-0 text-right text-lg font-semibold tabular-nums shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0', optimistic != null && 'text-primary')}
             />
             <span className="text-[11px] text-muted-foreground">{habit.unit}</span>
           </div>
@@ -387,7 +401,7 @@ function ValueCard({
             type="button"
             aria-label={`${habit.name}: mehr`}
             onClick={() => void bump(step)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+            className={cn('flex size-9 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
           >
             <Plus className="size-3.5" aria-hidden="true" />
           </button>
@@ -435,13 +449,13 @@ function ValueCard({
           type="button"
           aria-label={`${habit.name}: weniger`}
           onClick={() => void bump(-step)}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+          className={cn('flex size-11 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
         >
           <Minus className="size-4" aria-hidden="true" />
         </button>
         <div className="flex min-w-0 flex-1 items-baseline justify-center gap-1">
           <input
-            key={`${habit.id}:${vs.current ?? ''}:${vs.currentIso ?? ''}`}
+            key={`${habit.id}:${shown ?? ''}:${optimistic != null ? 'o' : vs.currentIso ?? ''}`}
             defaultValue={shownText}
             onBlur={(e) => void commit(e.target.value)}
             onKeyDown={(e) => {
@@ -453,7 +467,7 @@ function ValueCard({
             inputMode="decimal"
             aria-label={`${habit.name} heute (${habit.unit || 'Wert'})`}
             placeholder="—"
-            className="w-[5.5rem] border-0 bg-transparent p-0 text-center text-2xl font-semibold tabular-nums shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0"
+            className={cn('w-[5.5rem] border-0 bg-transparent p-0 text-center text-2xl font-semibold tabular-nums shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0', optimistic != null && 'text-primary')}
           />
           <span className="text-sm text-muted-foreground">{habit.unit}</span>
         </div>
@@ -461,7 +475,7 @@ function ValueCard({
           type="button"
           aria-label={`${habit.name}: mehr`}
           onClick={() => void bump(step)}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground active:scale-95"
+          className={cn('flex size-11 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
         >
           <Plus className="size-4" aria-hidden="true" />
         </button>
