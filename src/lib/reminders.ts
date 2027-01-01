@@ -129,7 +129,12 @@ export async function resync(tasks: { id: string; title: string; due: string | n
 export async function scheduleReminder(id: string, at: number | null, title: string) {
   if (!validReminderId(id) || !pushSupported() || permission() !== 'granted') return;
   try {
-    await call('POST', '/reminders', { id, at, title });
+    // Title stays on-device in CacheStorage (SW reads it on push); server gets only id+at.
+    if (at != null && 'caches' in window) {
+      const c = await caches.open('daybook-reminders');
+      await c.put(`/__reminder/${encodeURIComponent(id)}`, new Response(JSON.stringify({ title }), { headers: { 'Content-Type': 'application/json' } }));
+    }
+    await call('POST', '/reminders', { id, at });
   } catch {
     /* Erinnerung ist Beiwerk */
   }

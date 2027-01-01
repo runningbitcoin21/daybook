@@ -1,5 +1,13 @@
 # What's new
 
+## v0.11.15 — P0/P1 audit fixes (Zapstore GO)
+- Signed-only release APK (no debug fallback), apksigner fingerprint + versionCode check, SHA256SUMS incl. APK, release gated on APK success.
+- ingest drops forged/unsigned events (`verifyEvent`), forged-tombstone test.
+- Deploy: mount-safe clean (inode), deploy:next restores full root, verify-deploy 7 URLs + HTML↔bundle.
+- Privacy: reminder title never leaves device (CacheStorage→SW); push `{id,at}`; server logs no title.
+- Ops: `/healthz`, SIGTERM close, JSON access log, 1 MB client-alert rotation; login throttle (X-Real-IP, 10/min) + v4 login 10/min.
+- Onboarding key-loss warning; README status/relist; dependabot; uploads clean.
+
 ## v0.11.14 — Audit-ready (clean deploy, lazy panels, shared revoke, undo, push heal)
 - Clean builds: stable 2.5 MB / 14 assets (was 471 MB / 678); `deploy:stable` preserves `next/`.
 - Lazy panels (Settings/Notes/Contacts/Tasks/Habits) + Suspense; Lexical editor own 251-KB chunk.

@@ -177,11 +177,13 @@ export function createStore(path, { now = () => Date.now() } = {}) {
     setReminder(id, account, at, title) {
       const row = db.prepare('SELECT account FROM reminders WHERE id=?').get(id);
       if (row && row.account !== account) throw new ApiError(403, 'fremde Erinnerung');
+      // Privacy: no task title on the server or in push payloads; clients resolve titles locally.
+      void title;
       db.prepare('INSERT OR REPLACE INTO reminders (id, account, at, title, sent) VALUES (?,?,?,?,0)').run(
         id,
         account,
         at,
-        title,
+        '',
       );
     },
 
@@ -191,7 +193,7 @@ export function createStore(path, { now = () => Date.now() } = {}) {
 
     /** Fällige Erinnerungen aller Konten holen. */
     dueReminders(now) {
-      return db.prepare('SELECT id, account, title FROM reminders WHERE sent=0 AND at<=?').all(now);
+      return db.prepare('SELECT id, account, at, title FROM reminders WHERE sent=0 AND at<=?').all(now);
     },
 
     markReminderSent(id) {

@@ -76,20 +76,34 @@ self.addEventListener('fetch', (e) => {
 // Erinnerungen: Push zeigt eine Meldung, Tippen öffnet die App.
 self.addEventListener('push', (event) => {
   void caches.open('push-log').then((c) => c.put('/push-hit', new Response(String(Date.now()))));
-  let data = { title: 'Aufgabe fällig', body: '' };
+  let data = {};
   try {
     data = event.data ? event.data.json() : data;
   } catch {
     /* Text-Payload */
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || 'Daybook', {
-      body: data.body || '',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: data.id || 'daybook',
-      data: { url: '/?pane=tasks' },
-    }),
+    (async () => {
+      let title = data.title || '';
+      let body = data.body || '';
+      if (data.id && !title) {
+        try {
+          const c = await caches.open('daybook-reminders');
+          const hit = await c.match(`/__reminder/${encodeURIComponent(data.id)}`);
+          if (hit) {
+            const meta = await hit.json();
+            title = meta.title || '';
+          }
+        } catch { /* fall through */ }
+      }
+      await self.registration.showNotification(title || 'Aufgabe fällig', {
+        body: body || (title ? '' : 'Erinnerung'),
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: data.id || 'daybook',
+        data: { url: '/?pane=tasks' },
+      });
+    })(),
   );
 });
 

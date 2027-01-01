@@ -9,7 +9,7 @@ const buckets = new Map();
 const THROTTLE_OFF = process.env.NODE_ENV === 'test' || process.env.DAYBOOK_NO_THROTTLE === '1';
 function throttle(req, route, max, windowMs = 60_000) {
   if (THROTTLE_OFF) return;
-  const ip = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+  const ip = String(req.headers['x-real-ip'] ?? '').trim() || String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
   const key = `${route}:${ip}`;
   const t = Date.now();
   const b = buckets.get(key);
@@ -90,7 +90,7 @@ export async function handle(req, res, pathname, query, store) {
     }
 
     if (req.method === 'POST' && pathname === '/api/v1/login') {
-      throttle(req, 'login', 20);
+      throttle(req, 'login', 10);
       const data = await body(8192);
       json(res, 200, store.login(data.accountId, data.verifier));
       return true;

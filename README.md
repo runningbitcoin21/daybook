@@ -1,7 +1,7 @@
 # Daybook
 
 Local-first calendar, tasks, notes and habits — private by default, shared over Nostr relays.
-Runs as a PWA (phone + desktop) and as an Android app via Capacitor; listed on [Zapstore](https://zapstore.dev).
+Runs as a PWA (phone + desktop) and as an Android app via Capacitor. Status: **v0.11.15** (Zapstore listing currently delisted — relist with `zsp publish` after a green release).
 
 > **Status:** v0.10.0 — signer login (Amber/Bunker/NIP-07) + **Sync v6**: rev-LWW, snapshot index (30311/30312), key manifests (30310 d=cal), device acks (30313). Items stay addressable (kinds 30300–30307),
 > NIP-44 bodies, NIP-59 gift-wrap invites, calendar keys at rest (AES-GCM), keyring rotation with fallbacks,
@@ -44,7 +44,7 @@ npm run android:apk      # gradle assembleRelease (needs ANDROID_KEYSTORE_* env)
 
 ## Releases
 Tags `vX.Y.Z` on `main` → GitHub Actions builds the signed APK, makes a GitHub Release, and Zapstore
-picks it up from `zapstore.yaml`. `next` publishes `vX.Y.Z-beta` pre-releases.
+relist with `zsp publish` (`zapstore.yaml` in repo). `next` publishes `vX.Y.Z-beta` pre-releases.
 Source: GitHub primary · Codeberg mirror · NIP-34/NGit announcement.
 
 ## License

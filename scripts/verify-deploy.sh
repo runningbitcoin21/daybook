@@ -16,6 +16,7 @@ check() {
 }
 ROOT_ASSET=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)
 NEXT_ASSET=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' dist/next/index.html | head -1)
+check /healthz
 check /
 check /index.html
 check /sw.js

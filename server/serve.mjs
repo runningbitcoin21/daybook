@@ -200,10 +200,10 @@ export function createApp({ user, pass, secret, dist = DIST }) {
           try {
             await webpush.sendNotification(
               { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-              JSON.stringify({ title: 'Aufgabe fällig', body: reminder.title, id: reminder.id }),
+              JSON.stringify({ id: reminder.id, at: reminder.at, kind: 'reminder' }),
               { TTL: 3600, urgency: 'high' },
             );
-            console.log(`daybook: Push raus (${reminder.title})`);
+            console.log(`daybook: Push raus id=${String(reminder.id).slice(0, 12)}`);
           } catch (err) {
             console.log(`daybook: Push fehlgeschlagen ${err?.statusCode ?? ''} ${err?.body ?? err?.message ?? ''}`);
             if (err?.statusCode === 404 || err?.statusCode === 410) store.dropPush(sub.endpoint);
@@ -252,7 +252,31 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     return Buffer.concat(chunks).toString('utf8');
   }
 
+  // Per-IP throttle for the HTML login form (nginx sets X-Real-IP; never trust XFF alone).
+  const loginAttempts = new Map();
+  const loginIp = (req) => String(req.headers['x-real-ip'] ?? '').trim() || String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+  const loginAllowed = (req) => {
+    const ip = loginIp(req);
+    const now = Date.now();
+    const times = (loginAttempts.get(ip) ?? []).filter((t) => now - t < 60_000);
+    if (times.length >= 10) { loginAttempts.set(ip, times); return false; }
+    times.push(now);
+    loginAttempts.set(ip, times);
+    if (loginAttempts.size > 5000) loginAttempts.clear();
+    return true;
+  };
   return createServer(async (req, res) => {
+    const started = Date.now();
+    const pathOnly = (req.url ?? '/').split('?')[0];
+    res.on('finish', () => {
+      if (process.env.DAYBOOK_ACCESS_LOG !== '0') {
+        console.log(JSON.stringify({ m: req.method, p: pathOnly, s: res.statusCode, ms: Date.now() - started }));
+      }
+    });
+    if (req.method === 'GET' && pathOnly === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ ok: true, pid: process.pid, uptime: Math.round(process.uptime()) }));
+    }
     // TEMPORARY handshake diagnostics: the browser POSTs one JSON line per
     // NIP-46 step so the server side can see what the phone actually did.
     // Guarded by a shared-secret query key (the browser holds the same key),
@@ -266,7 +290,9 @@ export function createApp({ user, pass, secret, dist = DIST }) {
         for await (const chunk of req) { size += chunk.length; if (size > 2048) break; chunks.push(chunk); }
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const line = { ts: new Date().toISOString(), step: String(parsed.step ?? 'alert').slice(0, 64), msg: String(parsed.msg ?? '').slice(0, 240), cal: String(parsed.cal ?? '').slice(0, 40), build: String(parsed.build ?? '').slice(0, 24), ver: String(parsed.ver ?? '').slice(0, 32) };
-        await appendFile(process.env.DAYBOOK_ALERT_LOG || '/opt/data/logs/daybook-client-alerts.jsonl', `${JSON.stringify(line)}\n`);
+        const alertFile = process.env.DAYBOOK_ALERT_LOG || '/opt/data/logs/daybook-client-alerts.jsonl';
+        try { const ast = await stat(alertFile); if (ast.size > 1_000_000) await rename(alertFile, `${alertFile}.1`); } catch { /* first write */ }
+        await appendFile(alertFile, `${JSON.stringify(line)}\n`);
       } catch { /* best effort */ }
       res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
       return res.end();
@@ -319,6 +345,10 @@ export function createApp({ user, pass, secret, dist = DIST }) {
     }
 
     if (req.method === 'POST' && requestUrl.pathname === '/login') {
+      if (!loginAllowed(req)) {
+        res.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '60' });
+        return res.end(loginPage({ error: true }));
+      }
       const body = await readFormBody(req);
       const params = new URLSearchParams(body ?? '');
       const candidate = Buffer.from(
@@ -465,9 +495,16 @@ function main() {
     );
   }
   const port = Number(process.env.DAYBOOK_PORT || 8611);
-  createApp({ user: USER, pass: PASS, secret }).listen(port, '0.0.0.0', () => {
+  const server = createApp({ user: USER, pass: PASS, secret }).listen(port, '0.0.0.0', () => {
     console.log(`daybook: serving ${DIST} on 0.0.0.0:${port} (session login + basic auth)`);
   });
+  const stop = () => {
+    console.log('daybook: SIGTERM, closing');
+    server.close(() => process.exit(0));
+    setTimeout(() => { server.closeAllConnections?.(); process.exit(0); }, 3000).unref?.();
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

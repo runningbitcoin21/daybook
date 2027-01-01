@@ -197,7 +197,7 @@ describe('Erinnerungen', () => {
     expect((await req('POST', '/api/v1/reminders', { id: 'r1', at, title: 'Müll' }, a.token)).status).toBe(200);
 
     const due = store.dueReminders(Date.now() + 120_000);
-    expect(due.map((r) => r.title)).toContain('Müll');
+    expect(due.map((r) => r.title)).toEqual(['']); // privacy: title never leaves device
 
     await req('POST', '/api/v1/reminders', { id: 'r1', at: null, title: 'Müll' }, a.token);
     expect(store.dueReminders(Date.now() + 120_000).map((r) => r.id)).not.toContain('r1');
