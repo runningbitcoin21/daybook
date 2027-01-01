@@ -1,7 +1,7 @@
 # Daybook
 
 Local-first calendar, tasks, notes and habits — private by default, shared over Nostr relays.
-Runs as a PWA (phone + desktop) and as an Android app via Capacitor. Status: **v0.11.17** (Zapstore listing currently delisted — relist with `zsp publish` after a green release).
+Runs as a PWA (phone + desktop) and as an Android app via Capacitor. Status: **v0.11.18** (Zapstore listing currently delisted — relist with `zsp publish` after a green release).
 
 > **Status:** v0.11.15 — signer login (Amber/Bunker/NIP-07) + **Sync v6**: rev-LWW, snapshot index (30311/30312), key manifests (30310 d=cal), device acks (30313). Items stay addressable (kinds 30300–30307),
 > NIP-44 bodies, NIP-59 gift-wrap invites, calendar keys at rest (AES-GCM), keyring rotation with fallbacks,

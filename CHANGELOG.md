@@ -1,3 +1,6 @@
+## v0.11.18 — Invite login grace
+- Empty-keyring rescan attempts + 6 s wrap query; seenAt 60 s grace; 4 s banner poll; known epoch<=cur dropped on reconcile.
+
 ## v0.11.17 — Budget metric
 - check-bundle sums modulepreload graph (327.6 KB gz ≤ 330); qrcode dynamic import; lexical preload stripped; verify-deploy requires next entry.
 

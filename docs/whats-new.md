@@ -1,5 +1,9 @@
 # What's new
 
+## v0.11.18 — Invite grace for Amber logins
+- Empty keyring forces wrap rescan (max 6 rounds, 6 s query); `seenAt`-based 60 s grace hides partner shares while self-wrap/backup restores; banner poll 4 s; reconcile drops epoch≤cur.
+- Higher epoch stays a real invite (revoke gate); 16 sync tests incl. same-round self-wrap + grace.
+
 ## v0.11.17 — Bundle/Budget + deploy assert (F-33…F-35)
 - Initial modulepreload sum **327.6 KB gz** (budget 330): qrcode lazy on login QR, lexical only via lazy editor, natural vendor split, ui merged into react, lexical preload stripped.
 - `verify-deploy` fails when `dist/next/index.html`/asset missing; README/CHANGELOG 0.11.16/17 synced.
