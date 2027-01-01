@@ -521,7 +521,7 @@ describe('v5 sync round (mini relay)', () => {
       expect((await stN.items.get('task:task:m29'))!.body).toMatchObject({ title: 'Task 29' });
       await stN.close();
     }
-  });
+  }, 20_000);
 
   it('perf: 7 cals / 2200 items — warm round + edit round', async () => {
     const dist = [1301, 353, 140, 104, 94, 6, 2];

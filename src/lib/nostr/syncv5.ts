@@ -7,7 +7,7 @@ import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
 import { isRevoked as isRevokedByPub, markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
-import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
+import { deletedCalendarEntries, isCalendarDeleted, markCalendarDeleted, mergeDeletedCalendar, unmarkCalendarDeleted } from './deletedCals';
 import { markCalRevoked, resolveCalRevoked } from './revokedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
@@ -56,6 +56,8 @@ const calMembersKey = (pub: string) => `v5:calMembers:${pub}`;
 const healthKey = (pub: string) => `v5:health:${pub}`;
 const ackPullKey = (pub: string) => `v6:ackPullAt:${pub}`;
 const tombCalsKey = (pub: string) => `v6:tombCals:${pub}`;
+const TOMB_KIND = 30078;
+const TOMB_D = 'daybook:tombstones';
 /** Remember that this device deleted a calendar (prevents peer-tombstone self-heal from resurrecting it). */
 export async function markDeletedCalendar(cal: string): Promise<void> {
   markCalendarDeleted(cal);
@@ -64,7 +66,28 @@ export async function markDeletedCalendar(cal: string): Promise<void> {
   const pub = await rt.cfg.signer.getPublicKey();
   const cur = (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? [];
   if (!cur.includes(cal)) await rt.store.setMeta(tombCalsKey(pub), [...cur, cal].slice(-100));
+  void publishDeletedCals().catch(() => undefined);
 }
+/** Publish this device's hard-tombstone list to the relay, encrypted to self (NIP-78 30078,
+ *  d=daybook:tombstones). A fresh install/reinstall restores them before any wrap/manifest pull. */
+export async function publishDeletedCals(): Promise<number> {
+  const rt = getV5Runtime();
+  if (!rt) return 0;
+  const cals = deletedCalendarEntries();
+  if (cals.length === 0) return 0;
+  const relays = rt.cfg.relays ?? [];
+  if (relays.length === 0) return 0;
+  const pub = await rt.cfg.signer.getPublicKey();
+  const content = await rt.cfg.signer.nip44Encrypt(pub, JSON.stringify({ v: 1, cals }));
+  const ev = await rt.cfg.signer.signEvent({
+    kind: TOMB_KIND, created_at: Math.floor(Date.now() / 1000), tags: [['d', TOMB_D]], content,
+  });
+  const client = clientFor(relays);
+  await client.publishFast(ev, relays, 1800);
+  dlog('sync', `tombstones published n=${cals.length}`);
+  return cals.length;
+}
+
 /** Forget queued invites for a calendar the user just deleted (old wraps are stale anyway). */
 export async function dropPendingInvitesFor(cal: string): Promise<void> {
   const rt = getV5Runtime();
@@ -165,6 +188,26 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
   dlog('step', '0:getpub');
   const pub = await rt.cfg.signer.getPublicKey();
+  // Restore tombstones from relay (fresh install) and from the local v5 meta before any merge.
+  try {
+    for (const cal of (await rt.store.getMeta<string[]>(tombCalsKey(pub))) ?? []) {
+      if (!isCalendarDeleted(cal)) mergeDeletedCalendar(cal, Date.now());
+    }
+    const tombPullKey = `v6:tombPullAt:${pub}`;
+    const tombPulled = (await rt.store.getMeta<number>(tombPullKey)) ?? 0;
+    if (client && Date.now() - tombPulled > 3600_000) {
+      await rt.store.setMeta(tombPullKey, Date.now());
+      const evs = await client.queryFast({ kinds: [TOMB_KIND], authors: [pub], '#d': [TOMB_D], limit: 5 }, relays, 280);
+      const best = evs.sort((a, b) => b.created_at - a.created_at)[0];
+      if (best) {
+        const plain = await rt.cfg.signer.nip44Decrypt(pub, best.content);
+        const box = JSON.parse(plain) as { cals?: [string, number][] };
+        let merged = 0;
+        for (const [cal, at] of box.cals ?? []) if (mergeDeletedCalendar(cal, at)) merged += 1;
+        if (merged > 0) dlog('sync', `tombstones learned +${merged}`);
+      }
+    }
+  } catch { /* tombstone sync is best effort; local list still applies */ }
   // Hard tombstones: a cal deleted on this device must not survive in the keyring after a bad merge.
   {
     let purged = 0;
@@ -1158,6 +1201,7 @@ export async function acceptV5InviteById(id: string): Promise<PendingV5Invite | 
   const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
   unmarkCalendarDeleted(payload.cal);
   await addInvite(rt, pub, payload, inv.sender, inv.at ?? 0);
+  void publishDeletedCals().catch(() => undefined);
   await rt.store.setMeta(invitesKey(pub), list.filter((x) => x.id !== id));
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event('daybook5:ready'));
@@ -1212,6 +1256,7 @@ export async function addInviteFromLink(payload: SharePayload, sender = ''): Pro
   const pub = await rt.cfg.signer.getPublicKey();
   unmarkCalendarDeleted(payload.cal);
   await addInvite(rt, pub, payload, sender, Date.now());
+  void publishDeletedCals().catch(() => undefined);
 }
 
 export async function v5Members(): Promise<string[]> {

@@ -23,6 +23,19 @@ export function isCalendarDeleted(cal: string): boolean {
   return Boolean(cal && readMap()[cal]);
 }
 
+export function deletedCalendarEntries(): [string, number][] {
+  return Object.entries(readMap());
+}
+
+export function mergeDeletedCalendar(cal: string, at: number): boolean {
+  if (!cal || !Number.isFinite(at) || at <= 0) return false;
+  const map = readMap();
+  if (map[cal] && map[cal] >= at) return false;
+  map[cal] = at;
+  writeMap(map);
+  return true;
+}
+
 export function deletedCalendarAt(cal: string): number {
   return (cal && readMap()[cal]) || 0;
 }
