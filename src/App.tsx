@@ -65,9 +65,13 @@ export default function App() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
-    if (params.get('frisch') || window.location.search.includes('frisch=')) {
+    if (params.get('frisch')) {
       // Hard reset for "Neues Konto": old keyring/device/keysafe must not leak into the new pubkey.
       wipeDaybookLocal();
+      // Consume the flag: a later reload must NOT wipe the freshly created account's keyring.
+      params.delete('frisch');
+      const q = params.toString();
+      window.history.replaceState(null, '', `${window.location.pathname}${q ? `?${q}` : ''}${window.location.hash}`);
     } else if (params.get('reset') === '1') {
       localStorage.removeItem('daybook4:token');
     }
