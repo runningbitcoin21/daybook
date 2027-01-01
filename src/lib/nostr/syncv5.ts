@@ -165,6 +165,14 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   const client = opts.client ?? (relays.length > 0 ? clientFor(relays) : null);
   dlog('step', '0:getpub');
   const pub = await rt.cfg.signer.getPublicKey();
+  // Hard tombstones: a cal deleted on this device must not survive in the keyring after a bad merge.
+  {
+    let purged = 0;
+    for (const p of rt.cfg.keyring.all()) {
+      if (isCalendarDeleted(p.cal)) { rt.cfg.keyring.remove(p.cal, p.epoch); purged += 1; }
+    }
+    if (purged > 0) { saveKeyring(rt.cfg.keyring); dlog('sync', `deleted-keyring purged ${purged}`); }
+  }
   dlog('step', '0:pub-ok');
   const nowMs = () => opts.now ?? rt.cfg.now?.() ?? Date.now();
   const sctx = { store: rt.store, keyring: rt.cfg.keyring, signer: rt.cfg.signer, now: nowMs };
