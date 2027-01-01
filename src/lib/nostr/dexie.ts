@@ -313,4 +313,13 @@ export class DexieOutbox {
   async sizeLive(): Promise<number> {
     return (await this.db.outbox.toArray()).filter((r) => !r.dead).length;
   }
+
+  async debugTop(n = 5): Promise<{ live: number; dead: number; top: string[] }> {
+    const rows = await this.db.outbox.toArray();
+    const dead = rows.filter((r) => r.dead).length;
+    const top = rows.filter((r) => !r.dead).sort((a, b) =>
+      Math.max(0, ...Object.values(b.attempts)) - Math.max(0, ...Object.values(a.attempts))).slice(0, n)
+      .map((r) => `${r.address.slice(0, 10)}:${r.relays.length}r:${Object.values(r.attempts).join('/')}`);
+    return { live: rows.length - dead, dead, top };
+  }
 }

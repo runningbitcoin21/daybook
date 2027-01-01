@@ -13,6 +13,10 @@ const stub = {
 
 describe('wipeDaybookLocal', () => {
   afterEach(() => { delete (globalThis as { localStorage?: unknown }).localStorage; mem.clear(); });
+  it('is a no-op on empty storage', () => {
+    (globalThis as { localStorage?: unknown }).localStorage = stub;
+    expect(wipeDaybookLocal()).toEqual([]);
+  });
   it('removes daybook4/5/colon keys and keeps unrelated', () => {
     (globalThis as { localStorage?: unknown }).localStorage = stub;
     stub.setItem('daybook5:keyring:abc', '[1]');

@@ -100,6 +100,10 @@ export async function dropPendingInvitesFor(cal: string): Promise<void> {
   const keep = list.filter((x) => x.cal !== cal);
   if (keep.length !== list.length) await rt.store.setMeta(invitesKey(pub), keep);
 }
+/** Never publish a snapshot index that we know is incomplete (peer count would shrink). */
+export function snapshotPublishAllowed(probeBad: boolean, missing: number | undefined): boolean {
+  return !probeBad && !((missing ?? 0) > 0);
+}
 export interface CalHealth { cal: string; at: number; pages: number; fresh: number; pulled: number; newest: number; error?: string;
   local?: number; snap?: number; missing?: number; stale?: number; peer?: { count: number; diff: boolean }[] }
 const lastFullKey = (pub: string) => `v5:lastFull:${pub}`;
@@ -641,8 +645,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     if (labelsDirty) saveKeyring(rt.cfg.keyring);
   }
 
-  // 1b3) undo orphan-repair misassignments: body.calendarId (or relay history c-tag) points to a known calendar
-  {
+  // 1b3) undo orphan-repair misassignments … (decrypts every row: 1×/h, not every round)
+  const healAtKey = `v6:healAt:${pub}`;
+  if (Date.now() - ((await rt.store.getMeta<number>(healAtKey)) ?? 0) > 3600_000) {
+    await rt.store.setMeta(healAtKey, Date.now());
     const cals = await rt.store.live('calendar');
     const knownCals = new Set(cals.map((c) => c.id));
     const nameById = new Map(cals.map((c) => [c.id, String((c.body ?? rt.repo.read(c))?.name ?? '')]));
@@ -817,9 +823,9 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     }
     const ackAt0 = (await rt.store.getMeta<number>(ackPullKey(pub))) ?? 0;
     let acksByCal: Record<string, { count: number; diff: boolean }[]> | null = null;
-    if (client && nowMs() - ackAt0 > 20_000) {
+    if (client && nowMs() - ackAt0 > 300_000) {
       try {
-        const all = await Promise.race([pullAcksMany(sctx, pub, calPull, client, relays), new Promise<Record<string, never[]>>((res) => setTimeout(() => res({}), 8000))]);
+        const all = await Promise.race([pullAcksMany(sctx, pub, calPull, client, relays), new Promise<Record<string, never[]>>((res) => setTimeout(() => res({}), 3000))]);
         const localHashes: Record<string, string> = {};
         for (const cal of calPull) localHashes[cal] = stateHash(localEntries(await rt.store.list(undefined, cal), cal));
         acksByCal = {};
@@ -886,7 +892,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           for (const ev of evs) uniq.set(ev.id, ev);
           for (const ev of uniq.values()) { pulled += 1; newest = Math.max(newest, ev.created_at); newestSeen = Math.max(newestSeen, ev.created_at); pulledIds.add(ev.id); }
           if (uniq.size > 0) result.applied += await rt.repo.ingestEvents([...uniq.values()]);
-          for (const st of stale.slice(0, 150)) {
+          for (const st of stale.slice(0, 600)) {
             const row = localByD.get(addressFor(st.type, st.id, st.iso));
             if (!row) continue;
             const rev = rowRev(row);
@@ -957,7 +963,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         }
         if (client) {
           const tP = Date.now();
-          const pubRes = probeBad ? null : await publishSnapshotIfChanged(sctx, pub, cal, client, relays);
+          const pubRes = snapshotPublishAllowed(probeBad, meta.missing) ? await publishSnapshotIfChanged(sctx, pub, cal, client, relays) : null;
           const cmNow = (await rt.store.getMeta<Record<string, string[]>>(calMembersKey(pub))) ?? {};
           const rvNow = (await rt.store.getMeta<Record<string, string[]>>(`v6:revokedMap:${pub}`)) ?? {};
           await publishOwnerProofIfChanged(sctx, pub, cal, { members: cmNow[cal] ?? [], revoked: rvNow[cal] ?? [] }, client, relays).catch(() => false);
@@ -1021,6 +1027,7 @@ export function setSyncPaused(on: boolean): void {
 /** One sync round; concurrent callers (tick + button) share the running round. */
 export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   if (isSyncPaused()) return Promise.resolve({ migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] });
+  if (typeof document !== 'undefined' && document.hidden) return Promise.resolve({ migrated: 0, pushed: 0, pulled: 0, applied: 0, wraps: 0, pending: 0, changed: false, reports: [] });
   if (roundInFlight) return roundInFlight;
   const t0 = Date.now();
   dlog('round', `start keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
@@ -1037,7 +1044,8 @@ export function v5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   };
   roundInFlight = runGuarded()
     .then((r) => {
-      dlog('round', `done ms=${Date.now() - t0} mig=${r.migrated} push=${r.pushed} pull=${r.pulled} app=${r.applied} wraps=${r.wraps} keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
+      const ms = Date.now() - t0;
+      dlog('round', `done ms=${ms}${ms > 120000 ? ' resumed-from-sleep' : ''} mig=${r.migrated} push=${r.pushed} pull=${r.pulled} app=${r.applied} wraps=${r.wraps} keys=${getV5Runtime()?.cfg.keyring.all().length ?? 0}`);
       return r;
     })
     .catch((e) => {
@@ -1586,6 +1594,7 @@ export interface V5Stats {
   selfwrapped: number;
   seenWraps: number;
   calHealth: (CalHealth & { locked: number })[];
+  outbox: { live: number; dead: number; top: string[] };
 }
 
 export async function v5Stats(): Promise<V5Stats | null> {
@@ -1608,6 +1617,8 @@ export async function v5Stats(): Promise<V5Stats | null> {
   const seen = await rt.store.getMeta<string[]>(seenWrapsKey(pub));
   const bf = await rt.store.getMeta<string[]>(backfillKey(pub));
   const hm = (await rt.store.getMeta<Record<string, CalHealth>>(healthKey(pub))) ?? {};
+  const ob = await (rt.outbox as unknown as { debugTop?: (n?: number) => Promise<{ live: number; dead: number; top: string[] }> }).debugTop?.(5);
+  const keyCals = new Set(rt.cfg.keyring.all().map((p) => p.cal));
   return {
     keys: rt.cfg.keyring.all().map((p) => ({ cal: p.cal, epoch: p.epoch, role: p.role })),
     items: rows.length,
@@ -1618,7 +1629,8 @@ export async function v5Stats(): Promise<V5Stats | null> {
     backfill: bf ?? [],
     selfwrapped: m?.length ?? 0,
     seenWraps: seen?.length ?? 0,
-    calHealth: Object.values(hm).map((h) => ({ ...h, locked: lockedByCal[h.cal] ?? 0 })),
+    calHealth: Object.values(hm).filter((h) => keyCals.has(h.cal)).map((h) => ({ ...h, locked: lockedByCal[h.cal] ?? 0 })),
+    outbox: ob ?? { live: 0, dead: 0, top: [] },
   };
 }
 

@@ -1,3 +1,9 @@
+## v0.11.20 — Sync round cost + snapshot guard
+- Snapshot never published from incomplete index (`missing>0`/probeBad); 273 stale repaired in one round (slice 600, keep createdAt).
+- Self-heal orphan scan 1×/h; acks 5 min (3 s cap); hidden tab skips round; `resumed-from-sleep` on ms>120 s.
+- Personal rows (tasks/notes/habits/logs/goals, no cal tag) pulled every round (newest 500); deleted=hard tombstone + NIP-78 30078 tombstone sync; backup key recovery decrypts AES box and retries while keys=0; localOnly round when another tab holds the lock; deterministic remote master.
+- Diag: outbox live/dead/top, health only key calendars, peer flag only when converged.
+
 ## v0.11.19 — Auth/Ops hygiene
 - Token TTL 7 d, `POST /api/v1/logout-all` + Settings button; local account:key sealed with device secret (no raw master next to keyring).
 - Body limits per route (64 K default, 16 M push), SSE cap 4/account, no `?token=`.

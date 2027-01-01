@@ -10,7 +10,7 @@ import {
   LocalSigner, CalendarKeyring,
 } from './index';
 import * as v5db from './v5db';
-import { addInviteFromLink, calRecipients, markDeletedCalendar, v5Stats } from './syncv5';
+import { addInviteFromLink, calRecipients, markDeletedCalendar, snapshotPublishAllowed, v5Stats } from './syncv5';
 import { isCalendarDeleted } from './deletedCals';
 
 const memStore = new Map<string, string>();
@@ -613,6 +613,15 @@ describe('privacy: calendar recipients', () => {
   });
 });
 
+
+describe('snapshot publish guard', () => {
+  it('does not publish when a peer row is missing or probe failed', () => {
+    expect(snapshotPublishAllowed(false, 0)).toBe(true);
+    expect(snapshotPublishAllowed(false, undefined)).toBe(true);
+    expect(snapshotPublishAllowed(false, 1)).toBe(false);
+    expect(snapshotPublishAllowed(true, 0)).toBe(false);
+  });
+});
 
 describe('deleted calendars + recovery', () => {
   it('deleting a calendar drops its key and never resurrects it after reload/round', async () => {
