@@ -7,7 +7,7 @@ import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
 import { isRevoked as isRevokedByPub, markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
-import { deletedCalendarAt, isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
+import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
 import { markCalRevoked, resolveCalRevoked } from './revokedCals';
 import type { ItemRow } from './dexie';
 import { migrateV4Rows } from './migrate';
@@ -301,7 +301,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         }
         continue;
       }
-      if (isCalendarDeleted(pl.cal) && q.createdAt <= deletedCalendarAt(pl.cal)) continue;
+      if (isCalendarDeleted(pl.cal)) continue;
       await addPendingInvite(rt, pub, {
         id: q.id, cal: pl.cal, epoch: pl.epoch, key: pl.key,
         role: pl.role, name: pl.name, sender: q.opened.sender, at: q.createdAt,
@@ -1055,13 +1055,11 @@ async function oldCalendarLabel(rt: Rt, cal: string, client: RelayClient | null,
   return {};
 }
 
-async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string, at = 0): Promise<void> {
-  if (isCalendarDeleted(payload.cal)) {
-    // Tombstone wins over every older wrap/manifest: only a share created AFTER the delete
-    // is a deliberate re-share. Owner auto-wraps keep the old created_at and stay dead.
-    if (!sender || sender === pub || !at || at <= deletedCalendarAt(payload.cal)) return;
-    unmarkCalendarDeleted(payload.cal);
-  }
+async function addInvite(rt: Rt, pub: string, payload: SharePayload, sender: string, _at = 0): Promise<void> {
+  // Deleted = deleted: owner auto-wraps/manifests/pending re-shares never resurrect it
+  // (NIP-59 randomizes wrap created_at ±2 days, so timestamps can't tell old from new).
+  // Only an explicit user action (accept button / link / addInviteFromLink) clears the tombstone.
+  if (isCalendarDeleted(payload.cal)) return;
   const isNew = !rt.cfg.keyring.keyFor(payload.cal, payload.epoch);
   rt.cfg.keyring.add(payload);
   resolveCalRevoked(payload.cal, payload.epoch);
@@ -1150,6 +1148,7 @@ export async function acceptV5InviteById(id: string): Promise<PendingV5Invite | 
   const inv = list.find((x) => x.id === id);
   if (!inv) return null;
   const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
+  unmarkCalendarDeleted(payload.cal);
   await addInvite(rt, pub, payload, inv.sender, inv.at ?? 0);
   await rt.store.setMeta(invitesKey(pub), list.filter((x) => x.id !== id));
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -1203,6 +1202,7 @@ export async function addInviteFromLink(payload: SharePayload, sender = ''): Pro
   const rt = getV5Runtime();
   if (!rt) throw new Error('v5 inactive');
   const pub = await rt.cfg.signer.getPublicKey();
+  unmarkCalendarDeleted(payload.cal);
   await addInvite(rt, pub, payload, sender, Date.now());
 }
 
