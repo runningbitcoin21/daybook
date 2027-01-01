@@ -61,6 +61,20 @@ function quickTimes(_start: string): { label: string; start: string; end: string
   return slots.map((slot) => ({ ...slot, end: plus(slot.start, 60) }));
 }
 
+/** HH:MM + n Minuten (modulo Tag). */
+function addMinutes(time: string, minutes: number): string {
+  const [h, m] = time.split(':').map(Number);
+  const base = (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+  const total = (base + minutes + 1440 * 8) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+const DURATIONS = [
+  { label: '1 h', minutes: 60 },
+  { label: '1,5 h', minutes: 90 },
+  { label: '2 h', minutes: 120 },
+];
+
 /** Wochentagskürzel (MO..SU) eines ISO-Datums. */
 function weekdayOf(iso: string): string {
   const names = ['SU', 'MO', 'DI', 'MI', 'DO', 'FR', 'SA'];
@@ -173,7 +187,11 @@ export function EventDialog({
                   id="event-start"
                   type="time"
                   value={draft.startTime}
-                  onChange={(e) => patch({ startTime: e.target.value })}
+                  onChange={(e) => {
+                    const startTime = e.target.value;
+                    // Default: Ende = Start + 30 min, sobald eine Startzeit gesetzt ist.
+                    patch({ startTime, endTime: startTime ? addMinutes(startTime, 30) : '' });
+                  }}
                 />
               </div>
               <div className="grid gap-2">
@@ -187,6 +205,32 @@ export function EventDialog({
               </div>
             </div>
           )}
+
+          {!draft.allDay ? (
+            <div className="flex flex-wrap items-center gap-1" aria-label="Dauer">
+              <span className="mr-1 text-[11px] text-muted-foreground">Dauer</span>
+              {DURATIONS.map((d) => {
+                const end = draft.startTime ? addMinutes(draft.startTime, d.minutes) : '';
+                const active = Boolean(end && draft.endTime === end);
+                return (
+                  <button
+                    key={d.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => draft.startTime && patch({ endTime: addMinutes(draft.startTime, d.minutes) })}
+                    className={cn(
+                      'h-8 rounded-full border px-2.5 text-xs',
+                      active
+                        ? 'border-primary bg-primary/15 font-medium text-primary'
+                        : 'border-border/60 text-muted-foreground hover:bg-muted',
+                    )}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           {!draft.allDay ? (
             <div className="flex flex-wrap gap-1" aria-label="Schnellwahl Uhrzeit">
