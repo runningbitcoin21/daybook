@@ -459,6 +459,18 @@ export default function App() {
           ) : null}
           {busy && remoteKind ? <p className="text-xs text-muted-foreground">Signer: {remoteKind} …</p> : null}
         </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-1 w-full text-muted-foreground"
+          disabled={busy || phase === 'loading'}
+          onClick={() => {
+            if (!window.confirm('Neues Konto auf diesem Gerät anlegen? Lokale Daten/Keys dieses Geräts werden geleert — das alte Konto bleibt auf Relay/Backup.')) return;
+            void clearDevice();
+          }}
+        >
+          Neues Konto / Registrieren
+        </Button>
         <span className="hidden" data-build={randomHex(3)} />
       </main>
     );

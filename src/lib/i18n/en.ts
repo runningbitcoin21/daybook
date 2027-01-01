@@ -32,6 +32,8 @@ const en: Record<string, string> = {
   "Lokal, verschlüsselt auf Nostr": "Local, encrypted on Nostr",
   "Sperren": "Lock",
   "Abmelden": "Log out",
+  "Neues Konto / Registrieren": "New account / Sign up",
+  "Neues Konto auf diesem Gerät anlegen? Lokale Daten/Keys dieses Geräts werden geleert — das alte Konto bleibt auf Relay/Backup.": "Create a new account on this device? Local data/keys on this device are cleared — the old account stays on relays/backup.",
   "Sitzung beenden — neu mit Passphrase oder Signer einloggen.": "End session — sign in again with passphrase or signer.",
   "Abmelden?": "Log out?",
   "Die Sitzung endet und die App ist zu. Danach kannst du dich mit Passphrase, Amber, Bunker oder NIP-07 neu einloggen. Deine Daten bleiben auf dem Gerät.": "The session ends and the app closes. Then sign in again with passphrase, Amber, Bunker or NIP-07. Your data stays on this device.",
