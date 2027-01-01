@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   BarChart3,
   CalendarDays,
@@ -331,6 +331,7 @@ function ValueCard({
   // Optimistic value: tap shows immediately, writes are serialized so rapid taps land in order.
   const [pending, setPending] = useState<number | null>(null);
   const writeRef = useRef<Promise<void>>(Promise.resolve());
+  const pressRef = useRef<{ t?: number; i?: number; suppress?: boolean }>({});
   const optimistic = pending != null && !(vs.current != null && vs.currentIso === today && roundTo(vs.current, dec) === pending) ? pending : null;
   const shown = optimistic ?? vs.current;
   const shownText = shown != null ? String(roundTo(shown, dec)).replace('.', ',') : '';
@@ -355,6 +356,25 @@ function ValueCard({
     });
     return writeRef.current;
   }
+  // Long-press repeat (500 ms → 9 Hz) for big jumps; quick tap = one step and is always suppressed click-proof.
+  function pressStart(delta: number) {
+    pressRef.current.suppress = true;
+    void bump(delta);
+    window.clearTimeout(pressRef.current.t);
+    window.clearInterval(pressRef.current.i);
+    pressRef.current.t = window.setTimeout(() => {
+      pressRef.current.i = window.setInterval(() => void bump(delta), 110);
+    }, 500);
+  }
+  function pressEnd() {
+    window.clearTimeout(pressRef.current.t);
+    window.clearInterval(pressRef.current.i);
+    window.setTimeout(() => { pressRef.current.suppress = false; }, 80);
+  }
+  function clickBump(e: ReactMouseEvent, delta: number) {
+    if (pressRef.current.suppress) { e.preventDefault(); return; }
+    void bump(delta);
+  }
   const dot = dotOf(habit.color);
   if (compact) {
     return (
@@ -374,7 +394,11 @@ function ValueCard({
           <button
             type="button"
             aria-label={`${habit.name}: weniger`}
-            onClick={() => void bump(-step)}
+            onClick={(e) => clickBump(e, -step)}
+            onPointerDown={() => pressStart(-step)}
+            onPointerUp={pressEnd}
+            onPointerLeave={pressEnd}
+            onPointerCancel={pressEnd}
             className={cn('flex size-9 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
           >
             <Minus className="size-3.5" aria-hidden="true" />
@@ -400,7 +424,11 @@ function ValueCard({
           <button
             type="button"
             aria-label={`${habit.name}: mehr`}
-            onClick={() => void bump(step)}
+            onClick={(e) => clickBump(e, step)}
+            onPointerDown={() => pressStart(step)}
+            onPointerUp={pressEnd}
+            onPointerLeave={pressEnd}
+            onPointerCancel={pressEnd}
             className={cn('flex size-9 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
           >
             <Plus className="size-3.5" aria-hidden="true" />
@@ -448,7 +476,11 @@ function ValueCard({
         <button
           type="button"
           aria-label={`${habit.name}: weniger`}
-          onClick={() => void bump(-step)}
+          onClick={(e) => clickBump(e, -step)}
+          onPointerDown={() => pressStart(-step)}
+          onPointerUp={pressEnd}
+          onPointerLeave={pressEnd}
+          onPointerCancel={pressEnd}
           className={cn('flex size-11 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
         >
           <Minus className="size-4" aria-hidden="true" />
@@ -474,7 +506,11 @@ function ValueCard({
         <button
           type="button"
           aria-label={`${habit.name}: mehr`}
-          onClick={() => void bump(step)}
+          onClick={(e) => clickBump(e, step)}
+          onPointerDown={() => pressStart(step)}
+          onPointerUp={pressEnd}
+          onPointerLeave={pressEnd}
+          onPointerCancel={pressEnd}
           className={cn('flex size-11 shrink-0 items-center justify-center rounded-full border transition-transform duration-75 active:scale-90', optimistic != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground')}
         >
           <Plus className="size-4" aria-hidden="true" />
@@ -768,6 +804,11 @@ export function HabitPanel({
   const [weekOffset, setWeekOffset] = useState(0);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ habitId: string; iso: string; prev: number | null; name: string } | null>(null);
+  /** Optimistic today values for check-in taps (cleared when real state catches up). */
+  const [dayPending, setDayPending] = useState<Record<string, number | null>>({});
+  const tapChain = useRef<Promise<void>>(Promise.resolve());
+  const [goalPending, setGoalPending] = useState<Record<string, number>>({});
+  const goalChain = useRef<Promise<void>>(Promise.resolve());
   const [importBusy, setImportBusy] = useState(false);
   const [importInfo, setImportInfo] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
@@ -839,6 +880,30 @@ export function HabitPanel({
   const dowOrder = weekStartsOn === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
   const dowNames = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 
+  function pendingDayVal(habit: Habit, iso: string): number | null | undefined {
+    if (iso !== today) return undefined;
+    if (!(habit.id in dayPending)) return undefined;
+    const p = dayPending[habit.id];
+    const real = valueOn(entriesFor(habit.id), iso);
+    return p === real ? undefined : p;
+  }
+  function goalShown(goal: Goal): number {
+    const p = goalPending[goal.id];
+    return p == null || p === goal.current ? goal.current : p;
+  }
+  function bumpGoal(goal: Goal, delta: number) {
+    const next = Math.max(0, goalShown(goal) + delta);
+    setGoalPending((prev) => ({ ...prev, [goal.id]: next }));
+    haptic(9);
+    goalChain.current = goalChain.current.catch(() => undefined).then(async () => {
+      try {
+        await onUpdateGoal(goal.id, { current: next });
+        setGoalPending((prev) => { if (prev[goal.id] !== next) return prev; const c = { ...prev }; delete c[goal.id]; return c; });
+      } catch {
+        setGoalPending((prev) => { const c = { ...prev }; delete c[goal.id]; return c; });
+      }
+    });
+  }
   async function changeValue(habit: Habit, iso: string, value: number | null) {
     haptic(10);
     const prev = valueOn(entriesFor(habit.id), iso) ?? null;
@@ -846,17 +911,28 @@ export function HabitPanel({
     await onSetHabitDay(habit.id, iso, value);
   }
 
-  async function tapHabit(habit: Habit) {
-    const v = valueOn(entriesFor(habit.id), today);
+  function tapHabit(habit: Habit) {
+    const pv = pendingDayVal(habit, today);
+    const v = pv !== undefined ? pv : valueOn(entriesFor(habit.id), today);
+    let next: number | null;
     if (habit.type === 'count') {
       const target = Math.max(1, habit.target || 1);
       const cur = v != null && v > 0 ? v : 0;
-      const next = cur >= target ? null : cur + 1;
-      await changeValue(habit, today, next);
-      return;
+      next = cur >= target ? null : cur + 1;
+    } else {
+      const done = v != null && v >= 1;
+      next = done ? null : 1;
     }
-    const done = v != null && v >= 1;
-    await changeValue(habit, today, done ? null : 1);
+    haptic(12);
+    setDayPending((prev) => ({ ...prev, [habit.id]: next }));
+    tapChain.current = tapChain.current.catch(() => undefined).then(async () => {
+      try {
+        await onSetHabitDay(habit.id, today, next);
+        setDayPending((prev) => { if (prev[habit.id] !== next) return prev; const c = { ...prev }; delete c[habit.id]; return c; });
+      } catch {
+        setDayPending((prev) => { const c = { ...prev }; delete c[habit.id]; return c; });
+      }
+    });
   }
 
   async function undoLast() {
@@ -1011,8 +1087,9 @@ export function HabitPanel({
   function renderCard(habit: Habit, compact = false) {
     const st = statsById.get(habit.id)!;
     const entries = entriesFor(habit.id);
-    const v = st.valueToday;
-    const done = st.doneToday;
+    const pv = pendingDayVal(habit, today);
+    const v = pv !== undefined ? pv : st.valueToday;
+    const done = pv !== undefined ? isDoneValue(habit, pv) : st.doneToday;
     const skipped = v === SKIP;
     const relapsed = v === RELAPSE;
     const target = Math.max(1, habit.target || 1);
@@ -1030,7 +1107,7 @@ export function HabitPanel({
             }
             aria-pressed={done}
             className={cn(
-              'flex size-12 shrink-0 flex-col items-center justify-center rounded-full border-2 text-xs font-semibold transition active:scale-95',
+              'flex size-12 shrink-0 flex-col items-center justify-center rounded-full border-2 text-xs font-semibold transition-transform duration-75 active:scale-90',
               done
                 ? 'border-primary bg-primary text-primary-foreground'
                 : skipped
@@ -1109,8 +1186,9 @@ export function HabitPanel({
 
   function renderSlimRow(habit: Habit) {
     const st = statsById.get(habit.id)!;
-    const v = st.valueToday;
-    const done = st.doneToday;
+    const pv = pendingDayVal(habit, today);
+    const v = pv !== undefined ? pv : st.valueToday;
+    const done = pv !== undefined ? isDoneValue(habit, pv) : st.doneToday;
     const skipped = v === SKIP;
     const relapsed = v === RELAPSE;
     const target = Math.max(1, habit.target || 1);
@@ -1183,6 +1261,7 @@ export function HabitPanel({
 
   function renderGoal(goal: Goal) {
     const p = goalProgress(goal, habits, habitLogs, accountId, today);
+    const gShown = goalShown(goal);
     const linked = goal.linkedHabitId ? habits.find((h) => h.id === goal.linkedHabitId) : undefined;
     const metricHabit = goal.metricHabitId ? habits.find((h) => h.id === goal.metricHabitId) : undefined;
     const gDec = metricHabit ? decimalsOf(metricHabit) : 0;
@@ -1201,7 +1280,7 @@ export function HabitPanel({
             {goal.why ? <div className="text-[11px] text-muted-foreground">{goal.why}</div> : null}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
               <span className="tabular-nums">
-                {p.metric ? fmtVal(p.current, gDec) : p.current} / {p.metric ? fmtVal(p.target, gDec) : p.target} {goal.unit || metricHabit?.unit || ''}
+                {p.metric ? fmtVal(gShown, gDec) : gShown} / {p.metric ? fmtVal(p.target, gDec) : p.target} {goal.unit || metricHabit?.unit || ''}
               </span>
               {metricHabit ? <span>verknüpft mit {metricHabit.name}</span> : linked ? <span>verknüpft mit {linked.name}</span> : null}
               {p.achieved ? (
@@ -1238,16 +1317,16 @@ export function HabitPanel({
                   <button
                     type="button"
                     aria-label={`${goal.title}: eins weniger`}
-                    onClick={() => void onUpdateGoal(goal.id, { current: Math.max(0, goal.current - 1) })}
-                    className="flex size-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
+                    onClick={() => bumpGoal(goal, -1)}
+                    className={cn('flex size-9 items-center justify-center rounded-lg border transition-transform duration-75 active:scale-90', goalPending[goal.id] != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')}
                   >
                     <Minus className="size-3.5" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     aria-label={`${goal.title}: eins mehr`}
-                    onClick={() => void onUpdateGoal(goal.id, { current: goal.current + 1 })}
-                    className="flex size-8 items-center justify-center rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
+                    onClick={() => bumpGoal(goal, 1)}
+                    className={cn('flex size-9 items-center justify-center rounded-lg border transition-transform duration-75 active:scale-90', goalPending[goal.id] != null ? 'border-primary/70 bg-primary/10 text-primary' : 'border-border/60 text-muted-foreground hover:bg-muted')}
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                   </button>
