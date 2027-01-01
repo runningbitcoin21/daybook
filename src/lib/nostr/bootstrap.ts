@@ -269,21 +269,34 @@ export async function bootstrapV5(identity: Identity, opts: { force?: boolean } 
 /** Drop the in-memory signer/keyring (lock / logout). Flag stays for next login. */
 
 async function remoteMasterKey(signer: NostrSigner, pub: string): Promise<{ key: string; epoch: number }> {
-  // portable account master for Amber/Bunker: random key, NIP-44 self-sealed in localStorage + backup
+  // Portable account master for Amber/Bunker: derived deterministically from a fixed signer
+  // signature (BIP-340 is deterministic), so a reinstall / "Neues Konto" wipe can re-derive it
+  // and decrypt the encrypted Blossom backup (which carries the keyring).
   const k = `daybook5:master:${pub}`;
   try {
     const raw = localStorage.getItem(k);
     if (raw) {
-      const box = JSON.parse(raw) as { ct?: string };
+      const box = JSON.parse(raw) as { ct?: string; key?: string };
+      if (box.key) return { key: box.key, epoch: 0 };
       if (box.ct) return { key: (await signer.nip44Decrypt(pub, box.ct)).trim(), epoch: 0 };
     }
-  } catch { /* regenerate below if unreadable */ }
-  const fresh = bytesToB64url(crypto.getRandomValues(new Uint8Array(32)));
+  } catch { /* derive below */ }
+  const template = {
+    kind: 30078,
+    created_at: 1_700_000_000,
+    tags: [['d', 'daybook:master']],
+    content: 'Daybook account master v1',
+  };
   try {
-    const ct = await signer.nip44Encrypt(pub, fresh);
-    localStorage.setItem(k, JSON.stringify({ enc: 'nip44', ct }));
-  } catch { /* signer offline: no master this session */ }
-  return { key: fresh, epoch: 0 };
+    const sig = (await signer.signEvent(template)).sig;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`daybook-master-v1|${pub}|${sig}`));
+    const key = bytesToB64url(new Uint8Array(digest));
+    try { localStorage.setItem(k, JSON.stringify({ v: 2, key })); } catch { /* ignore */ }
+    return { key, epoch: 0 };
+  } catch {
+    // signer offline: ephemeral for this session (no backup decrypt until next login)
+    return { key: bytesToB64url(crypto.getRandomValues(new Uint8Array(32))), epoch: 0 };
+  }
 }
 /** Remote signer login (Amber NIP-55 / Bunker NIP-46 / NIP-07): uses the signer's pubkey,
  *  NIP-44-self keyring safe, no passphrase. Items are signed by the remote signer;
