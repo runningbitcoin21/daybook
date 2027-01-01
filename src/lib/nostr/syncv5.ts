@@ -414,10 +414,16 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
 
   // 0b) once per page session: merge older calendar keys from the encrypted backups (covers keys
   //     that only an older device/backup had, e.g. before a key rotation with a new self-wrap)
-  if (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone2:${pub}`))) {
+  const keysLive = rt.cfg.keyring.all().length;
+  const bkTryKey = `v6:backupKeysTryAt:${pub}`;
+  const bkLastTry = (await rt.store.getMeta<number>(bkTryKey)) ?? 0;
+  // Empty keyring = always retry (throttled 60s): first login round can race manifest/Blossom.
+  const bkNeed = keysLive === 0 ? Date.now() - bkLastTry > 60_000 : (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone2:${pub}`)));
+  if (bkNeed) {
     try {
+      await rt.store.setMeta(bkTryKey, Date.now());
       const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
-      if (!rec.note.startsWith('FAIL')) { backupRecoveryTried = true; await rt.store.setMeta(`v6:backupKeysDone2:${pub}`, 1); }
+      if (!rec.note.startsWith('FAIL')) { backupRecoveryTried = true; if (rec.added > 0) await rt.store.setMeta(`v6:backupKeysDone2:${pub}`, 1); }
       if (rec.added > 0) {
         saveKeyring(rt.cfg.keyring);
         const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
