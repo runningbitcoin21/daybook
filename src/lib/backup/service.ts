@@ -1,4 +1,5 @@
 import { dlog } from '@/lib/nostr/debugLog';
+import { decodeKeyringRaw } from '@/lib/nostr/bootstrap';
 import { getRelays, v5Npub } from '@/lib/nostr/bootstrap';
 import { RelayClient } from '@/lib/nostr/relay';
 import { nip19 } from 'nostr-tools';
@@ -317,9 +318,8 @@ export async function recoverKeyringFromBackup(keyring: { add: (p: SharePayload)
         for (const [k, v] of Object.entries(payload.ls ?? {})) {
           if (!k.startsWith('daybook5:keyring')) continue;
           lsKeys += 1;
-          let arr: unknown;
-          try { arr = JSON.parse(v); } catch { continue; }
-          if (!Array.isArray(arr)) continue;
+          const arr = await decodeKeyringRaw(v);
+          if (!Array.isArray(arr) || arr.length === 0) continue;
           for (const raw of arr) {
             const p = raw as { v?: number; cal?: string; epoch?: number; key?: string };
             if (!p || p.v !== 5 || !p.cal || typeof p.epoch !== 'number' || !p.key) continue;

@@ -414,10 +414,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
 
   // 0b) once per page session: merge older calendar keys from the encrypted backups (covers keys
   //     that only an older device/backup had, e.g. before a key rotation with a new self-wrap)
-  if (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone:${pub}`))) {
+  if (!backupRecoveryTried && !(await rt.store.getMeta<number>(`v6:backupKeysDone2:${pub}`))) {
     try {
       const rec = await recoverKeyringFromBackup(rt.cfg.keyring);
-      if (!rec.note.startsWith('FAIL')) { backupRecoveryTried = true; await rt.store.setMeta(`v6:backupKeysDone:${pub}`, 1); }
+      if (!rec.note.startsWith('FAIL')) { backupRecoveryTried = true; await rt.store.setMeta(`v6:backupKeysDone2:${pub}`, 1); }
       if (rec.added > 0) {
         saveKeyring(rt.cfg.keyring);
         const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);

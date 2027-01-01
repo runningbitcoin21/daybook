@@ -136,6 +136,21 @@ export async function initKeyringAtRest(identity: Identity): Promise<void> {
   keyCrypt = await crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
+/** Decode a stored keyring value: plaintext JSON array or AES-GCM box (`{enc:1,iv,ct}`). */
+export async function decodeKeyringRaw(raw: string): Promise<unknown[]> {
+  if (raw.startsWith('{') && keyCrypt) {
+    try {
+      const box = JSON.parse(raw) as { enc?: number; iv?: string; ct?: string };
+      if (box.enc === 1 && box.iv && box.ct) {
+        const plain = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, keyCrypt, unb64(box.ct)));
+        const arr = JSON.parse(plain) as unknown;
+        return Array.isArray(arr) ? arr : [];
+      }
+    } catch { /* fall through */ }
+  }
+  try { const arr = JSON.parse(raw) as unknown; return Array.isArray(arr) ? arr : []; } catch { return []; }
+}
+
 /** Async load: decrypts encrypted keyring, migrates legacy plaintext to encrypted. */
 export async function loadKeyringSecure(): Promise<CalendarKeyring> {
   try {
