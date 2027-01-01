@@ -32,6 +32,7 @@ export function Onboarding({ onCreate, onJoin, onClose }: { onCreate: (name: str
             <h2 className="text-lg font-semibold">Willkommen</h2>
             <p className="text-sm text-muted-foreground">Deine Passphrase ist dein Konto — Ende-zu-Ende verschlüsselt, auf allen Geräten mit derselben Passphrase gleich.</p>
             <p className="text-sm text-muted-foreground">Nichts zu registrieren, kein Server-Konto. Teilen geht über deine Sync-Adresse oder einen Code.</p>
+            <p className="text-sm font-medium text-amber-500">Passphrase weg = Konto + Schlüssel weg. Kein Reset. Backup: Gerät behalten / Notiz mit Passphrase.</p>
             <Button className="mt-2 w-full" onClick={() => setStep(1)}>Weiter</Button>
           </div>
         ) : null}

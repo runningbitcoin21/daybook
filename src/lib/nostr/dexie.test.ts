@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateSecretKey } from 'nostr-tools';
+import { generateSecretKey, verifyEvent } from 'nostr-tools';
 import { DexieItemStore, DexieOutbox, NostrDB } from './dexie';
 import { signItem, MemoryOutbox } from './index';
 
@@ -13,6 +13,16 @@ afterEach(async () => {
 });
 
 describe('Dexie adapter (v5)', () => {
+  it('rejects a forged tombstone with huge rev (signature gate)', async () => {
+    const store = new DexieItemStore(makeDb());
+    const a = signItem(sk, { type: 'task', id: 't1', body: { title: 'A' }, cal: 'fam', createdAt: 10 });
+    expect(await store.ingest(a)).toBe(true);
+    const forged = JSON.parse(JSON.stringify({ ...a, kind: 5, tags: a.tags.map((t) => (t[0] === 'rev' ? ['rev', '1000000000000000'] : t)), content: '', sig: '0'.repeat(128), id: 'f'.repeat(64) }));
+    expect(verifyEvent(forged as never)).toBe(false);
+    expect(await store.ingest(forged as never)).toBe(false);
+    expect((await store.get('task', 't1'))!.body!.title).toBe('A');
+  });
+
   it('ingests with LWW, lists by type/cal, tombstones hidden in live()', async () => {
     const store = new DexieItemStore(makeDb());
     const a = signItem(sk, { type: 'task', id: 't1', body: { title: 'A' }, cal: 'fam', createdAt: 10 });

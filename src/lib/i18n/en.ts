@@ -709,6 +709,7 @@ const en: Record<string, string> = {
   "Weiter": "Next",
   "Deine Passphrase ist dein Konto — Ende-zu-Ende verschlüsselt, auf allen Geräten mit derselben Passphrase gleich.": "Your passphrase is your account — end-to-end encrypted, the same on every device with the same passphrase.",
   "Nichts zu registrieren, kein Server-Konto. Teilen geht über deine Sync-Adresse oder einen Code.": "No sign-up, no server account. Sharing works via your sync address or a code.",
+  "Passphrase weg = Konto + Schlüssel weg. Kein Reset. Backup: Gerät behalten / Notiz mit Passphrase.": "Passphrase lost = account + keys lost. No reset. Backup: keep a device / write the passphrase down.",
   "Damit können andere dich zu einem Kalender einladen. Behandeln wie eine Telefonnummer — kein Geheimnis, aber nur weitergeben, wenn du es willst.": "Others can use it to invite you to a calendar. Treat it like a phone number — not secret, but only share if you want to.",
   "Erster Kalender": "First calendar",
   "Leg einen eigenen an — oder tritt einem geteilten Kalender mit Code/Link bei.": "Create your own — or join a shared calendar with a code/link.",

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Event as NostrEvent } from 'nostr-tools';
+import { verifyEvent, type Event as NostrEvent } from 'nostr-tools';
 import { newerItem, parseItemEvent, type ParsedItem, type ParseItemOptions } from './codec';
 import { addressFor, type ItemType } from './kinds';
 
@@ -100,6 +100,9 @@ export class DexieItemStore {
 
   /** Ingest with cross-author LWW; returns true if the row changed. */
   async ingest(ev: NostrEvent, opts: ParseItemOptions = {}): Promise<boolean> {
+    // A relay can serve any JSON with an addressable `d` and huge `rev`; a forged
+    // tombstone would otherwise clear a whole calendar. Signature is the gate.
+    if (!verifyEvent(ev)) return false;
     const next = this.rowFromEvent(ev, opts);
     if (!next) return false;
     const cur = await guard(this.db.items.get(next.key), 'items.get');
@@ -120,6 +123,7 @@ export class DexieItemStore {
     if (events.length === 0) return 0;
     const next: ItemRow[] = [];
     for (const ev of events) {
+      if (!verifyEvent(ev)) continue;
       const row = this.rowFromEvent(ev, optsFor(ev));
       if (row) next.push(row);
     }
