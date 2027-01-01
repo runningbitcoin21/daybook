@@ -1,5 +1,13 @@
 # What's new
 
+## v0.11.14 — Audit-ready (clean deploy, lazy panels, shared revoke, undo, push heal)
+- Clean builds: stable 2.5 MB / 14 assets (was 471 MB / 678); `deploy:stable` preserves `next/`.
+- Lazy panels (Settings/Notes/Contacts/Tasks/Habits) + Suspense; Lexical editor own 251-KB chunk.
+- Revoked list learned from owner proof by every device; snapshots from revoked authors ignored.
+- Value +/- & input writes feed the 5-s Undo bar; `aria-live` announces values.
+- Push heal (granted-but-missing subscription) before every reminder resync; 410 already dropped.
+- Fresh-login invite repro test (2 partner wraps + self-wrap same round → 0 banners); recovery drills doc.
+
 ## v0.11.13 — Habits feel + invite flash fix
 - Habits: weight/value +/- is optimistic (instant number, primary ring), rapid taps serialize, long-press repeats 9 Hz, haptic + 90% press; compact buttons 36 px.
 - Goals +/- and check-in taps optimistic too (haptic 12 ms, pop); rollback on error.
