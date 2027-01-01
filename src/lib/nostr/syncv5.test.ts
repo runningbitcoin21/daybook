@@ -178,6 +178,14 @@ describe('v5 sync round (mini relay)', () => {
     expect(r2.wraps).toBe(2);
     // standard flow: invite waits as pending banner until accepted
     expect(keyring.current('c2')).toBeNull();
+    // empty keyring: 60 s grace hides the banner while self-wrap/backup restore may still land
+    expect(await listV5Invites()).toHaveLength(0);
+    const rawDb = new NostrDB(dbName);
+    const metaStore = (await import('./dexie')).DexieItemStore ? new (await import('./dexie')).DexieItemStore(rawDb) : null;
+    const invKey = `v5:invites:${pubA}`;
+    const rawList = (await metaStore!.getMeta<{ seenAt?: number }[]>(invKey)) ?? [];
+    await metaStore!.setMeta(invKey, rawList.map((x) => ({ ...x, seenAt: Date.now() - 61_000 })));
+    await rawDb.close();
     const pending = await listV5Invites();
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({ cal: 'c2', epoch: 1, key: c2key, role: 'write', name: 'Shared' });

@@ -229,17 +229,23 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const wrapBackfillKey = `v5:wrapsBackfilled:${pub}`;
     const wrapsBackfilled = (await rt.store.getMeta<number>(wrapBackfillKey)) ?? 0;
     const fullWrapScan = !wrapsBackfilled;
-    dlog('step', `0:query-wraps full=${fullWrapScan}`);
+    const emptyKeyring = rt.cfg.keyring.all().length === 0;
+    const rescanTriesKey = `v7:wrapRescanTries:${pub}`;
+    const rescanTries = (await rt.store.getMeta<number>(rescanTriesKey)) ?? 0;
+    const forceRescan = emptyKeyring && rescanTries < 6;
+    dlog('step', `0:query-wraps full=${fullWrapScan} empty=${emptyKeyring} tries=${rescanTries}`);
     const qfHard = <T,>(p: Promise<T[]>, ms: number) => Promise.race([p.catch(() => [] as T[]), new Promise<T[]>((res) => setTimeout(() => res([]), ms + 700))]);
+    const wrapMs = fullWrapScan || forceRescan ? 6000 : 2000;
     const [preWraps, preOpen] = await Promise.all([
-      qfHard(client.queryFast({ kinds: [1059], '#p': [pub], ...(!fullWrapScan && wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, 2000), 2000),
+      qfHard(client.queryFast({ kinds: [1059], '#p': [pub], ...(!fullWrapScan && !forceRescan && wrapSince > 0 ? { since: wrapSince - 120 } : {}) }, relays, wrapMs), wrapMs),
       qfHard(client.queryFast({ kinds: [KINDS.share], '#p': [pub], '#t': ['daybook-key'] }, relays, 3000), 3000),
     ]);
+    if (forceRescan) await rt.store.setMeta(rescanTriesKey, rescanTries + 1);
     dlog('wrap', `pull pub=${short(pub)} 1059=${preWraps.length} env=${preOpen.length} seen=${seen.size} keys=${rt.cfg.keyring.all().length}`);
     // Envelopes first (1 decrypt, cal in clear tags); only fall back to 1059 giftwraps (2 decrypts)
     // when no unseen envelope is available -> fresh Amber restore stays at 1 request per calendar.
     const rescanKey = `v7:wrapRescan:${pub}`;
-    const rescan = !(await rt.store.getMeta<number>(rescanKey)) || rt.cfg.keyring.all().length === 0;
+    const rescan = !(await rt.store.getMeta<number>(rescanKey)) || forceRescan;
     const openNew = rescan ? preOpen : preOpen.filter((w) => !seen.has(w.id));
     const wrapsNew = rescan ? preWraps : preWraps.filter((w) => !seen.has(w.id));
     if (rescan) dlog('step', `0:wrap-rescan env=${openNew.length} wraps=${wrapsNew.length}`);
@@ -316,7 +322,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           merged += 1;
           continue;
         }
-        keep.push(inv);
+        keep.push(inv.seenAt ? inv : { ...inv, seenAt: Date.now() });
       }
       if (merged > 0 || dropped > 0 || keep.length !== pend.length) {
         await rt.store.setMeta(invitesKey(pub), keep);
@@ -1088,7 +1094,7 @@ async function addPendingInvite(rt: Rt, pub: string, inv: PendingV5Invite): Prom
   if (sameCal.some((x) => x.epoch === inv.epoch && x.key === inv.key)) return;
   // a newer/equal epoch replaces older pending invite for that calendar
   const rest = list.filter((x) => !(x.cal === inv.cal && x.epoch <= inv.epoch));
-  await rt.store.setMeta(invitesKey(pub), [...rest, inv].slice(-50));
+  await rt.store.setMeta(invitesKey(pub), [...rest, { ...inv, seenAt: Date.now() }].slice(-50));
 }
 
 export async function listV5Invites(): Promise<PendingV5Invite[]> {
@@ -1104,7 +1110,12 @@ export async function listV5Invites(): Promise<PendingV5Invite[]> {
     const cur = rt.cfg.keyring.current(inv.cal);
     if (cur && inv.epoch <= cur.epoch) continue; // known same/older epoch -> refresh, no banner
     // fresh empty device: give self-wrap/backup restore ~60 s before nagging for unknown cals
-    if (!anyKeys && inv.at && nowSec - inv.at < 60) continue;
+    // (seenAt = local first-seen; old partner shares have old created_at and must not bypass grace)
+    if (!anyKeys) {
+      const seenAt = inv.seenAt ?? 0;
+      if (!seenAt || Date.now() - seenAt < 60_000) continue;
+    }
+    void nowSec;
     const k = `${inv.cal}|${inv.epoch}|${inv.key}`;
     if (seen.has(k)) continue;
     seen.add(k);
