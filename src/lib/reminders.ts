@@ -98,7 +98,22 @@ export function validReminderId(id: unknown): id is string {
  * Erinnerungen für alle kommenden Aufgaben (mit Uhrzeit) neu hinterlegen —
  * nötig, wenn das Abo erst nach dem Anlegen entstanden ist.
  */
+/** Heal a granted-but-missing subscription (iOS/Android evict or rotate endpoints). */
+export async function heal(): Promise<boolean> {
+  if (!pushSupported() || permission() !== 'granted') return false;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) return true;
+    const err = await subscribe();
+    return !err;
+  } catch {
+    return false;
+  }
+}
+
 export async function resync(tasks: { id: string; title: string; due: string | null; dueTime?: string | null; done: boolean }[]): Promise<void> {
+  if (permission() === 'granted') await heal();
   if (!(await active())) return;
   const due = tasks
     .filter((t) => !t.done && validReminderId(t.id))

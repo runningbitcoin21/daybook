@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { CalendarDays, Flame, Layers, ListChecks, Lock, Plus, Search, Settings, Users, X, StickyNote, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -9,7 +9,7 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 import { CalendarDialog, type CalendarDraft } from '@/components/daybook/CalendarDialog';
-import { SettingsPane } from '@/components/daybook/SettingsPane';
+const SettingsPane = lazy(() => import('@/components/daybook/SettingsPane').then((m) => ({ default: m.SettingsPane })));
 import { CalendarList } from '@/components/daybook/CalendarList';
 import { DayCalendar } from '@/components/daybook/DayCalendar';
 import { EventDialog } from '@/components/daybook/EventDialog';
@@ -21,15 +21,15 @@ import { DonateDialog } from '@/components/daybook/DonateCard';
 import { onboardingDone } from '@/components/daybook/onboardingFlag';
 import { MiniCalendar } from '@/components/daybook/MiniCalendar';
 import { MonthView } from '@/components/daybook/MonthView';
-import { ContactsPanel } from '@/components/daybook/ContactsPane';
-import { NotesPanel } from '@/components/daybook/NotesPane';
+const ContactsPanel = lazy(() => import('@/components/daybook/ContactsPane').then((m) => ({ default: m.ContactsPanel })));
+const NotesPanel = lazy(() => import('@/components/daybook/NotesPane').then((m) => ({ default: m.NotesPanel })));
 import { SearchResults } from '@/components/daybook/SearchResults';
 import { StorageHint } from '@/components/daybook/StorageHint';
 import { RedeemCodeDialog } from '@/components/daybook/RedeemCodeDialog';
 import { ShareCalendarDialog } from '@/components/daybook/ShareCalendarDialog';
 import { TaskDialog } from '@/components/daybook/TaskDialog';
-import { TaskPanel } from '@/components/daybook/TaskPanel';
-import { HabitPanel } from '@/components/daybook/HabitPanel';
+const TaskPanel = lazy(() => import('@/components/daybook/TaskPanel').then((m) => ({ default: m.TaskPanel })));
+const HabitPanel = lazy(() => import('@/components/daybook/HabitPanel').then((m) => ({ default: m.HabitPanel })));
 import { Skeleton } from '@/components/ui/skeleton';
 import type { DaybookState } from '@/hooks/useDaybook';
 import { useToast } from '@/hooks/useToast';
@@ -788,6 +788,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                 id="pane-tasks"
                 className={cn('min-w-0 space-y-4', activePane === 'tasks' ? 'block' : 'hidden')}
               >
+                <Suspense fallback={null}>
                 <TaskPanel
                   tasks={visibleTasks}
                   today={today}
@@ -804,12 +805,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onRenameTag={daybook.renameTag}
                   onDeleteTag={daybook.deleteTag}
                 />
+                </Suspense>
               </div>
 
               <div
                 id="pane-notes"
                 className={cn('min-w-0 space-y-4', activePane === 'notes' ? 'block' : 'hidden')}
               >
+                <Suspense fallback={null}>
                 <NotesPanel
                   notes={daybook.notes}
                   calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name, shared: c.shared }))}
@@ -826,12 +829,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onRenameTag={daybook.renameTag}
                   onDeleteTag={daybook.deleteTag}
                 />
+                </Suspense>
               </div>
 
               <div
                 id="pane-contacts"
                 className={cn('min-w-0 space-y-4', activePane === 'contacts' ? 'block' : 'hidden')}
               >
+                <Suspense fallback={null}>
                 <ContactsPanel
                   contacts={daybook.contacts}
                   calendars={daybook.calendars.map((c) => ({ id: c.id, name: c.name }))}
@@ -840,12 +845,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onRemove={(id) => void daybook.removeContact(id)}
                   onRename={(id, name) => void daybook.renameContact(id, name)}
                 />
+                </Suspense>
               </div>
 
               <div
                 id="pane-habits"
                 className={cn('min-w-0', activePane === 'habits' ? 'block' : 'hidden')}
               >
+                <Suspense fallback={null}>
                 <HabitPanel
                   habits={daybook.habits}
                   habitLogs={daybook.habitLogs}
@@ -864,12 +871,14 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   onUpdateGoal={daybook.updateGoal}
                   onRemoveGoal={daybook.removeGoal}
                 />
+                </Suspense>
               </div>
 
               <div
                 id="pane-settings"
                 className={cn('min-w-0', activePane === 'settings' ? 'block' : 'hidden')}
               >
+                <Suspense fallback={null}>
                 <SettingsPane
                   daybook={daybook}
                   onLogout={onLogout}
@@ -883,6 +892,7 @@ const Index = ({ daybook, onLogout, onClearDevice }: { daybook: DaybookState; on
                   }}
                   eventCounts={eventCounts}
                 />
+                </Suspense>
               </div>
             </div>
           </main>

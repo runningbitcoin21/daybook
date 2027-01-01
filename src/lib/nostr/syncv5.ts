@@ -5,7 +5,7 @@ import type { Row } from '@/lib/db';
 import { KINDS, addressFor } from './kinds';
 import { buildItemDraft, parseItemEvent } from './codec';
 import { getV5Runtime, switchV5Db } from './v5db';
-import { markRevoked } from './repo';
+import { isRevoked as isRevokedByPub, markRevoked } from './repo';
 import { isDbTimeout } from './dexie';
 import { isCalendarDeleted, markCalendarDeleted, unmarkCalendarDeleted } from './deletedCals';
 import { markCalRevoked, resolveCalRevoked } from './revokedCals';
@@ -447,6 +447,15 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
           markCalRevoked(cal, ep);
           dlog('owner', `self revoked cal=${short(cal)} via owner proof epoch=${ep}`);
         });
+        // Learn the owner's revoked list from the proof: every remaining device must drop
+        // late rows from removed members, not just the owner's device.
+        let learnedRevoke = 0;
+        for (const [cal, proof] of proofs) {
+          for (const rp of proof.revoked) {
+            if (rp !== pub && !isRevokedByPub(cal, rp)) { markRevoked(cal, rp); learnedRevoke += 1; }
+          }
+        }
+        if (learnedRevoke > 0) dlog('owner', `revoked list learned +${learnedRevoke}`);
         const changedM = await pullManifests(sctx, pub, calsM, client, relays, async (cal, payload) => {
           await addInvite(rt, pub, payload, '');
           opts.onProgress?.(`v6: Manifest ${cal.slice(0, 6)} → Epoch ${payload.epoch}`);
@@ -709,6 +718,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
     const headByCal = new Map<string, NostrEvent>();
     for (const ev of preHeads) {
       const c = ev.tags.find((t) => t[0] === 'c')?.[1] ?? '';
+      if (ev.pubkey !== pub && isRevokedByPub(c, ev.pubkey)) continue;
       const prev = headByCal.get(c);
       if (!prev || ev.created_at > prev.created_at || (ev.created_at === prev.created_at && ev.id < prev.id)) headByCal.set(c, ev);
     }

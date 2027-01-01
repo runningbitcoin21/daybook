@@ -194,6 +194,28 @@ describe('v5 sync round (mini relay)', () => {
     expect(r3.wraps).toBe(0); // seen wrap not counted again
   });
 
+  it('fresh login: partner duplicate invites + own self-wrap in SAME round -> zero pending, key restored', async () => {
+    const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
+    clients.push(client);
+    const skB = generateSecretKey();
+    const signerB = new LocalSigner(skB);
+    const pubA = await new LocalSigner(sk).getPublicKey();
+    const ck = createCalendarKey();
+    const payload = buildSharePayload({ cal: 'c7', epoch: 1, key: ck, role: 'write', name: 'Familie' });
+    // partner sends the share twice (envelope + 1059 + resend)
+    for (const now of [900, 901]) {
+      const w = await wrapShareInvites({ sender: signerB, recipients: [pubA], includeSelf: false, payload, now, randomizeTimestamps: false });
+      for (const ev of w) expect((await client.publish(ev))[0].ok).toBe(true);
+    }
+    // own device self-wrap (higher ts so relay returns it last -> the old bug's order)
+    const own = await wrapShareInvites({ sender: new LocalSigner(sk), recipients: [pubA], includeSelf: true, payload, now: 950, randomizeTimestamps: false });
+    for (const ev of own) expect((await client.publish(ev))[0].ok).toBe(true);
+    const r = await v5Round({ legacyRows: [], client, now: clock + 5000 });
+    expect(keyring.current('c7')?.key).toBe(ck);
+    expect(await listV5Invites()).toHaveLength(0);
+    void r;
+  });
+
   it('resurrects a shared calendar tombstoned by another author', async () => {
     const client = new RelayClient([relayUrl], { connectTimeoutMs: 800, publishTimeoutMs: 800, queryTimeoutMs: 800 });
     clients.push(client);

@@ -291,6 +291,7 @@ function ValueCard({
   goal,
   onSet,
   onEdit,
+  onUndo,
   compact = false,
 }: {
   habit: Habit;
@@ -299,6 +300,7 @@ function ValueCard({
   goal?: Goal;
   onSet: (habitId: string, iso: string, value: number | null) => Promise<void>;
   onEdit?: () => void;
+  onUndo?: (prev: number | null) => void;
   compact?: boolean;
 }) {
   const dec = decimalsOf(habit);
@@ -340,6 +342,7 @@ function ValueCard({
     if (!Number.isFinite(n) || raw.trim() === '') return;
     const next = roundTo(n, dec);
     if (vs.current != null && roundTo(vs.current, dec) === next && vs.currentIso === today) return;
+    onUndo?.(vs.current ?? null);
     setPending(next);
     writeRef.current = writeRef.current.catch(() => undefined).then(async () => {
       try { await onSet(habit.id, today, next); } catch { setPending(null); }
@@ -349,6 +352,7 @@ function ValueCard({
   function bump(delta: number) {
     const base = optimistic ?? vs.current ?? 0;
     const next = roundTo(base + delta, dec);
+    onUndo?.(optimistic ?? vs.current ?? null);
     setPending(next);
     haptic(9);
     writeRef.current = writeRef.current.catch(() => undefined).then(async () => {
@@ -379,6 +383,7 @@ function ValueCard({
   if (compact) {
     return (
       <li className="rounded-xl border border-border/50 bg-card/50 px-2.5 py-1.5" data-testid="value-card">
+        <span className="sr-only" role="status" aria-live="polite">{`${habit.name}: ${shownText} ${habit.unit ?? ''}`}</span>
         <div className="flex items-center gap-1.5">
           <span className={cn('size-2 shrink-0 rounded-full', dot)} aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{habit.name}</span>
@@ -1737,6 +1742,7 @@ export function HabitPanel({
                     goal={metricGoalFor(goals, h.id)}
                     onSet={onSetHabitDay}
                     onEdit={() => setHabitDialog(h)}
+                    onUndo={(prev) => setUndo({ habitId: h.id, iso: today, prev, name: h.name })}
                     compact={compact}
                   />
                 ))}
