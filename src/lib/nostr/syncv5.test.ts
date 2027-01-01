@@ -168,11 +168,14 @@ describe('v5 sync round (mini relay)', () => {
     const sharedEv = finalizeEvent(draft as EventTemplate, skB);
     const reps = await client.publish(wraps[0]);
     expect(reps[0].ok).toBe(true);
+    // same share re-arrives (envelope + 1059 + re-send) -> banner must stay single
+    const wrapsDup = await wrapShareInvites({ sender: signerB, recipients: [pubA], includeSelf: false, payload, now: 901, randomizeTimestamps: false });
+    expect((await client.publish(wrapsDup[0]))[0].ok).toBe(true);
     const [repShared] = await client.publish(sharedEv);
     expect(repShared.ok).toBe(true);
 
     const r2 = await v5Round({ legacyRows: [], client, now: clock + 2000 });
-    expect(r2.wraps).toBe(1);
+    expect(r2.wraps).toBe(2);
     // standard flow: invite waits as pending banner until accepted
     expect(keyring.current('c2')).toBeNull();
     const pending = await listV5Invites();

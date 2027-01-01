@@ -188,6 +188,10 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
   let wrapFail = false;
   if (client) {
     type Opened = { payload: SharePayload; sender: string };
+    // Pending invites are created only after ALL wraps of this round were applied: on a fresh
+    // login the own self-wrap often arrives after a partner invite, which made invites flash up
+    // for calendars that were about to be restored 1 s later.
+    const pendingQueue: { opened: Opened; id: string; createdAt: number }[] = [];
     const applyOpened = async (opened: Opened, id: string, createdAt: number) => {
       if (opened.sender === pub) {
         restored = true;
@@ -216,10 +220,7 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         if (!bf.includes(opened.payload.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, opened.payload.cal]);
         result.wraps += 1;
       } else {
-        await addPendingInvite(rt, pub, {
-          id, cal: opened.payload.cal, epoch: opened.payload.epoch, key: opened.payload.key,
-          role: opened.payload.role, name: opened.payload.name, sender: opened.sender, at: createdAt,
-        });
+        pendingQueue.push({ opened, id, createdAt });
         result.wraps += 1;
       }
     };
@@ -269,30 +270,59 @@ async function doV5Round(opts: V5RoundOptions = {}): Promise<V5RoundResult> {
         dlog('wrap', `FAIL kind=${w.kind} id=${short(w.id)} err=${e instanceof Error ? e.message : String(e)}`);
       }
     }
+    // Resolve queued invites against the now-complete keyring (self-wraps/backup may have restored keys).
+    for (const q of pendingQueue) {
+      const pl = q.opened.payload;
+      const cur = rt.cfg.keyring.current(pl.cal);
+      if (cur && pl.epoch <= cur.epoch) {
+        const have = rt.cfg.keyring.keysFor(pl.cal, pl.epoch);
+        if (!have.includes(pl.key)) {
+          await addInvite(rt, pub, pl, q.opened.sender);
+          const bf = (await rt.store.getMeta<string[]>(backfillKey(pub))) ?? [];
+          if (!bf.includes(pl.cal)) await rt.store.setMeta(backfillKey(pub), [...bf, pl.cal]);
+        }
+        continue;
+      }
+      await addPendingInvite(rt, pub, {
+        id: q.id, cal: pl.cal, epoch: pl.epoch, key: pl.key,
+        role: pl.role, name: pl.name, sender: q.opened.sender, at: q.createdAt,
+      });
+    }
     if (newSeen > 0) await rt.store.setMeta(seenWrapsKey(pub), [...seen].slice(-200));
     // Pending invites for a calendar we already have: merge their keys as alts (a second device's
     // share can carry the key that older events were encrypted with), then drop the pending row.
     {
       const pend = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
       let merged = 0;
+      let dropped = 0;
       const keep: PendingV5Invite[] = [];
+      const seenCalKey = new Set<string>();
       for (const inv of pend) {
         const cur = rt.cfg.keyring.current(inv.cal);
-        // never auto-merge a NEWER epoch pending invite (that is a real re-share the user must accept)
-        if (!cur || inv.epoch > cur.epoch || isCalendarDeleted(inv.cal)) { keep.push(inv); continue; }
-        const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
-        if (have.includes(inv.key)) continue;
-        const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
-        await addInvite(rt, pub, payload, inv.sender);
-        const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
-        bf.add(inv.cal);
-        await rt.store.setMeta(backfillKey(pub), [...bf]);
-        merged += 1;
+        const dedupe = `${inv.cal}|${inv.epoch}|${inv.key}`;
+        if (seenCalKey.has(dedupe)) { dropped += 1; continue; }
+        seenCalKey.add(dedupe);
+        // already satisfied by a key we hold (self-wrap/backup/other invite) -> silently dismiss
+        if (cur && inv.epoch <= cur.epoch) {
+          const have = rt.cfg.keyring.keysFor(inv.cal, inv.epoch);
+          if (have.includes(inv.key)) { dropped += 1; continue; }
+          if (isCalendarDeleted(inv.cal)) { dropped += 1; continue; }
+          const payload = buildSharePayload({ cal: inv.cal, epoch: inv.epoch, key: inv.key, role: inv.role, name: inv.name });
+          await addInvite(rt, pub, payload, inv.sender);
+          const bf = new Set((await rt.store.getMeta<string[]>(backfillKey(pub))) ?? []);
+          bf.add(inv.cal);
+          await rt.store.setMeta(backfillKey(pub), [...bf]);
+          merged += 1;
+          continue;
+        }
+        // never auto-merge a NEWER epoch pending invite (a real re-share the user must accept)
+        keep.push(inv);
       }
-      if (merged > 0) {
+      if (merged > 0 || dropped > 0 || keep.length !== pend.length) {
         await rt.store.setMeta(invitesKey(pub), keep);
         result.wraps += merged;
-        dlog('keys', `pending-invite keys +${merged}`);
+        if (merged > 0) dlog('keys', `pending-invite keys +${merged}`);
+        if (dropped > 0) dlog('keys', `pending-invite auto-dismissed ${dropped}`);
       }
     }
 
@@ -1038,16 +1068,43 @@ export interface PendingV5Invite {
 }
 
 async function addPendingInvite(rt: Rt, pub: string, inv: PendingV5Invite): Promise<void> {
+  // already known key/calendar -> never nag with an invite banner
+  const cur = rt.cfg.keyring.current(inv.cal);
+  if (cur && inv.epoch <= cur.epoch) {
+    if (rt.cfg.keyring.keysFor(inv.cal, inv.epoch).includes(inv.key)) return;
+  }
   const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
   if (list.some((x) => x.id === inv.id)) return;
-  await rt.store.setMeta(invitesKey(pub), [...list, inv].slice(-50));
+  // one invite per cal+epoch+key (same share arrives as envelope + 1059 + re-sends)
+  const sameCal = list.filter((x) => x.cal === inv.cal);
+  if (sameCal.some((x) => x.epoch === inv.epoch && x.key === inv.key)) return;
+  // a newer/equal epoch replaces older pending invite for that calendar
+  const rest = list.filter((x) => !(x.cal === inv.cal && x.epoch <= inv.epoch));
+  await rt.store.setMeta(invitesKey(pub), [...rest, inv].slice(-50));
 }
 
 export async function listV5Invites(): Promise<PendingV5Invite[]> {
   const rt = getV5Runtime();
   if (!rt) return [];
   const pub = await rt.cfg.signer.getPublicKey();
-  return (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+  const list = (await rt.store.getMeta<PendingV5Invite[]>(invitesKey(pub))) ?? [];
+  const out: PendingV5Invite[] = [];
+  const seen = new Set<string>();
+  for (const inv of list) {
+    const cur = rt.cfg.keyring.current(inv.cal);
+    if (cur && inv.epoch <= cur.epoch) continue; // key already restored -> no banner
+    const k = `${inv.cal}|${inv.epoch}|${inv.key}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(inv);
+  }
+  // one banner per calendar (highest epoch/at)
+  const byCal = new Map<string, PendingV5Invite>();
+  for (const inv of out) {
+    const prev = byCal.get(inv.cal);
+    if (!prev || inv.epoch > prev.epoch || (inv.epoch === prev.epoch && inv.at > prev.at)) byCal.set(inv.cal, inv);
+  }
+  return [...byCal.values()];
 }
 
 export async function acceptV5InviteById(id: string): Promise<PendingV5Invite | null> {
