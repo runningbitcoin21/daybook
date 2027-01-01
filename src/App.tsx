@@ -184,7 +184,12 @@ export default function App() {
     await db.setMeta(META_ID, id.accountId);
     await db.setMeta(META_VERIFIER, id.verifier);
     const meta = { raw: await exportMaster(id), accountId: id.accountId, verifier: id.verifier, salt: id.salt };
-    const dev = await rememberDevice(meta);
+    // Reuse this device's secret if present; only create one on a fresh device, bounded so
+    // offline login never waits 20 s inside the 15 s finish() timeout.
+    const dev = loadDevice() ?? await Promise.race([
+      rememberDevice(meta),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1200)),
+    ]);
     // Keep the raw master out of the meta row: seal it with the device secret when we have one.
     await db.setMeta(META_KEY, dev ? { sealed: await sealWithSecret(JSON.stringify(meta), dev.secret) } : meta);
     setPass('');
