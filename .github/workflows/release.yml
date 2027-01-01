@@ -169,7 +169,7 @@ jobs:
           cat SHA256SUMS
       - name: List assets
         run: ls -lh dist-assets
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist-assets/*
           fail_on_unmatched_files: false
