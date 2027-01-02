@@ -31,7 +31,7 @@
 - Jobs: Node 26, `npm run build` (stable+Next), Gradle with keystore secrets → `daybook-v<ver>.apk`.
 
 
-## Zapstore (optional, currently delisted)
+## Zapstore (optional, listed since 2027-01-01)
 - App pubkey: `e3ab7123…c3d1` (`npub1uw4hzgm…`). Listing = kind 32267 `d=app.daybook` + 30063 releases + 30509 claim on `wss://relay.zapstore.dev`.
-- Delisted 2026-12-25 with two NIP-09 kind 5 events (`7a2f6ddac855…` app+releases, `de51a6b71114…` claim); `zsp check` → `listed:false, published_version_code:0`, web page 404.
-- Re-enable: `set -a; . /opt/data/secrets/zsp.env; set +a; /opt/data/tools/bin/zsp publish -q -s /tmp/daybook-vX.Y.Z.apk` (wizard re-creates claim). Then `zsp check`.
+- History: delisted 2026-12-25 (NIP-09 kind 5 `7a2f6ddac855…` app+releases, `de51a6b71114…` claim) → `listed:false, published_version_code:0`. **Re-listed 2027-01-01 with v0.11.18**; `zsp check` now `listed:true, published_version_code:11021` (v0.11.21).
+- Publish: `set -a; . /opt/data/secrets/zsp.env; set +a; /opt/data/tools/bin/zsp publish -q -s /tmp/daybook-vX.Y.Z.apk`, then `zsp check`.
